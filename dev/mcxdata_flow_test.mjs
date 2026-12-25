@@ -67,7 +67,10 @@ globalThis.__mcFakeSf = {
     throw new Error(`偽の SF が知らない SOQL：${soql.slice(0, 120)}`);
   },
   async sfQueryAll(owner, soql) {
-    if (/acount_status__c IN/.test(soql)) { FAKE.calls.busy++; return FAKE.busy; }
+    if (/acount_status__c = 'ユーザー'/.test(soql)) return FAKE.busy.filter((r) => r.acount_status__c === "ユーザー");
+    //   「商談進行中」は、商談の条件が付いていれば、進行中・受注の商談がある会社だけを返す（本番の SF と同じ）
+    if (/acount_status__c = '商談進行中'/.test(soql)) { FAKE.calls.busy++; const open = /Id IN \(SELECT AccountId FROM Opportunity WHERE IsClosed = false OR IsWon = true\)/.test(soql);
+      return FAKE.busy.filter((r) => r.acount_status__c === "商談進行中" && (!open || !r._lost)); }
     if (/FROM Lead WHERE RecordType\.Name/.test(soql)) { FAKE.calls.idxLead++; return FAKE.mochicaLeads; }
     if (/FROM Account/.test(soql)) { FAKE.calls.idxAcct++; return FAKE.accts; }
     throw new Error(`偽の SF が知らない SOQL：${soql.slice(0, 120)}`);

@@ -21,9 +21,9 @@
 //   ・AI は使わない（Gemini・Claude の費用を増やさない）。抜き出しは決まった言い回しと URL の形だけ
 //   ・見つからないものは空にする（それらしい値で切り口を間違わせない）。採用の情報は mcfresh.js の「今の募集か」の関所を通ったものだけ
 //   ・競合 ATS は「公式サイトから ATS へのリンクがある」までしか言えない（中途用の ATS のこともある）ので「要確認」と分けて出す
-//   ・自動で回すのは、管理者が画面で「始める」を押したときだけ（デプロイしただけでは動かない）。環境変数 MCCALL_CUTWEB=0 で止められる
+//   ・自動で回すのは夜の窓（21:00〜翌7:00）だけ。何もしなければ動く（2026-12-25 オーナー）。切り口の画面の「止める」か、環境変数 MCCALL_CUTWEB=0 で止められる
 //   ・1日の上限は DB の「今日調べた数」から数える（再起動で 0 に戻って上限を超えた 11/19〜20 の失敗をくり返さない）
-import { inNight } from "./mcnight.js";
+import { inNight, regNightJob } from "./mcnight.js";
 import { promises as dnsP } from "node:dns";
 import { dbPool } from "./db.js";
 import { freeWebSearch, gbizFor, pickOfficial, corpKey, recruitFacts } from "./mcresearch.js";
@@ -50,10 +50,11 @@ const PAGE_GAP_MS = 1000;   // 同じサイトのページを続けて読むと�
 const PAGE_MS = 8000;       // 1ページを待つ時間
 const MAX_MS = 60000;       // 1社にかける時間の上限
 const killed = () => process.env.MCCALL_CUTWEB === "0";
-// 自動の Web 調べは、環境変数 MCCALL_CUTWEB=1 のときだけ回す（2026-12-01 福井さん「重い処理を止めて」）。
-//   60秒ごとに全リードの重い集計を流し、DB のつなぎをふさいでいたため。1社だけ試す（手で押す）は今までどおり使える
-const autoOff = () => process.env.MCCALL_CUTWEB !== "1";
-const OFF_MSG = "サーバーの負荷を下げるため、自動の Web 調べは止めています（再開は Railway の環境変数 MCCALL_CUTWEB=1）";
+// 自動の Web 調べは、夜の窓（21:00〜翌7:00）だけ既定で回す（2026-12-25 オーナー）。止めるのは MCCALL_CUTWEB=0 か、切り口の画面の「止める」。
+//   2026-12-01 に止めていたのは、60秒ごとに全リードの重い集計を流して DB のつなぎをふさいでいたため。なので
+//   ・業務時間中は動かさない（cutWebPump の inNight）・会社は PICK_N 社ずつまとめて選ぶ（重い集計は1〜2時間に1回）
+//   ・調べる会社が無い・選べなかったときは PICK_REST_MS 休む（同じ集計を毎分くり返さない）
+const PICK_N = 300, PICK_REST_MS = 30 * 60e3;
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
 // 項目（切り口のどれを埋めるか）。画面の「足りない項目」の並びもこの順
@@ -378,7 +379,9 @@ export async function runCompany(t, deps = {}) {
   else step("read", "skip", "読まなくても埋まった");
 
   // ⑥ マイナビ（未確認のときだけ。いまあるマイナビの調べの順番に入れる＝同じ検索を2回しない）
-  if (need.mynavi) { const n = await Promise.resolve(enqueueMynavi(name)).catch(() => 0); step("mynavi", "ok", n ? "マイナビの調べの順番に入れた（結果はマイナビの調べに入る）" : "マイナビの調べで調べ中か、最近調べた"); need.mynavi = false; }
+  //   自動の調べ（enqueueMynavi: null）では、AI と有料の検索を使うマイナビの調べに回さない（2026-12-25。夜の自動の処理で AI の回数を増やさないため）
+  if (need.mynavi && !enqueueMynavi) { step("mynavi", "skip", "自動の調べでは回さない（マイナビの掲載企業の一覧との突き合わせで分かる）"); need.mynavi = false; }
+  else if (need.mynavi) { const n = await Promise.resolve(enqueueMynavi(name)).catch(() => 0); step("mynavi", "ok", n ? "マイナビの調べの順番に入れた（結果はマイナビの調べに入る）" : "マイナビの調べで調べ中か、最近調べた"); need.mynavi = false; }
   else step("mynavi", "skip", "マイナビは確認済み");
 
   data.filled = ["pref", "gyoshu", "gyokai", "ats", "line", "hiring", "headcount", "employees", "founded", "capitalManYen", "bizHours"].filter((k) => (Array.isArray(data[k]) ? data[k].length : data[k]));
@@ -452,7 +455,7 @@ export async function pickCompanies(n, { ckey = "" } = {}) {
       GROUP BY 1)
     SELECT g.*, (SELECT m.data->>'status' FROM mc_mynavi m WHERE m.ckey = g.k) AS mn,
       -- 従業員数は、前の Web 調べ・マイナビの企業ページ（ASUMO の移植＝mc_intent_media）で分かっていれば、もう調べない
-      (COALESCE(w.data->>'employees','') <> '' OR EXISTS (SELECT 1 FROM mc_intent_media im WHERE im.ckey = g.k AND (im.state->'evidence'->'会社データ'->>'従業員数') IS NOT NULL)) AS emp_known
+      (COALESCE(w.data->>'employees','') <> '' OR EXISTS (SELECT 1 FROM mc_intent_media im WHERE im.ckey = g.k AND COALESCE(im.fp,'') <> '' AND (im.state->'evidence'->'会社データ'->>'従業員数') IS NOT NULL)) AS emp_known
     FROM g LEFT JOIN mc_cut_web w ON w.ckey = g.k
     WHERE ${ckey ? "true" : "(w.ckey IS NULL OR w.next_at IS NULL OR w.next_at <= now() OR COALESCE((w.data->>'v')::int,0) < " + WEB_V + ")"}
     ORDER BY g.open DESC, g.today DESC, g.held DESC, g.soon DESC, g.hot DESC, g.first_id LIMIT ${Math.max(1, n | 0)}`, p)).rows;
@@ -488,7 +491,7 @@ async function todayCounts() {
 }
 let _on = { v: false, at: 0 };
 async function isOn() {
-  if (killed() || autoOff()) return false;
+  if (killed()) return false;
   if (Date.now() - _on.at < 30e3) return _on.v;
   const r = (await P().query(`SELECT on_ FROM mc_cut_web_ctl WHERE id=1`).catch(() => ({ rows: [] }))).rows[0];
   _on = { v: !!(r && r.on_), at: Date.now() }; return _on.v;
@@ -514,7 +517,7 @@ async function one(t, deps = {}) {
   _last = { company: t.company, at: new Date().toISOString() };
   return out;
 }
-let _pumping = false, _pauseUntil = 0;
+let _pumping = false, _pauseUntil = 0, _pickUntil = 0;
 export async function cutWebPump(deps = {}) {
   if (!inNight()) { _queue = []; return; }   // 回すのは夜の窓（21:00〜翌7:00）だけ（2026-12-02 福井さん）。読みかけの1社は読み切る
   if (_pumping || Date.now() < _pauseUntil || !P() || !(await isOn())) return;
@@ -526,19 +529,26 @@ async function pumpOnce(deps) {
   const c = await todayCounts().catch(() => null); if (!c || c.n >= DAILY) return;
   let room = Math.min(CONC - _running, DAILY - c.n);
   while (room-- > 0) {
-    if (!_queue.length) _queue = (await pickCompanies(30).catch((e) => { console.error("[mccutweb] 調べる会社を選べませんでした", e.message); return []; })).filter((x) => !_busy.has(x.ckey));
+    if (!_queue.length) {
+      if (Date.now() < _pickUntil) return;
+      _queue = (await pickCompanies(PICK_N).catch((e) => { console.error("[mccutweb] 調べる会社を選べませんでした", e.message); return []; })).filter((x) => !_busy.has(x.ckey));
+      if (!_queue.length) _pickUntil = Date.now() + PICK_REST_MS;
+    }
     const t = _queue.shift(); if (!t) return;
     if (_busy.has(t.ckey)) continue;
     _busy.add(t.ckey); _running++;
     //   保存に失敗した（DB の不調など）ときは10分休む（次に調べ直す時刻が入らず、同じ会社をすぐ読み直し続けないように）
-    one(t, deps).catch((e) => { _pauseUntil = Date.now() + 10 * 60e3; console.error("[mccutweb] 1社の調べを保存できなかったので10分休みます", t.company, e.message); })
+    one(t, { enqueueMynavi: null, ...deps }).catch((e) => { _pauseUntil = Date.now() + 10 * 60e3; console.error("[mccutweb] 1社の調べを保存できなかったので10分休みます", t.company, e.message); })
       .finally(() => { _busy.delete(t.ckey); _running--; setTimeout(() => cutWebPump(deps).catch(() => {}), 500); });
   }
 }
+//   夜の様子（充足率の道具 mochicall_fill_stats の night.jobs）。止まっているときは、何で止まっているかを出す
+regNightJob("cutweb", "足りない情報の Web 調べ（公式サイト・gBizINFO。AI は使わない）", () => ({ running: _running > 0,
+  note: `${killed() ? "環境変数 MCCALL_CUTWEB=0 で止めています" : _on.at && !_on.v ? "切り口の画面で止めています" : `1日の上限 ${DAILY}社（うち Web 検索 ${SEARCH_DAILY}社）・いま ${_running}社・列 ${_queue.length}社・検索を使った会社 ${_searchedToday}社`}${_last ? `・最後 ${_last.company}` : ""}` }));
 let _started = false;
 export function startCutWeb() {
   if (_started) return; _started = true;
-  if (autoOff()) { setTimeout(() => ensureCutWeb().catch((e) => console.error("[mccutweb] 始められませんでした", e.message)), 30e3); return; }
+  if (killed()) { setTimeout(() => ensureCutWeb().catch((e) => console.error("[mccutweb] 始められませんでした", e.message)), 30e3); return; }
   setInterval(() => cutWebPump().catch(() => {}), 60e3);
   setTimeout(() => ensureCutWeb().then(() => cutWebPump()).catch((e) => console.error("[mccutweb] 始められませんでした", e.message)), 30e3);
 }
@@ -579,7 +589,7 @@ export function registerMcCutWeb(app, { adminOnly }) {
     const [cov, today, recent, ctl] = await Promise.all([coverage(req.query.fresh === "1"), todayCounts(),
       P().query(`SELECT company, data, steps, at FROM mc_cut_web ORDER BY at DESC LIMIT 15`).then((x) => x.rows),
       P().query(`SELECT on_, by_user, at FROM mc_cut_web_ctl WHERE id=1`).then((x) => x.rows[0] || null)]);
-    res.json({ ok: true, on: !!(ctl && ctl.on_) && !killed() && !autoOff(), killed: killed() || autoOff(), offMsg: killed() ? "" : autoOff() ? OFF_MSG : "", by: ctl ? ctl.by_user : "", switchedAt: ctl ? ctl.at : null,
+    res.json({ ok: true, on: !!(ctl && ctl.on_) && !killed(), killed: killed(), offMsg: "", by: ctl ? ctl.by_user : "", switchedAt: ctl ? ctl.at : null,
       today, caps: { daily: DAILY, search: SEARCH_DAILY, conc: CONC }, running: _running, last: _last, gbiz: gbizConfigured(), ...cov,
       recent: recent.map((r) => ({ company: r.company, at: r.at, filled: (r.data || {}).filled || [], need: (r.data || {}).need || [], data: r.data || {}, steps: r.steps || [] })) });
   }));
@@ -588,11 +598,10 @@ export function registerMcCutWeb(app, { adminOnly }) {
     await ensureCutWeb();
     if (killed()) return res.status(400).json({ error: "環境変数 MCCALL_CUTWEB=0 で止められています。Railway の環境変数を外してから押してください" });
     const on = !!(req.body || {}).on;
-    if (on && autoOff()) return res.status(400).json({ error: OFF_MSG });
     await P().query(`INSERT INTO mc_cut_web_ctl (id, on_, by_user, at) VALUES (1,$1,$2,now()) ON CONFLICT (id) DO UPDATE SET on_=$1, by_user=$2, at=now()`, [on, String(req.user || "").toLowerCase()]);
     _on = { v: on, at: Date.now() };
     console.log(`[mccutweb] 足りない情報の Web 調べを${on ? "始めました" : "止めました"} by ${req.user}`);
-    if (on) cutWebPump().catch(() => {});
+    if (on) { _pickUntil = 0; cutWebPump().catch(() => {}); }
     res.json({ ok: true, on });
   }));
   // 1社だけ今すぐ試す（管理者だけ。自動で回していなくても使える。今日の数には入る）。会社名で、切り口の範囲のリードから探す

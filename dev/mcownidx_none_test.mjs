@@ -81,12 +81,46 @@ await t("4 外したのを戻すと、また元の所有者の会社", async () 
   assert.equal(await other("足立 瞬弥", "f1", "株式会社エフワン"), true);
   assert.equal(await other("足立 瞬弥", "o1", "大沢工業株式会社"), false);
 });
-await t(`5 重さ：主のリスト${SCALE.leads}行で索引を作り直す`, async () => {
+// ---- 毎朝の補充の判定（mcOwnedByOthers）（2026-12-22 福井さん「自動補充の判定を直して」）----
+//   前は補充だけ BALES の元の所有者をそのまま読んでいて、未割り振りに戻した会社も「ほかの人の会社」のままだった
+const RAT = (await q(`SELECT run_at FROM mochica_bales_lists WHERE list_key=$1`, [LK])).rows[0].run_at;
+//   補充の候補1社を、その人から見てほかの人の会社とみなすか（bo は空＝同じ会社名のほかの行で見る。別のリストの同じ会社と同じ形）
+const blocked = async (me, cn) => (await D.mcOwnedByOthers(LK, RAT, COL, me))({ list_key: "sf:ほか", cn });
+await row("d1", "大沢 瑛太", "二重物産株式会社", { asg: D.BALES_NONE });
+await row("d2", "大沢 瑛太", "二重物産株式会社");
+await row("d3", "山田光治", "別二重株式会社"); await row("d4", "山田光治", "別二重株式会社");
+await q(`UPDATE mochica_bales_rows SET dup_of='d1' WHERE row_key='d2'`); await q(`UPDATE mochica_bales_rows SET dup_of='d3' WHERE row_key='d4'`);
+await row("a1", "大沢 瑛太", "配り直し株式会社", { asg: "足立" });   // 外したあと、補充で足立さんに配った行
+await q(`UPDATE mochica_bales_rows SET assign_prev='{"n":"","why":"clear","m":"大沢 瑛太"}' WHERE row_key='a1'`);
+await row("a2", "大沢 瑛太", "外していない株式会社", { asg: "足立" });   // 外していないのに自動で配られた行（取り上げるのが今までの決まり）
+await q(`INSERT INTO mochica_bales_hold (list_key, row_key, member, src) VALUES ($1,'a1','足立','auto:2026-12-22'), ($1,'a2','足立','auto:2026-12-22')`, [LK]);
+D.mcOwnerIndexReset();
+await t("5 補充：未割り振りに戻した会社は持ち主なし。外していない人の会社は今までどおり配らない", async () => {
+  assert.equal(await blocked("足立", "大沢工業株式会社"), false, "担当を外した大沢さんの会社がまだ止まる");
+  assert.equal(await blocked("足立", "岩浪物産株式会社"), true, "岩浪さんの会社が配られてしまう");
+  assert.equal(await blocked("岩浪 大己", "岩浪物産株式会社"), false);
+});
+await t("6 補充：まとめ先の担当を外したら、重複で隠した行の元の所有者でも止めない。外していなければ止める", async () => {
+  assert.equal(await blocked("足立", "二重物産株式会社"), false);
+  assert.equal(await blocked("足立", "別二重株式会社"), true);
+  assert.equal(await other("足立", "無い行", "二重物産株式会社"), false, "「かける」の判定とずれている");
+});
+await t("7 配り直した会社は、いまの担当の会社（本人からは取り上げない・ほかの人には配らない・本人の「かける」に出る）", async () => {
+  assert.equal(await blocked("足立", "配り直し株式会社"), false, "配った本人から取り上げてしまう");
+  assert.equal(await blocked("岩浪 大己", "配り直し株式会社"), true, "同じ会社を2人に配ってしまう");
+  assert.equal(await other("足立", "a1", "配り直し株式会社"), false, "配った本人の「かける」に出ない");
+  assert.equal(await other("岩浪 大己", "a1", "配り直し株式会社"), true);
+  assert.equal(await blocked("足立", "外していない株式会社"), true, "外していない会社の決まりが変わった");
+  assert.equal(await other("足立", "a2", "外していない株式会社"), true);
+});
+// 8（BALES の所有者を見なくしても、人が割り振った会社はほかの人に配らない）は、所有者を1つにする仕組みに置きかわったので dev/mcowner_test.mjs の D で確かめる
+await t(`9 重さ：主のリスト${SCALE.leads}行で索引を作り直す・補充の判定を作る`, async () => {
   const N = SCALE.leads, ks = [], ds = [], as = [];
   for (let i = 0; i < N; i++) { ks.push(`p${i}`); ds.push(JSON.stringify({ companyName: `会社${i}`, [COL]: ["福井", "本炭更紗", "大沢 瑛太", "岩浪 大己"][i % 4] })); as.push(i % 3 === 0 ? D.BALES_NONE : null); }
   await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, assign_name) SELECT $1, k, d::jsonb, $3, a FROM unnest($2::text[], $4::text[], $5::text[]) AS u(k, d, a)`, [LK, ks, RUN, ds, as]);
   //   PGlite は同じ Node の中で動くので、DB の時間も「止まった時間」に入る（本番の PostgreSQL では起きない）。全体の時間で見る
   await perf("持ち主の索引（3万行）", async () => { D.mcOwnerIndexReset(); return D.mcBalesOwnerIndex(LK, COL); }, { ms: 20000, block: 20000, runs: 2 });
+  await perf("補充の判定（3万行）", async () => D.mcOwnedByOthers(LK, RAT, COL, "足立"), { ms: 20000, block: 20000, runs: 2 });
   const idx = await D.mcBalesOwnerIndex(LK, COL);
   assert.equal(idx.row.has("p0"), false, "未割り振りの行が索引に入っている");
   assert.equal(idx.row.get("p1"), "本炭更紗");

@@ -19,6 +19,7 @@
 //   ・変えられるのは管理者（架電の管理者）だけ。AI・有料の API・SF への書き込み・自動の見回りは足していない（DB だけ）。
 import { dbPool, setTodayMix, mcTodayItems, mcBalesToday, mcBalesTodayPeek, TODAY_N, listUsers, BALES_TIER } from "./db.js";
 import { heatOf } from "./mcheat.js";
+import { DOC_BOOK_SQL } from "./mcdocfollow.js";   // 資料（doc-room）の予約画面も日程調整の動きに数える（2026-12-15）
 import { loadPeople } from "./mcpeople.js";
 import { RESCH_ORDER, LINE_ORDER, EVENT_ORDER, INTENT_ORDER } from "./mcxmark.js";
 import { OwnerName } from "./mcmodel_owner.js";
@@ -179,6 +180,7 @@ async function tagItems(items, keys = null) {
       const last = new Map((await P().query(`SELECT DISTINCT ON (lead_id) lead_id, outcome, created_at FROM mc_call_logs WHERE lead_id = ANY($1::int[]) AND NOT undone ORDER BY lead_id, created_at DESC`, [ids])).rows.map((r) => [r.lead_id, r]));
       const books = new Map();
       for (const b of (await P().query(`SELECT lead_id, opened_at, booked_at, open_n FROM mc_book_links WHERE lead_id = ANY($1::int[]) AND opened_at >= now() - interval '14 days'`, [ids]).catch(() => ({ rows: [] }))).rows) books.set(b.lead_id, [...(books.get(b.lead_id) || []), b]);
+      for (const b of (await P().query(DOC_BOOK_SQL, [ids]).catch(() => ({ rows: [] }))).rows) books.set(b.lead_id, [...(books.get(b.lead_id) || []), b]);
       for (const g of MIX_GROUPS) if (g.mc && need(g.k)) tags.set(g.k, new Set());
       for (const r of leads) { const id = idOf.get(r.sk); if (id == null) continue;
         const m = { revived_at: r.revived_at, heat: heatOf({ lead: r, logs: last.has(r.id) ? [last.get(r.id)] : [], books: books.get(r.id) || [] }).lv };

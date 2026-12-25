@@ -168,10 +168,21 @@ await t("2. 作る：手で作ったリード（src=csv）に1行・選んだ人
   assert.equal((ls.items.find((x) => x.list_key === HK) || {}).count, 1, "リスト管理の一覧に出ない");
   const own = await db.mcBalesHandoffList(NM); assert.ok(JSON.stringify(own).includes(HK), "その人の追加した会社に出ない");
 });
+// ---------- 2b. 作ったその場で MOCHICALL のリードになり、架電画面の検索に出る（2026-12-15 福井さん「検索画面で出てこない」）----------
+await t("2b. 作った直後（担当の人が「かける」を開く前）でも MOCHICALL のリードがあり、探してかける（browse）に出る", async () => {
+  assert.ok(made && made.leadId > 0, "作ったときに MOCHICALL のリードの番号が返らない");
+  const c = (await q(`SELECT src, src_key, company FROM mc_call_leads WHERE id=$1`, [made.leadId])).rows[0];
+  assert.deepEqual({ src: c.src, sk: c.src_key, co: c.company }, { src: "bales", sk: `${HK}|${made.rowKey}`, co: NEW.company });
+  const b = await call(A, "GET", `/api/mccall/browse?q=${encodeURIComponent("手作り商事")}&st=all`);
+  assert.ok(b.items.some((x) => x.id === made.leadId), "検索に出ない");
+  const b2 = await call(A, "GET", `/api/mccall/browse?q=${encodeURIComponent("9876")}&st=all`);
+  assert.ok(b2.items.some((x) => x.id === made.leadId), "電話番号で探して出ない");
+});
 
 // ---------- 3. はじく ----------
 await t("3. はじく：同じ会社（会社名・電話）・MOCHICALL にある会社・アプローチ禁止・練習の名前。行は増えない", async () => {
-  await fails(call(A, "POST", "/api/mccall/lead-new", NEW), 409, /前に手で作っています/);
+  //   作ったその場で MOCHICALL のリードにもなる（2b）ので、先に「もうある会社」で止まる。どちらで止まっても行は増えない
+  await fails(call(A, "POST", "/api/mccall/lead-new", NEW), 409, /前に手で作っています|もうある会社/);
   await fails(call(A, "POST", "/api/mccall/lead-new", { ...NEW, company: "別の名前の会社", email: "" }), 409, /前に手で作っています/);   // 電話が同じ
   await fails(call(A, "POST", "/api/mccall/lead-new", { ...NEW, phone: "03-1111-0000", email: "", url: "" }), 409, /前に手で作っています/);   // 会社名が同じ
   const L1 = (await q(`INSERT INTO mc_call_lists (name) VALUES ('作成の試験') RETURNING id`)).rows[0].id;
@@ -193,10 +204,12 @@ await t("3b. 禁止に当たっても確かめれば作れる。MOCHICALL では
   assert.equal(r.ok, true);
   const row = (await handRows()).find((x) => x.row_key === r.rowKey); assert.ok(row && row.data.banOk && row.data.banOk.by === A, "確かめた印が行に無い");
   const ok = (await q(`SELECT ckey, phones, bans, by_user FROM mc_ban_ok`)).rows; assert.equal(ok.length, 1, "例外が残っていない"); assert.deepEqual(ok[0].phones, ["0451112222"]);
-  //   MOCHICALL：同じ会社・同じ電話は入る（かけられる）。別の電話は止まる
+  //   MOCHICALL：同じ会社・同じ電話は入る（かけられる）。別の電話は止まる。
+  //   作ったその場で MOCHICALL のリードにもなる（2026-12-15）ので、禁止で止まらずに入っていることを見る（もう1回入れると「もうある」になる）
   const L2 = (await q(`INSERT INTO mc_call_lists (name) VALUES ('禁止の例外の試験') RETURNING id`)).rows[0].id;
+  assert.ok((await q(`SELECT 1 FROM mc_call_leads WHERE src='bales' AND company LIKE '%禁止物産%'`)).rows.length, "確かめた会社が、作ったときに MOCHICALL に入っていない");
   const a = await mcc.addLeadUnique({ list_id: L2, src: "csv", src_key: "0451112222", company: "株式会社 禁止物産", phone: "045-111-2222" });
-  assert.equal(a.added, true, `確かめた会社が MOCHICALL に入らない（${JSON.stringify(a)}）`);
+  assert.ok(a.added || (a.dup && a.dup.kind === "tel"), `確かめた会社が禁止で止まった（${JSON.stringify(a)}）`);
   const b2 = await mcc.addLeadUnique({ list_id: L2, src: "csv", src_key: "0459990000", company: "禁止物産", phone: "045-999-0000" });
   assert.equal(b2.banned, true, "別の電話の同じ名前の会社まで通った");
   //   kincall などの判定（db.js）は今までどおり止める
@@ -204,8 +217,11 @@ await t("3b. 禁止に当たっても確かめれば作れる。MOCHICALL では
   //   あとから別の禁止（理由の違うもの）が付いたら、また止まる
   await q(`INSERT INTO approach_bans (company, phone, reason, source) VALUES ('', '045-111-2222', '新しく付いた禁止', 'manual')`);
   await db.loadApproachBans(true);
-  const bannedIds = async () => (await mcc.withBans({ hideDnc: true }, [L2]))._banned;
-  assert.deepEqual(await bannedIds(), [a.id], `新しい禁止で止まらない、または確かめていない会社まで止めた`);
+  //   見るのは、確かめた会社が入っているリスト（作ったときに入ったリードなら、そのリスト）
+  const okId = a.added ? a.id : a.dup.lead_id;
+  const okList = a.added ? L2 : (await q(`SELECT list_id FROM mc_call_leads WHERE id=$1`, [okId])).rows[0].list_id;
+  const bannedIds = async () => (await mcc.withBans({ hideDnc: true }, [okList]))._banned;
+  assert.deepEqual(await bannedIds(), [okId], `新しい禁止で止まらない、または確かめていない会社まで止めた`);
   await q(`DELETE FROM approach_bans WHERE reason='新しく付いた禁止'`); await db.loadApproachBans(true);
   assert.deepEqual(await bannedIds(), [], "確かめた会社がかける画面で止まる");
   //   企業リストのシートに当たったら疑いとして返し、確かめれば印（ng）を付けずに作る
@@ -253,6 +269,22 @@ await t(`5. 重さ：主のリスト2万件・手で作ったリスト5千件・
     k++; const r = await call(A, "POST", "/api/mccall/lead-new", { company: `株式会社 重さ${k}`, phone: `0120-77-${String(1000 + k)}`, member: ppl[k % ppl.length] });
     assert.equal(r.ok, true);
   }, { ms: 3000, block: 3000 });
+});
+
+// ---------- 6. 電話なし・メールだけでも作れる（2026-12-15 福井さん「電話なしでもメールがあればリードを作れるように」）----------
+await t("6. 電話が空でもメールがあれば作れて、MOCHICALL のリードになる。電話もメールも空なら 400", async () => {
+  await fails(call(A, "POST", "/api/mccall/lead-new", { company: "株式会社 連絡なし", phone: "", email: "", member: NM }), 400, /電話番号かメールアドレス/);
+  const r = await call(A, "POST", "/api/mccall/lead-new", { company: "株式会社 メールだけ商会", phone: "", email: "Saiyo@MailOnly.example.co.jp", person: "佐藤", member: NM });
+  assert.equal(r.ok, true); assert.ok(r.leadId > 0, "MOCHICALL のリードの番号が返らない");
+  const d = (await q(`SELECT data FROM mochica_bales_rows WHERE list_key=$1 AND row_key=$2`, [HK, r.rowKey])).rows[0].data;
+  assert.equal(d.email, "saiyo@mailonly.example.co.jp"); assert.equal(d.companyTel1, undefined, "空の電話が入った");
+  const c = (await q(`SELECT company, phone FROM mc_call_leads WHERE id=$1`, [r.leadId])).rows[0];
+  assert.equal(c.company, "株式会社 メールだけ商会"); assert.ok(!String(c.phone || "").replace(/\D/g, ""), "電話の無いリードに番号が付いた");
+  //   電話なしの2社目（別の会社）も作れる（空の電話どうしを同じ会社とみなさない）
+  const r2 = await call(A, "POST", "/api/mccall/lead-new", { company: "株式会社 メールだけ工業", email: "jinji@mailonly2.example.co.jp", member: NM });
+  assert.equal(r2.ok, true);
+  //   同じ会社名はこれまでどおり止まる
+  await fails(call(A, "POST", "/api/mccall/lead-new", { company: "株式会社 メールだけ商会", email: "x@mailonly.example.co.jp", member: NM }), 409, /前に手で作っています|もうある会社/);
 });
 
 say(`\n${failed ? "NG" : "OK"}  ${n}件 ok / ${failed}件 NG`);

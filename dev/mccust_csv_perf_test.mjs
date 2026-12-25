@@ -20,7 +20,8 @@ const edits = rowsOf(2000, (i) => i % 2 ? { id: i, op: "del", keys: custKeys({ n
   : { id: i, op: "add", keys: custKeys({ names: [`手で足した会社${i}`] }), name: `手で足した会社${i}`, sfid: "" });
 const eff = await perf(`CSV ${parsed.rows.length} 行に手の直し 2000 件を重ねる`, () => applyEdits({ id: 1, rows: parsed.rows }, edits), { ms: 300, block: BUDGET.onceMs });
 await perf(`手の直しを重ねた ${eff.rows.length} 行と SF ${N} 社を突き合わせ`, () => mergeCsv(data, eff), { ms: 300, block: BUDGET.onceMs });
-// CSV が無いとき（2026-12-14 夕 福井さん「CSV の企業だけ」）：顧客リストは空。SF の会社を突き合わせるだけ
-const noCsv = await perf(`CSV なし：SF ${N} 社と空の顧客リストを突き合わせ`, () => mergeCsv(data, applyEdits(null, edits)), { ms: 300, block: BUDGET.onceMs });
-if (!noCsv.csv.noCsv || noCsv.rows.some((r) => r.inCsv)) throw new Error("CSV なしの顧客リストに会社が入っています");
+// CSV が無いとき（2026-12-14 夜「CSV は必須にしなくていい」）：SF で有効な会社に手の直し（外す）を重ねる
+const sfEdits = edits.map((e) => (e.op === "del" ? { ...e, keys: custKeys({ names: [`株式会社テスト${e.id * 2}`] }) } : e));
+const noCsv = await perf(`CSV なし：SF ${N} 社に手の直し 2000 件を重ねて突き合わせ`, () => mergeCsv(data, applyEdits(null, sfEdits)), { ms: 300, block: BUDGET.onceMs });
+if (!noCsv.csv.sfBase || !noCsv.csv.noCsv || !noCsv.csv.removedN) throw new Error("CSV なしの顧客リストに手の直しが効いていません");
 console.log("done");

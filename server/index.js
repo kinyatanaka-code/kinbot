@@ -1,9 +1,13 @@
 // server/index.js
+import { registerSpaceEditor } from "./spaceedit.js";
 import { SHOBO_TOOLS, shoboMcpCall } from "./mcshobomcp.js";
 import { addKinbotTools } from "./mcp.js";   // SHOBO のコネクタ（2026-11-29）
+import { SPACE_TOOLS, makeSpaceMcpCall } from "./spacemcp.js";   // 空間エディタをコネクタから動かす（2026-12-20）
 import { slowLabel, slowReport, slowReset } from "./slowwatch.js";   // 重いときに何が止めているかを測る（いちばん先に読み込む）（2026-11-26）
 import { isNoMeetingTitle, isReschedResetTitle } from "./apotitle.js";
 import "dotenv/config";
+import { docCapLoad, docCapSetLimit, docCapStatus, geminiPrice } from "./doccap.js";
+import { runForOwner, setShoboOwners } from "./gemini_failover.js";
 import { geminiFailoverStatus, setTextViaGroq, groqRouteStats, geminiBusyStats, geminiUsageDrain, geminiSearchCapLoad, geminiSearchCapStatus, shoboContextMiddleware, shoboSpendLoad, shoboSpendSnapshot, shoboGeminiStatus } from "./gemini_failover.js";   // Geminiのキーが止まったら予備のキーへ（いちばん先に読み込む）
 import path from "node:path";
 import http from "node:http";
@@ -13,6 +17,7 @@ import { mcBalesImportList, dbDiag, psMembersList, psMembersUpsert, psMemberSetA
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import express from "express";
+import * as XLSX from "xlsx";
 import multer from "multer";
 import fs from "node:fs";
 import { WebSocketServer } from "ws";
@@ -33,6 +38,7 @@ import { sendApoMail, sendTestApoMail, runReminderSweep, listTomorrowReminders, 
 import { startKasasagi, getKasasagi, stopKasasagi, feedTranscript, kasasagiInfo,
          buildScript, buildReport, faceState, SLIDE_LABELS } from "./kasasagi.js";
 import { notifyAssigned, notifyAssignFailed, notifyMailDraft, notifyChat, notifyAll, notifyPerson, notifyTargets, chatWebhookUrl, chatInfo, NOTIFY_KINDS, notifyDisabledSet } from "./chat.js";
+import { kbLineEnabled, kbLineVerify, kbLineHandle, kbLineIssueCode, kbLineStatus, kbLineUnlink, kbLineReports } from "./kbline.js";
 import { placesEnabled, fetchPlaceHours, openState } from "./places.js";
 import { deepgramReady, transcribeUrl, setDeepgramKeys, deepgramKeyStatus, deepgramTestKey, deepgramActiveLast4 } from "./deepgram.js";
 import { zoomPresence, zoomPhoneConfigured, zoomPhonePing, zoomPhoneUsers, zoomPhoneCallHistory as _zpCallHistory, zoomResultToKincall, zoomPhoneRecordings as _zpRecordings, zoomDownload, zoomPhoneUserNumber } from "./zoomphone.js";
@@ -46,6 +52,7 @@ import { handleZoomPhoneEvent } from "./mcplay.js";
 import { rosterHit, startsWithSurname } from "./mcname.js";   // 名前の照合（異体字・姓名の順などをそろえる）（2026-11-23）
 import { loadPeople, registeredKeys, MCCALL_ADMIN_SURNAMES } from "./mcpeople.js";   // 名簿の人をメールで結びつける（判定はメールが最優先）（2026-11-23）
 import { registerMcDash, MCDASH_ROSTER } from "./mcdash.js";   // SHOBO のダッシュボード（SF・Zoom Phone・シフト表を毎回読む）（2026-11-17）   // SHOBO の架電（DOC の kincall とは別の表）（2026-11-16）
+import { kbUsageMiddleware, kbUsageReport } from "./kbusage.js";   // kinbot 本体の API・MCP ツールの使われ方を数える（2026-12-16 田中さん）
 import { mcAuditMiddleware, registerMcAudit } from "./mcaudit.js";   // MOCHICA の書き込み操作を「いつ・だれが・何を」DBに残す（2026-11-19 福井さん）
 import { registerTeleapoScience } from "./teleapo_routes.js";   // テレアポ科学モデル v1：文字起こし→問題の場所の診断（2026-11-16）
 import { registerKnowkinFeed } from "./knowkin_feed.js";   // knowkin（田中さんの第二の脳）に商談・架電・kinXsの記録を渡す読み取り専用の入口（2026-11-21 田中さん）
@@ -177,7 +184,7 @@ import {
   getSmartLink,
   getSmartLinkByEvent,
   findSmartLinkByLabelStart,
-  noticeOnce,
+  noticeOnce, companyCacheGet, companyCacheSet,
   listDevNotes,
   updateDevNote,
   deleteDevNote,
@@ -606,7 +613,7 @@ import {
   deleteRepTeam,
   listInterns,
   listInsideShifts,
-  upsertInsideShift, setInsideShiftAbsent, setDocBundle, getDocBundleInfo, callSheet, callSheetFacets, callSheetSetAssigned, callSheetSetDone, callLogResultsByTargets, lastAddStats, callListAndGroup, zoomShareList, zoomShareUpsert, zoomShareRemove, zoomSharePass, zoomShareEmp, zoomCheckout, zoomRelease, zoomHeldBy, zoomCheckoutsBetween, zoomConfirm, isKincsOnlyUser, addKincsUser, listKincsUsers, kincsOverlayAll, kincsOverlayPatch, caseSharePrefillLocal, caseShareMeetingText, mergeCallListInto, setCallListsOrder, groupPoolCount, distributeGroupLeads, moveRecycleCToCold, ensureMemberSlotLists, bulkDeleteEmptyLists, autoGroupListsByName, listGroupNameOf, moApoLogsOn, apoOwnerByCompany, arList, arUpdate, arFindByNo, arRecon, arReconSet, arExportLog, arExports, arHistory, arInboxHas, arInboxAdd, arInboxList, arInboxGet, arInboxSet, arInboxUnconfirmed, kxVoiceList, kxVoiceAdd, kxVoiceSet, kxVoiceScanned, kxVoiceMarkScanned, kxDocAiSave, kxDocAiKnownMsgs, kxDocAiList, kxDocAiCounts, kxDocAiAll, kxDocAiAllFull, kxDocAiKeys, kxDocAiRaw, kxDocAiNoQa, kxDocAiSetQa, kxDocAiLast, kxDocAiDedupe, kxDocAiOther, kxDocAiFixMeihou, aiUsageAdd, aiUsageList, arSyncAccounts, arSyncApply, arSyncLog, arSyncLast, boxSummary, boxAdd, boxRemove, listBoxTargetsForMember, boxIdsOf, lastMemoLogs, lastCallLogs, kxActionsList, kxActionUpsert, kxAccessList, kxAccessSet, kxAccessSetGa, kxAccessGaSet, bvdPut, bvdGet,
+  upsertInsideShift, setInsideShiftAbsent, setDocBundle, getDocBundleInfo, callSheet, callSheetFacets, callSheetSetAssigned, callSheetSetDone, callLogResultsByTargets, lastAddStats, callListAndGroup, zoomShareList, zoomShareUpsert, zoomShareRemove, zoomSharePass, zoomShareEmp, zoomCheckout, zoomRelease, zoomHeldBy, zoomCheckoutsBetween, zoomConfirm, isKincsOnlyUser, addKincsUser, listKincsUsers, kincsOverlayAll, kincsOverlayPatch, caseSharePrefillLocal, caseShareMeetingText, mergeCallListInto, setCallListsOrder, groupPoolCount, distributeGroupLeads, moveRecycleCToCold, ensureMemberSlotLists, bulkDeleteEmptyLists, autoGroupListsByName, listGroupNameOf, moApoLogsOn, apoOwnerByCompany, arList, arPlanFromProducts, arUpdate, arFindByNo, arRecon, arReconSet, arExportLog, arExports, arHistory, arInboxHas, arInboxAdd, arInboxList, arInboxGet, arInboxSet, arInboxUnconfirmed, kxVoiceList, kxVoiceAdd, kxVoiceSet, kxVoiceScanned, kxVoiceMarkScanned, kxDocAiSave, kxDocAiKnownMsgs, kxDocAiList, kxDocAiCounts, kxDocAiAll, kxDocAiAllFull, kxDocAiKeys, kxDocAiRaw, kxDocAiNoQa, kxDocAiSetQa, kxDocAiLast, kxDocAiDedupe, kxDocAiOther, kxDocAiFixMeihou, aiUsageAdd, aiUsageList, arSyncAccounts, arSyncApply, arSyncLog, arSyncLast, boxSummary, boxAdd, boxRemove, listBoxTargetsForMember, boxIdsOf, lastMemoLogs, lastCallLogs, kxActionsList, kxActionUpsert, kxAccessList, kxAccessSet, kxAccessSetGa, kxAccessGaSet, bvdPut, bvdGet,
   deleteInsideShiftsBetween,
   listShiftPersonNames,
   isShiftSubmitted,
@@ -627,6 +634,7 @@ import {
   getDealBrief,
   saveDealBrief,
   normCompanyKey,
+  kcFolderOfDoc, setDocLinkFolder, syncFolderLinks, kcCloudDocs, kcCloudAttach, kcCloudDetach, kcCloudLinks, spaceBackupAdd, spaceBackupList, spaceBackupGet, spaceBackupRecent, spaceGroupList, spaceGroupAdd, spaceGroupDel, spaceMapGet, spaceMapSet, spaceMapImageAdd, spaceMapImageGet, kxProdCoNo, kxProdList, kxProdGet, kxProdAdd, kxProdUpdate, kxProdKeyExists, kxProdRecent, kxProdAutoMailAssignees, kxProdThread, kxProdUpdateAdd, kxProdUpdateGet, kxProdUpdateDel, kxProdFileAdd, kxProdFileGet, kxProdFileDel, kxProdLogAdd, kcFolders, kcFolderAdd, kcFolderGet, kcFolderRename, kcFolderDelete, kcDocMove,
   findCallTargetPhone,
   migrateCompanyKeysNfkc,
   makeCompanyMatcher,
@@ -678,7 +686,7 @@ import {
   insertProposalFile,
   listProposalFiles,
   deleteProposalFile,
-  loadApproachBans, approachBanHitSync, approachBanHit, dropApproachBanned, stageLeadsLight, empOutJs, KC_OUT_NAME_RE, listApproachBans, addApproachBans,
+  loadApproachBans, approachBanHitSync, approachBanHit, dropApproachBanned, stageLeadsLight, plannedLists, plannedLeads, plannedAfterAdd, importSkips, findTargetsElsewhere, pullTargets, releasePlannedList, cancelPlannedList, empOutJs, KC_OUT_NAME_RE, listApproachBans, addApproachBans,
   removeApproachBan, replaceSfApproachBans, applyApproachBansToTargets,
   saveOauthToken, listOauthTokensFor, deleteOauthTokensFor,
 } from "./db.js";
@@ -730,7 +738,9 @@ import {
   gmailDeleteDraft,
   parseEmailAddr, driveEnsureFolder, driveUploadFromUrl, driveShareDomain, driveStream, driveStartResumable, driveSendChunk, driveUploadFile, driveFindCompanyFiles, driveShareAnyone, driveEnsurePath, driveMoveFile, driveListChildren, driveTrash,
   appendSheetRow, writeSheetNewTab, checkSheet, gmailListMessages, readSheet, updateSheetCells, updateSheetRanges, diagnoseSheet,
-  writeViaAppsScript, tokenScopes, getCalendarEvent, getCalendarEventState, freeBusy, isSlotFree, patchCalendarEvent , driveUploadBuffer, driveEnsureFolderId, driveSyncConverted, driveShareUser, gmailFindSentRequests, gmailFindLoginCode, docTabsText, googleDirectoryAll } from "./google.js";
+  writeViaAppsScript, tokenScopes, getCalendarEvent, getCalendarEventState, freeBusy, isSlotFree, patchCalendarEvent , driveUploadBuffer, driveEnsureFolderId, driveSyncConverted, driveShareUser, gmailFindSentRequests, gmailFindLoginCode, docTabsText, googleDirectoryAll, gmailMessageIds, gmailReadMessage, googleAccessToken } from "./google.js";
+import { GTASKS_SCOPE, gtasksApi, gtUser, gtActive, gtSet, gtSync } from "./gtasks.js";
+import { MAIL_REPLY_BOX, mailReplyOutIds, dropMailReplied, mailReplyCount, knownReplyIds, saveReplies, applyMailReplies, listMailReplyOut, recentMailReplyOut, decideMailReplied, restoreMailReplied } from "./kcmailreply.js";
 import { startScheduler } from "./scheduler.js";
 import { muxConfigured, startVodUpload, waitVodPlayback, muxStorageSummary, listAssets, deleteAsset, findAssetByPlaybackId, enableMp4, mp4Url, readyMp4Name, getAsset } from "./mux.js";
 import { liveConfigured, createLiveStream, disableLiveStream, playbackUrl as livePlaybackUrl, liveInfo, liveStatus, cfCustomerCodeCheck, cleanupOldLiveInputs, relayMap, relayDestFor } from "./live.js";
@@ -1006,13 +1016,19 @@ function isKincallSelfSettingPath(p) {
     // 案件共有の窓（記録の窓の「🤝 案件共有」：下書きを埋める・共有先を探す・送信の設定）（2026-11-09：インターン生には動いていなかった）
     p.startsWith("/api/case-share/") ||
     // シフトの提出（本人の分だけ読み書きする）。インターン生に送るページなのに開けず、kincall に戻されていた（2026-11-20 田中さん）
-    p === "/shift.html" || p === "/api/shift/me" || p === "/api/shift/load" || p === "/api/shift/save";
+    p === "/shift.html" || p === "/api/shift/me" || p === "/api/shift/load" || p === "/api/shift/save" ||
+    // LINEで報告（連携コードを出す・自分の報告を読む）。インターン生も自分の LINE をつなげるように（2026-12-21 田中さん）
+    p === "/line.html" || p === "/api/line/status" || p === "/api/line/code" || p === "/api/line/unlink" || p === "/api/line/reports";
 }
 
 const OPEN_PATHS = new Set([
   "/api/recall/webhook", "/api/zoom/webhook",
+  // kinbot の公式LINE の受け口（LINE の署名で守る）（2026-12-21）
+  "/api/line/webhook",
   // MOCHICA：MiiTel の Outgoing Webhook（会議履歴）の受け口。合言葉（Bearer）で守る（2026-11-12）
   "/api/mochica/miitel/webhook",
+  // MOCHICA：メール一斉配信の「配信停止」ページ（受け取った人が押すので、ログインなし。署名つきの目印が合うものだけ受ける。server/mcbulk.js）（2026-12-24）
+  "/api/mccall/bulk/unsub",
   // 解約フォームの送信をすぐ知らせてもらう入口（Googleフォームのスクリプトから。合言葉で守る）（2026-11-10）
   "/api/kinxs/autorenew/form-hook", "/api/login", "/api/register", "/api/auth-info",
   // パスワード再発行（ログインできない人が使う。本人確認はGoogle、state は署名つき）（2026-11-16）
@@ -1282,6 +1298,11 @@ app.use(async (req, res, next) => {
   if (req.path === "/gem") return res.redirect(`/login.html?next=${encodeURIComponent(encodeURIComponent(req.originalUrl))}`);
   // シフト提出のリンクから来た人も、ログインのあとシフトのページに戻す（2026-11-20：インターン生に送るリンク）
   if (req.path === "/shift.html") return res.redirect(`/login.html?next=${encodeURIComponent(encodeURIComponent("/shift.html"))}`);
+  // LINEで報告のページも、ログインのあと戻す（2026-12-21）
+  if (req.path === "/line.html") return res.redirect(`/login.html?next=${encodeURIComponent(encodeURIComponent("/line.html"))}`);
+  // kinXs をスマホのホーム画面から開いた人も、ログインのあと kinXs に戻す（2026-12-15 田中さん「スマホで kinxs だけ見れるようにしたい。
+  //   今は kinbot から kinxs 入る感じだからめんどくさい」）。前はログインすると必ず kinbot のホームに行っていた
+  if (req.method === "GET" && /^\/kinxs(?:\.html)?$/.test(req.path)) return res.redirect(`/login.html?next=${encodeURIComponent(encodeURIComponent(req.originalUrl))}`);
   return res.redirect("/login.html");
 });
 
@@ -1305,6 +1326,11 @@ app.use(
   "/api/zoom/webhook",
   express.json({ verify: (req, _res, buf) => (req.rawBody = buf) })
 );
+// kinbot の公式LINE：署名は本文そのままで確かめるので、読み取る前の中身を残す（2026-12-21）
+app.use(
+  "/api/line/webhook",
+  express.json({ verify: (req, _res, buf) => (req.rawBody = buf) })
+);
 // まとめて送る操作（重複予定の削除・URLの一括発行など）があるので、
 // 既定の100kbだと足りずに「Payload Too Large」のHTMLが返ってしまう。
 // kinbotに聞く：ファイル（画面の写真・PDFなど）を添えられるので、ここだけ大きめ
@@ -1314,10 +1340,13 @@ app.use("/mcp", express.json({ limit: "40mb" }));   // MiiTel の会議を文字
 app.use("/api/calls/from-report", express.json({ limit: "40mb" }));   // SFレポートを2000行ずつ分けて全件取るようにしたので、何千行でも送れるように（2026-11-27）
 app.use("/api/mochica/customers/csv", express.json({ limit: "20mb" }));   // 顧客リストの CSV（数千社）を一度に受け取る（2026-11-30 福井さん）
 app.use("/api/neoen/job-result", express.json({ limit: "40mb" }));   // NEOEN の「リストに接点を追加」の結果（2,000社分）を受け取る（2026-12-05）
+app.use("/api/space/map-image", express.json({ limit: "12mb" }));   // 間取り図の画像（画面で小さくしてから送る。2026-12-21）
 app.use(express.json({ limit: "5mb" }));
 app.use(express.urlencoded({ extended: true })); // OAuth承認画面の<form>送信（application/x-www-form-urlencoded）用
 // SHOBO の画面・API から来た Gemini 呼び出しに印を付ける（専用キー・月の上限）。本文の読み取りのあとに置かないと、印が途中で消える
 app.use(shoboContextMiddleware);
+// API の道ごとの呼び出し回数を数える（ログインの見分けのあと・道より前に置く。返し終わってから数えるので、操作は遅くならない）
+app.use(kbUsageMiddleware);
 
 // kinbot OAuthサーバー（Claude.aiのカスタムコネクタが自動で試すOAuthフローに対応）
 mountOauthServer(app);
@@ -2302,7 +2331,10 @@ function hasClearTimingAgreement(ext, meetingMonth) {
 }
 
 // 1商談を抽出してイベントログに保存する（finalize / アップロード / 手動 / バックフィルから呼ぶ）
-async function runExtraction(botId, forceProvider) {
+async function runExtraction(botId, forceProvider) {   // MOCHICA の担当の商談なら SHOBO のキーで（2026-12-22）
+  const m0 = await getMeeting(botId); return runForOwner(m0 && m0.owner, () => runExtractionInner(botId, forceProvider));
+}
+async function runExtractionInner(botId, forceProvider) {
   const m = await getMeeting(botId);
   if (!m) throw new Error("商談が見つかりません");
   if (m.category && m.category !== "商談") return null; // 商談以外は対象外
@@ -2704,7 +2736,7 @@ async function sweepMeetingSfRecords({ max = 8 } = {}) {
               const text = (Array.isArray(m.transcript) ? m.transcript.map((u) => `${(u.speaker && u.speaker.name) || ""}: ${u.text || ""}`).join("\n") : String(m.transcript || "")).slice(-12000);
               const speakers = [...new Set((Array.isArray(m.transcript) ? m.transcript : []).map((u) => u.speaker && u.speaker.name).filter(Boolean))];
               const dateStr = new Date(m.created_at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" });
-              const rev = await analyzeMeeting({ transcript: text, repName: m.rep_name || m.owner_name || "", dateStr, speakers, title: m.title });
+              const rev = await runForOwner(m.owner, () => analyzeMeeting({ transcript: text, repName: m.rep_name || m.owner_name || "", dateStr, speakers, title: m.title }));
               if (rev && rev.summary) { await saveAnalysis(m.bot_id, rev).catch(() => {}); s = rev.summary; m.summary = s; }
               hasSummary = !!(s.overview || (s.key_points || []).length || (s.action_items || []).length || (s.customer_concerns || []).length || s.formatted);
               if (hasSummary) console.log(`[商談自動記録] 要約が無かったので生成しました：${m.title || m.bot_id}`);
@@ -3979,6 +4011,15 @@ async function groupMonthlyApoGoal() {
     return mx;
   } catch { return 0; }
 }
+// その日に取ったアポ（スラッグつき）。割り振り通知が届かなかったアポを探して、下の renotify で送り直すため（2026-12-17 田中さん「通知が1件いってない」）
+app.get("/api/apo/taken", async (req, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: "ログインしてください" });
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || "")) ? String(req.query.date) : new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+    const rows = await aposTakenInRange({ from: d, to: d, limit: 500 });
+    res.json({ items: rows.map((a) => ({ slug: a.slug, label: a.label, setter: a.setter, owner: a.current_owner, start: a.start_time, taken: a.taken_at, business: a.business })) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 // 能美のように、立ち上げ済み・メール済みで、Chatの割り振り通知だけ届かなかったとき用。
 app.post("/api/apo/:slug/renotify", async (req, res) => {
   try {
@@ -4785,6 +4826,41 @@ app.get("/api/shift/people", async (req, res) => {
 });
 
 // ログイン本人の表示名（あいさつ用）
+// ---- kinbot の公式LINE：社内メンバーの報告を残す（2026-12-21 田中さん「kinbotという公式ラインを作ってそこで読み取るようにしたい」） ----
+// 受け口：LINE には先に 200 を返し（遅いと送り直してくるため）、中身はそのあとで処理する
+app.post("/api/line/webhook", (req, res) => {
+  if (!kbLineVerify(req.rawBody, req.get("x-line-signature"))) return res.status(401).end();
+  res.status(200).end();
+  kbLineHandle((req.body && req.body.events) || []).catch((e) => console.error("[kbline]", e.message));
+});
+const lineMe = (req) => String(req.user || "").trim().toLowerCase();
+const lineBoss = (req) => !!(req.isAdmin || isAdmin(req.user));
+app.get("/api/line/status", async (req, res) => {
+  try { res.json({ ok: true, ...(await kbLineStatus(lineMe(req))), admin: lineBoss(req) }); }
+  catch (e) { res.status(500).json({ error: `LINEの連携の状態を読めませんでした：${e.message}` }); }
+});
+app.post("/api/line/code", async (req, res) => {
+  try {
+    if (!kbLineEnabled) return res.status(400).json({ error: "kinbot の公式LINEがまだ設定されていません。管理者に、LINE の鍵（KINBOT_LINE_CHANNEL_SECRET・KINBOT_LINE_ACCESS_TOKEN）を入れてもらってください。" });
+    res.json({ ok: true, code: await kbLineIssueCode(lineMe(req)) });
+  } catch (e) { res.status(500).json({ error: `連携コードを出せませんでした：${e.message}` }); }
+});
+app.post("/api/line/unlink", async (req, res) => {
+  try { res.json({ ok: true, n: await kbLineUnlink(lineMe(req)) }); }
+  catch (e) { res.status(500).json({ error: `連携を外せませんでした：${e.message}` }); }
+});
+// 報告の一覧：本人は自分の分だけ。管理者は全員の分（email で人をしぼれる）
+app.get("/api/line/reports", async (req, res) => {
+  try {
+    const boss = lineBoss(req);
+    const email = boss ? String(req.query.email || "") : lineMe(req);
+    const rows = await kbLineReports({ email, all: boss && !email, days: req.query.days });
+    let names = {};
+    try { for (const u of await listUsers()) names[String(u.username || u.email || "").toLowerCase()] = u.name || ""; } catch {}
+    res.json({ ok: true, admin: boss, items: rows.map((r) => ({ ...r, name: names[r.email] || "" })) });
+  } catch (e) { res.status(500).json({ error: `報告を読めませんでした：${e.message}` }); }
+});
+
 app.get("/api/shift/me", async (req, res) => {
   const p = shiftPerson(req); if (!p) return res.status(401).json({ error: "ログインが必要です" });
   res.json({ ok: true, email: p, name: await shiftUserName(p) });
@@ -5733,6 +5809,25 @@ async function lookupCompanyInfo(company, email, sfUser, hint = "") {
 
 // 会社名・メールから、会社サイトのURLを探す（SFに書かない・純粋な照会）。
 // 1) メールのドメイン（フリーメール除く） 2) gBizINFO 3) ネット検索（Gemini＋Google検索連携）
+
+// 会社の調べ（Google 検索つきの AI）を、会社ごとの控えから先に引く（2026-12-18 田中さん「一度調べた会社の情報は覚えておいて、同じ会社は調べ直さないようにする」）。
+//   見つかった答えは30日、見つからなかった答えも7日は控えて、同じ会社を何度も調べないようにする（お金がかかるのは調べた回だけ）
+const _ccKey = (company, url = "") => `${normCompanyKey(company || "")}|${String(url || "").replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/.*$/, "").toLowerCase()}`;
+async function enrichCompanyCached({ name = "", url = "" } = {}) {
+  const key = _ccKey(name, url); if (!normCompanyKey(name || "")) return enrichCompany({ name, url });
+  const hit = await companyCacheGet(key, "enrich", 30); if (hit && (hit.data || (await companyCacheGet(key, "enrich", 7)))) return hit.data || null;
+  const g = await enrichCompany({ name, url }).catch(() => null);
+  await companyCacheSet(key, "enrich", g && (g.website || g.company_url || g.location || g.employees) ? g : null);
+  return g;
+}
+async function lookupEmployeeCountCached(company, hint = "") {
+  const key = _ccKey(company, hint); if (!normCompanyKey(company || "")) return lookupEmployeeCount(company, hint);
+  const hit = await companyCacheGet(key, "emp", 30); if (hit && (hit.data || (await companyCacheGet(key, "emp", 7)))) return hit.data || { found: false };
+  const emp = await lookupEmployeeCount(company, hint).catch(() => null);
+  await companyCacheSet(key, "emp", emp && emp.found ? emp : null);
+  return emp;
+}
+
 async function lookupCompanyWebsite(company, email) {
   const domain = String(email || "").split("@")[1] || "";
   const 一般 = /^(gmail|yahoo|outlook|hotmail|icloud|docomo|ezweb|au|softbank|me|ymobile|nifty|so-net|biglobe|live|aol)\./i.test(domain);
@@ -5745,7 +5840,7 @@ async function lookupCompanyWebsite(company, email) {
     }
   } catch (e) { console.warn("[URL照会] gBiz失敗", e.message); }
   try {
-    const g = await enrichCompany({ name: company, url: "" }).catch(() => null);
+    const g = await enrichCompanyCached({ name: company, url: "" }).catch(() => null);
     const url = g && (g.website || g.company_url);
     if (url && /^https?:\/\//i.test(url)) return { url, source: "web" };
   } catch (e) { console.warn("[URL照会] ネット検索失敗", e.message); }
@@ -5782,7 +5877,7 @@ async function fillLeadWebsite(user, lead, company, email = "") {
   } catch (e) { console.warn("[SF自動] URLの補完に失敗（gBiz）", e.message); }
   // 3) ネット検索（Gemini + Google検索連携）で公式サイトを探す
   try {
-    const g = await enrichCompany({ name: company || lead.Company, url: "" }).catch(() => null);
+    const g = await enrichCompanyCached({ name: company || lead.Company, url: "" }).catch(() => null);
     const url = g && (g.website || g.company_url);
     if (url) { const r = await setUrl(url); if (r) return r; }
   } catch (e) { console.warn("[SF自動] URLの補完に失敗（ネット検索）", e.message); }
@@ -5824,7 +5919,7 @@ async function ensureCrossLead(user, company, person, { dryRun = false, email = 
     const 一般ドメイン = /^(gmail|yahoo|outlook|hotmail|icloud|docomo|ezweb|au|softbank|me)\./i.test(domain);
     if (!url && domain && !一般ドメイン) url = "https://" + domain;   // メールのドメイン＝会社の公式サイト
     if (!住所 || !従業員 || !info.company_url) {
-      const g = await enrichCompany({ url, name: company }).catch(() => ({}));
+      const g = await enrichCompanyCached({ url, name: company }).catch(() => ({}));
       if (g) {
         info = {
           official_name: info.official_name || g.official_name || "",
@@ -5842,7 +5937,7 @@ async function ensureCrossLead(user, company, person, { dryRun = false, email = 
     // 従業員数がまだ空なら、専用の従業員数リサーチで必ず補いにいく
     if (!(info.employees && String(info.employees).replace(/[^\d]/g, ""))) {
       try {
-        const emp = await lookupEmployeeCount(company, info.company_url || "");
+        const emp = await lookupEmployeeCountCached(company, info.company_url || "");
         if (emp && emp.found) info.employees = emp.employees;
       } catch {}
     }
@@ -6601,7 +6696,7 @@ app.get("/api/case-share/people", async (req, res) => {
     const add = (name, email, src) => { const e = String(email || "").trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+$/.test(e) || out.has(e)) return; if (doms.length && !doms.some((d) => e.endsWith("@" + d))) return; if (!nn(name).includes(qn) && !e.includes(qn.toLowerCase())) return; out.set(e, { name: String(name || "").trim(), email: e, src }); };
     // いちばん先に、会社の Google のアドレス帳（Googleカレンダーで名前を入れたときと同じ）（2026-11-08 田中さん）
     let dirNote = "";
-    try { for (const p2 of await googleDirectorySearch(req.user, q, 10)) { const e = String(p2.email || "").trim().toLowerCase(); if (!out.has(e) && (!doms.length || doms.some((d) => e.endsWith("@" + d)))) out.set(e, { name: p2.name, email: e, src: "Google" }); } }
+    try { for (const p2 of await googleDirectorySearch(req.user, q, 10)) { const e = String(p2.email || "").trim().toLowerCase(); if (!out.has(e) && (!doms.length || doms.some((d) => e.endsWith("@" + d)))) out.set(e, { name: p2.name, email: e, src: "Google", dept: p2.dept || "", title: p2.title || "" }); } }
     catch (e) { dirNote = e.needScope ? "needScope" : e.serviceDisabled ? "disabled" : "error"; console.warn("[case-share] Googleのアドレス帳:", e.message); }
     for (const m of await listMembers().catch(() => [])) add(m.name, m.email, "kinbot");
     try {
@@ -6687,7 +6782,8 @@ app.get("/kinxs", (req, res) => {
 //   ページの中のリンク（/kinxs?…）は /kincs?… に読みかえる。kinXs を直せば、こちらにもそのまま反映される。window.KX_COPY=true でコピーだけの違いを足せる
 app.get("/kincs", (req, res) => {
   // kincs はホームを出さないので、最初はユーザー一覧（2026-11-07）
-  if (!req.query.p || String(req.query.p) === "home") { const q = new URLSearchParams(req.query); q.set("p", "list"); return res.redirect(`/kincs?${q.toString()}`); }
+  if (!req.query.p || ["home", "rec", "ps", "access", "docai", "voice"].includes(String(req.query.p))) {   // レコーディング・PS管理・DOC連携はメニューから外したので、前のブックマークで来ても一覧へ
+    const q = new URLSearchParams(req.query); q.set("p", "list"); return res.redirect(`/kincs?${q.toString()}`); }
   try {
     let h = fs.readFileSync(path.join(__dirname, "..", "public", "kinxs.html"), "utf8");
     h = h.replace(/<title>[^<]*<\/title>/, "<title>kincs</title>")
@@ -6698,8 +6794,9 @@ app.get("/kincs", (req, res) => {
       .replace(/\/kinxs\.svg/g, "/kincs.svg?v=3")   // ブラウザが前のアイコンを覚えていても替わるように ?v を付ける
       // kincs では、サイドバーのほかのツール（kinbot・kincall・Salesforce・ツール）を出さない（2026-11-07 田中さん）
       //   メニューも、ホーム・フェーズ別・年間施策・電話フォロー・傾向分析・CS連携（回収MTG）は出さない（ユーザー一覧・DOC更新管理だけ）
+      //   レコーディング・DOC連携・PS管理も出さない（2026-12-24 田中さん）。kinXs にはこれまでどおり出る
       //   ユーザー一覧の「SF未連携を自動で紐づける」「アーカイブを見る」「CSVで書き出す」「CSVでまとめて直す」も出さない
-      .replace("</head>", `<style>.kx-stools{display:none !important;} .kx-nav[data-view="home"],.kx-nav[data-view="board"],.kx-nav[data-view="plan"],.kx-nav[data-view="call"],.kx-nav[data-view="trend"],.kx-nav[data-view="cs"],.kx-nav[data-view="mail"],.kx-grp[data-grp="plan"]{display:none !important;} [data-link-auto],[data-kpi="arc"],#lsCsvOut,#lsCsvIn{display:none !important;} .kx-side-foot,.kx-side .kx-imp-btn{display:none !important;}</style>
+      .replace("</head>", `<style>.kx-stools{display:none !important;} .kx-nav[data-view="home"],.kx-nav[data-view="board"],.kx-nav[data-view="plan"],.kx-nav[data-view="call"],.kx-nav[data-view="trend"],.kx-nav[data-view="cs"],.kx-nav[data-view="mail"],.kx-nav[data-view="rec"],.kx-nav[data-view="ps"],.kx-grp[data-grp="plan"],.kx-grp[data-grp="doc"]{display:none !important;} [data-link-auto],[data-kpi="arc"],#lsCsvOut,#lsCsvIn{display:none !important;} .kx-side-foot,.kx-side .kx-imp-btn{display:none !important;}</style>
 <script>window.KX_COPY = true;</script>
 </head>`)
       .replace("</body>", `<script>
@@ -6755,6 +6852,8 @@ function viewerFromQuery(q) {
   };
 }
 
+// フォルダのリンクで、はじめの資料がフォルダから出されているか（まとめたリンクの中身に自分が入っていない）
+const docLinkOut = (l) => !!(l && !l.bundle_parent && Array.isArray(l.bundle_slugs) && !l.bundle_slugs.includes(l.slug));
 // ビューアーが最初に呼ぶ。閲覧を1件つくり、資料の情報を返す。
 app.post("/api/doc/:slug/open", async (req, res) => {
   try {
@@ -6801,15 +6900,17 @@ app.post("/api/doc/:slug/open", async (req, res) => {
       }
     }
 
+    //   フォルダのリンクは中身が変わる。はじめの資料がフォルダから出されていたら、画面側で残っている資料から見せる（空なら「ありません」）
+    const bs = Array.isArray(r.link.bundle_slugs) ? r.link.bundle_slugs : null, firstOut = docLinkOut(r.link);
     res.json({
       ok: true, viewId: r.view ? r.view.id : null,
-      name: fixMojibake(r.link.doc_name), filename: fixMojibake(r.link.filename || ""),
+      name: firstOut ? "ご案内資料" : fixMojibake(r.link.doc_name), filename: firstOut ? "" : fixMojibake(r.link.filename || ""),
       kind: docKindFromMime(r.link.mime || "") || "pdf",
       to: r.link.shared_link
         ? (viewer && (viewer.name || viewer.email)) || ""
         : [r.link.company, r.link.contact].filter(Boolean).join(" "),
       共通URL: !!r.link.shared_link,
-      bundle: Array.isArray(r.link.bundle_slugs) && r.link.bundle_slugs.length > 1
+      bundle: bs && (bs.length > 1 || firstOut)
         ? (await getDocBundleInfo(r.link.bundle_slugs).catch(() => [])).map((x) => ({ slug: x.slug, name: fixMojibake(x.name), filename: fixMojibake(x.filename || ""), kind: docKindFromMime(x.mime) }))
         : null,
     });
@@ -6919,7 +7020,7 @@ app.get("/api/doc/:slug/file", async (req, res) => {
   try {
     const slug = String(req.params.slug || "");
     const link = await getDocLink(slug);
-    if (!link) return res.status(404).send("見つかりません");
+    if (!link || docLinkOut(link)) return res.status(404).send("見つかりません");
     // 期限は「開く」のときだけ確かめていたので、ファイルのURLを直接たたくと期限切れの資料も取れていた（2026-11-22 福井さん）
     if (link.expires_at && new Date(link.expires_at).getTime() < Date.now()) {
       return res.status(410).send("この資料は公開期間が終了しました。お手数ですが、送り主にご連絡ください。");
@@ -6942,6 +7043,25 @@ app.get("/api/doc/:slug/file", async (req, res) => {
 });
 
 // 数秒おきの進捗。しきい値を超えたらChatへ通知する。
+// Excel をお客様の画面で表として見せる（ダウンロードしなくても中身が見え、見ていた秒数も数えられるように）
+//   文字だけを返す（式・マクロは動かさない）。大きすぎる表は先頭だけ。25MB を超えて Drive に置いたものは表示せずダウンロードに
+app.get("/api/doc/:slug/sheet", async (req, res) => {
+  try {
+    const link = await getDocLink(String(req.params.slug || ""));
+    if (!link || docLinkOut(link)) return res.status(404).json({ error: "見つかりません" });
+    if (link.expires_at && new Date(link.expires_at).getTime() < Date.now()) return res.status(410).json({ error: "公開期間が終了しました" });
+    const f = await docBytesCached(link.doc_id);
+    if (!f || !f.bytes || !/spreadsheetml|ms-excel/i.test(String(f.mime || ""))) return res.json({ ok: true, sheets: [] });
+    const wb = XLSX.read(Buffer.from(f.bytes), { type: "buffer", cellFormula: false, cellHTML: false, cellStyles: false, sheetRows: 501 });
+    const sheets = wb.SheetNames.slice(0, 10).map((nm) => {
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[nm], { header: 1, raw: false, defval: "", blankrows: false })
+        .slice(0, 500).map((r) => (r || []).slice(0, 50).map((c) => String(c == null ? "" : c).slice(0, 500)));
+      return { name: String(nm).slice(0, 60), rows, more: rows.length >= 500 };
+    });
+    res.setHeader("cache-control", "private, max-age=600");
+    res.json({ ok: true, sheets, more: wb.SheetNames.length > 10 });
+  } catch (e) { res.status(500).json({ error: "表を読めませんでした" }); }
+});
 app.post("/api/doc/:slug/beat", async (req, res) => {
   try {
     const r = await beatDocViewAndNotify(
@@ -7400,6 +7520,12 @@ const DOC_KINDS = [
   { kind: "audio", ext: /\.wav$/i, mime: "audio/wav", sig: (b) => b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WAVE" },
   { kind: "audio", ext: /\.(ogg|oga)$/i, mime: "audio/ogg", sig: (b) => b.subarray(0, 4).toString("latin1") === "OggS" },
   { kind: "audio", ext: /\.aac$/i, mime: "audio/aac", sig: (b) => b[0] === 0xff && (b[1] & 0xf0) === 0xf0 },
+  //   Excel（2026-12-14 田中さん「エクセルも格納できるように」）。マクロ入り（.xlsm）は動くものなので預からない
+  { kind: "excel", ext: /\.xlsx$/i, mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", sig: (b) => b[0] === 0x50 && b[1] === 0x4b },
+  { kind: "excel", ext: /\.xls$/i, mime: "application/vnd.ms-excel", sig: (b) => b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0 },
+  //   PowerPoint（2026-12-15 田中さん「パワーポイントを入れれるようにして」）。マクロ入り（.pptm）は動くものなので預からない
+  { kind: "ppt", ext: /\.pptx$/i, mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation", sig: (b) => b[0] === 0x50 && b[1] === 0x4b },
+  { kind: "ppt", ext: /\.ppt$/i, mime: "application/vnd.ms-powerpoint", sig: (b) => b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0 },
   //   テキスト：中に「\0」が無く、HTML・スクリプトの書き出しでないもの。表示は text/plain に固定する
   { kind: "text", ext: /\.(txt|csv|tsv|md|log)$/i, mime: "text/plain; charset=utf-8", sig: (b) => b.subarray(0, 8192).indexOf(0) === -1 && !/^\s*(<!doctype|<html|<script|<svg|<\?xml)/i.test(b.subarray(0, 512).toString("utf8")) },
 ];
@@ -7413,6 +7539,8 @@ function docKindOf(filename, buf) {
 //   保存してある mime から種類を出す（画面で、PDF・画像・動画などの出し方を変えるため）
 function docKindFromMime(mime) {
   const m = String(mime || "").toLowerCase();
+  if (/spreadsheetml|ms-excel/.test(m)) return "excel";
+  if (/presentationml|ms-powerpoint/.test(m)) return "ppt";
   if (/pdf/.test(m)) return "pdf"; if (/zip/.test(m)) return "zip"; if (m.startsWith("image/")) return "image";
   if (m.startsWith("video/")) return "video"; if (m.startsWith("audio/")) return "audio"; if (m.startsWith("text/")) return "text";
   return "file";
@@ -7426,7 +7554,7 @@ app.post("/api/docs", docUpload.single("file"), async (req, res) => {
     // 種類の名前（mime）は送る側が好きに書けるので、拡張子と中身の先頭が本当にその種類かも確かめる（2026-11-22 福井さん・2026-11-27 PDF 以外も）
     const fname0 = fixMojibake(req.file.originalname);
     const kd = docKindOf(fname0, req.file.buffer);
-    if (!kd) return res.status(400).json({ error: "このファイルの種類は預かれません。PDF・zip・画像（png/jpg/gif/webp）・テキスト（txt/csv/md）・動画（mp4/mov/webm）・音声（mp3/m4a/wav/ogg/aac）を選んでください。" });
+    if (!kd) return res.status(400).json({ error: "このファイルの種類は預かれません。PDF・PowerPoint・Excel・zip・画像（png/jpg/gif/webp）・テキスト（txt/csv/md）・動画（mp4/mov/webm）・音声（mp3/m4a/wav/ogg/aac）を選んでください。" });
     if (kd.bad) return res.status(400).json({ error: `「${fname0}」は、拡張子と中身が合いませんでした。保存し直してからお試しください。` });
     const mime = kd.mime;
     const row = await addDocFile({
@@ -7457,7 +7585,7 @@ app.post("/api/docs/big/start", async (req, res) => {
     if (!filename || !size) return res.status(400).json({ error: "ファイルを選んでください" });
     if (size > DOC_BIG_MAX) return res.status(400).json({ error: "1GBを超えています。動画は短くするか画質を下げて、1GB以下にしてからお試しください。" });
     const kd = DOC_KINDS.find((d) => d.ext.test(filename));
-    if (!kd) return res.status(400).json({ error: "このファイルの種類は預かれません。PDF・zip・画像・テキスト・動画・音声を選んでください。" });
+    if (!kd) return res.status(400).json({ error: "このファイルの種類は預かれません。PDF・PowerPoint・Excel・zip・画像・テキスト・動画・音声を選んでください。" });
     for (const [k, v] of _docBigUps) if (Date.now() - v.at > 24 * 3600 * 1000) _docBigUps.delete(k);
     const { session } = await driveStartResumable(req.user, { name: filename, mimeType: kd.mime.split(";")[0], size });
     const id = crypto.randomBytes(12).toString("hex");
@@ -7665,6 +7793,9 @@ app.post("/api/doc-links", async (req, res) => {
       }
       console.log(`[doc] まとめたリンク：資料${1 + ids2.length}点 × ${made.length}件 by ${req.user}`);
     }
+    //   kincloud のフォルダのリンク：フォルダにつないでおき、あとから入れた資料も同じリンクで見られるようにする（2026-12-22 田中さん）
+    const kf = parseInt(b.kcFolderId, 10) || 0;
+    if (kf && (await canKinxs(req)) && (await kcFolderGet(kf))) { await setDocLinkFolder(made.map((l) => l.slug), kf); await syncFolderLinks(kf); }
     console.log(`[doc] リンクを${made.length}件発行 by ${req.user}`);
     res.json({
       ok: true,
@@ -9242,7 +9373,8 @@ app.get("/api/calls/my-kinds", async (req, res) => {
     const sa = await kcStageAll(); const me = String(req.user || "").toLowerCase();
     const o = (sa.byOwnerKind || {})[me] || {}; const kinds = {};
     for (const [k, v] of Object.entries(o)) { const n = Number((v && v.kakeru) || 0); if (n) kinds[k] = n; }
-    res.json({ ok: true, kinds });
+    const bases = kinds[KC_BASE_KIND] ? Object.entries(sa.byBase || {}).filter(([, x]) => x.owners[me]).sort((a, b) => b[1].last - a[1].last).map(([name, x]) => ({ name, n: x.owners[me] })) : [];   // 新しく取り込んだものを先に
+    res.json({ ok: true, kinds, bases: bases.length ? { [KC_BASE_KIND]: bases } : {} });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.get("/api/calls/lists", async (req, res) => {
@@ -9333,7 +9465,7 @@ app.post("/api/calls/enrich-employees", async (req, res) => {
       if (it.lead_id && sfMap[it.lead_id] != null) { emp = parseEmpNum(sfMap[it.lead_id]); if (emp != null) src = "SF"; }
       let website = it.website || "";
       if (emp == null && company && gbizConfigured()) {
-        try { const hits = await withTimeout(searchCompanies(company, 1), 10000, []); if (hits[0]) { const dd = await withTimeout(getCompanyDetail(hits[0].corporate_number), 10000, null); if (dd) { if (dd.employees) { emp = parseEmpNum(dd.employees); if (emp != null) src = "gBiz"; } if (!website) website = dd.company_url || ""; } } } catch {}
+        try { const hits = (await withTimeout(searchCompanies(company, 20), 10000, [])).filter((h) => normCompanyKey(h.name) === normCompanyKey(company)).slice(0, 1);   /* 名前の一部が同じだけの別の会社（「東祥」と「東祥建設」）の人数を入れない（2026-12-23） */ if (hits[0]) { const dd = await withTimeout(getCompanyDetail(hits[0].corporate_number), 10000, null); if (dd) { if (dd.employees) { emp = parseEmpNum(dd.employees); if (emp != null) src = "gBiz"; } if (!website) website = dd.company_url || ""; } } } catch {}
       }
       // 公式サイトの会社概要ページを直接読んで従業員数を拾う（gBizのURL優先・一次情報で高精度・安価）
       if (emp == null && company && website) {
@@ -10107,7 +10239,7 @@ app.post("/api/calls/from-csv", async (req, res) => {
       const listOwner2 = String(b.member || "").trim().toLowerCase() || 分ける人2[0] || req.user;
       const list2 = 既存2
         ? { id: 既存2, name }
-        : await createCallList({ name, owner: listOwner2, createdBy: req.user });
+        : await createCallList({ name, owner: listOwner2, createdBy: req.user, planned: !!b.planned });
       let 開始2 = 0;
       if (分ける人2.length && 既存2) { try { 開始2 = (await listCallTargets(既存2, { limit: 5000 })).length; } catch {} }
       const 入れるリスト2 = 入れられる.map((x, i) => ({
@@ -10414,7 +10546,7 @@ app.post("/api/calls/from-csv", async (req, res) => {
     const listOwner = String(b.member || "").trim().toLowerCase() || 分ける人[0] || req.user;
     const list = 既存
       ? { id: 既存, name }
-      : await createCallList({ name, owner: listOwner, createdBy: req.user });
+      : await createCallList({ name, owner: listOwner, createdBy: req.user, planned: !!b.planned });
     // 小分けで送られてくるので、続きから配れるように今の件数を数える
     let 開始 = 0;
     if (分ける人.length && 既存) {
@@ -10459,7 +10591,7 @@ app.post("/api/calls/from-csv", async (req, res) => {
       const insideLeadIds = 入れるリスト
         .filter((x) => x.leadId && insideSet.has(String(x.assignedTo || listOwner).toLowerCase()))
         .map((x) => x.leadId);
-      if (insideLeadIds.length) {
+      if (insideLeadIds.length && !b.planned) {   // 追加予定に入れたときは、だれに配るか決まってから変える
         const r = await reassignCloserLeadsToProxy(sfUser, insideLeadIds);
         所有者変更 = r.changed;
         if (r.judge) 所有者メモ = `ジャッジ ${r.judge}件は所有者を変えていません`;
@@ -10514,7 +10646,7 @@ app.post("/api/calls/lists", async (req, res) => {
     const name = String(b.name || "").trim() || `コールリスト ${jstDate(0)}`;
     // 分配（assignTo）を指定したときは、持ち主も分ける人にする（作成者のカードに出さないため）
     const who0 = (Array.isArray(b.assignTo) ? b.assignTo : []).map((x) => String(x).toLowerCase()).filter(Boolean);
-    const list = await createCallList({ name, owner: who0[0] || req.user, note: b.note, createdBy: req.user });
+    const list = await createCallList({ name, owner: who0[0] || req.user, note: b.note, createdBy: req.user, planned: !!b.planned });
     if (!list) return res.status(500).json({ error: "リストを作れませんでした" });
 
     let items = [];
@@ -10551,7 +10683,7 @@ app.post("/api/calls/lists", async (req, res) => {
       const insideLeadIds = items
         .filter((x) => x.leadId && insideSet.has(String(x.assignedTo || req.user).toLowerCase()))
         .map((x) => x.leadId);
-      if (insideLeadIds.length) {
+      if (insideLeadIds.length && !b.planned) {   // 追加予定に入れたときは、だれに配るか決まってから変える
         const r = await reassignCloserLeadsToProxy(await pickSfUser(req.user, req), insideLeadIds);
         所有者変更 = r.changed;
         if (r.judge) 所有者メモ = `ジャッジ ${r.judge}件は所有者を変えていません`;
@@ -10827,9 +10959,13 @@ async function kcFixInternalPersons(listId = null) {
   return { fixed };
 }
 // 取り込みのあとに、入れたリストの担当者を裏で直す（取り込みは待たせない）
+let _mrAfterAdd = null;
 async function addCallTargetsK(listId, items, opts) {
   const n = await addCallTargets(listId, items, opts);
+  await plannedAfterAdd(Number(listId) || 0, lastAddStats.skippedIds.slice()).catch((e) => console.warn("[kincall] 追加予定の片づけ:", e.message));
   setTimeout(() => { kcFixInternalPersons(Number(listId) || null).catch((e) => console.warn("[kincall] 担当者の直し:", e.message)); }, 1000);
+  //   メルマガのリストに入れたときは、返信があったところをすぐ外す（続けて入れることが多いので、最後の1回だけ動かす）（2026-12-22）
+  clearTimeout(_mrAfterAdd); _mrAfterAdd = setTimeout(() => { kcMailReplyRun({ sync: false }).catch((e) => console.warn("[kincall] メルマガの返信:", e.message)); }, 5000);
   return n;
 }
 app.post("/api/calls/fix-persons", async (req, res) => {
@@ -10942,7 +11078,7 @@ app.post("/api/calls/from-report", async (req, res) => {
     const 既存R = parseInt(b.listId, 10) || 0;
     const list = 既存R
       ? { id: 既存R, name }
-      : await createCallList({ name, owner: toMember || 分ける人R[0] || req.user, createdBy: req.user });
+      : await createCallList({ name, owner: toMember || 分ける人R[0] || req.user, createdBy: req.user, planned: !!b.planned });
     if (!list) return res.status(500).json({ error: "リストを作れませんでした" });
     const n = await addCallTargetsK(list.id, 入れる, { dedupe: true });
     const 重複除外 = 入れる.length - n;
@@ -10955,7 +11091,7 @@ app.post("/api/calls/from-report", async (req, res) => {
       const insideLeadIds = 入れる
         .filter((x) => x.leadId && insideSet.has(String(x.assignedTo || listOwner).toLowerCase()))
         .map((x) => x.leadId);
-      if (insideLeadIds.length) {
+      if (insideLeadIds.length && !b.planned) {   // 追加予定に入れたときは、だれに配るか決まってから変える
         const r = await reassignCloserLeadsToProxy(await pickSfUser(req.user, req), insideLeadIds);
         所有者変更 = r.changed;
         if (r.judge) 所有者メモ = `ジャッジ ${r.judge}件は所有者を変えていません`;
@@ -11954,7 +12090,12 @@ function kcHiddenOld(r, at) { const hb = r && r.history_hidden_before; if (!hb) 
 //   対象外（アプローチ禁止の会社）→ アーカイブ（ステージがアーカイブ・使われていない番号）→ Qualified（Qualified・コンバート）→ 対象外（従業員数が対象外・
 //   協同組合など・未割り当てで失注4回以上・どのステージにも当てはまらないもの）→ リサイクル → かける（空白・NEW・新規・担当者未接触・コネクト情報獲得・ジャッジ・コールド・潜在顧客）
 //   箱ごとのリードの id も覚えておき、箱を押して開いた一覧と数を必ず合わせる。3分覚える
-let _kcBucketIds = null, _kcIdList = null, _kcIdKind = null, _kcIdOwner = null;
+let _kcBucketIds = null, _kcIdList = null, _kcIdKind = null, _kcIdOwner = null, _kcIdBase = null;
+//   メルマガリストの中を、取り込んだリストごと（「261216_DOCメルマガ(開封)」など）に見せる（2026-12-23 田中さん「かけるからメルマガリストを選択したらこのリストも出てくるように」）
+//   人へ配ると名前の後ろに「 - 名前」が付くので、最初の「 - 」より前を取り込んだリストの名前とみなす。ほかの種類はリストが多すぎるので分けない
+const KC_BASE_KIND = "メルマガリスト";
+const kcBaseName = (n) => String(n || "").split(" - ")[0].trim() || "（名前なし）";
+const kcKindBase = (v) => { const s = String(v || ""), i = s.indexOf("|"); return i < 0 ? [s, ""] : [s.slice(0, i), s.slice(i + 1)]; };   // 「種類|取り込んだリストの名前」
 // リスト別の種類（画面の NM_LIST_KINDS と同じ決め方）。リスト登録で手で決めた種類（list_kind）があればそれ
 const KC_KINDS = ["新卒リスト", "フロッグリスト", "LINEリスト", "クロスリスト", "メルマガリスト", "検証リスト", "MO失注リスト", "MOユーザーリスト", "MO解約リスト", "過去失注リスト", "未分類リスト"];
 function kcListKind(name, manual) {
@@ -11969,13 +12110,30 @@ function kcListKind(name, manual) {
   if (/クロス/.test(n)) return "クロスリスト";
   return "未分類リスト";
 }
+// リードを1つの箱（かける・リサイクル・アーカイブ・Qualified・対象外）に分ける。ステージ別の箱と、追加予定のリストの両方で使う（決まりが2か所でずれないように）
+const KC_DEAD_RE = /現在使われて|現アナ|欠番|不通|使われていない番号/;
+function kcBucketOf(r, { okIds, mrOut, cls }) {
+  const st = String(r.stage || ""), t = st.trim();
+  //   アプローチ禁止の会社は、まず対象外へ（ほかの箱の一覧には出さないので、先に分けて数と一覧を合わせる）
+  if (!okIds.has(r.id)) return { b: "taishogai", why: "アプローチ禁止" };
+  if (/アーカイブ/i.test(st) || KC_DEAD_RE.test(String(r.status || ""))) return { b: "archive" };
+  if (/qualified|コンバート/i.test(st)) return { b: "qualified" };
+  const isK = ["", "-", "－", "ー", "―"].includes(t) || /new/i.test(st) || /新規|担当者未接触|コネクト情報獲得|ジャッジ|コールド|潜在顧客/.test(st);
+  const isR = /リサイクル/i.test(st);
+  if (mrOut.has(r.id)) return { b: "taishogai", why: "メルマガの返信あり" };
+  if (!isK && !isR) return { b: "taishogai", why: "ステージ" };
+  if (KC_OUT_NAME_RE.test(String(r.company || ""))) return { b: "taishogai", why: "協同組合・病院・市役所" };
+  if (empOutJs(r.employees)) return { b: "taishogai", why: "従業員数" };
+  if (isR) return { b: "recycle" };
+  const uc = r.unassigned ? cls(r) : "";
+  return uc === "out" ? { b: "taishogai", why: "失注4回以上", uc } : { b: "kakeru", uc };
+}
 async function kcStageAll() {
   return hubCached("stage-all", 3 * 60 * 1000, async () => {
     const all0 = await stageLeadsLight();
     const okRows = await dropApproachBanned(all0);
     const okIds = new Set(okRows.map((r) => r.id));
     const banned = all0.length - okRows.length;
-    const dead = /現在使われて|現アナ|欠番|不通|使われていない番号/;
     let kakeru = 0, recycle = 0, archive = 0, taishogai = 0, qualified = 0, unassignedIn = 0; const ua = { new: 0, past: 0, out: 0 }, rc = { new: 0, past: 0 }, rcN = { A: 0, B: 0, C: 0, revive: 0 }; const rvMap = await kcReviveMap().catch(() => new Map());
     const other = {};   // 対象外に入れた「どのステージにも当てはまらないもの」の内訳（確かめる用）
     const ids = { kakeru: [], recycle: [], archive: [], taishogai: [], qualified: [] };
@@ -11983,22 +12141,15 @@ async function kcStageAll() {
     const byListB = {}; const idList = new Map();
     for (const r of all0) idList.set(r.id, String(r.list_id));
     const cls = await kcLostClassifier();
+    const mrOut = await mailReplyOutIds();   // メルマガに返信があって外したリード（2026-12-22）
     for (const r of all0) {
-      const st = String(r.stage || ""), t = st.trim(), ss = String(r.status || "");
-      //   アプローチ禁止の会社は、まず対象外へ（ほかの箱の一覧には出さないので、先に分けて数と一覧を合わせる）
-      if (!okIds.has(r.id)) { taishogai++; ids.taishogai.push(r.id); continue; }
-      if (/アーカイブ/i.test(st) || dead.test(ss)) { archive++; ids.archive.push(r.id); continue; }
-      if (/qualified|コンバート/i.test(st)) { qualified++; ids.qualified.push(r.id); continue; }
-      const isK = ["", "-", "－", "ー", "―"].includes(t) || /new/i.test(st) || /新規|担当者未接触|コネクト情報獲得|ジャッジ|コールド|潜在顧客/.test(st);
-      const isR = /リサイクル/i.test(st);
-      if (!isK && !isR) { taishogai++; ids.taishogai.push(r.id); const k = t || "（空）"; other[k] = (other[k] || 0) + 1; continue; }
-      const out0 = empOutJs(r.employees) || KC_OUT_NAME_RE.test(String(r.company || ""));
-      if (out0) { taishogai++; ids.taishogai.push(r.id); continue; }   // 従業員数が対象外・協同組合・病院・市役所
-      if (isR) { recycle++; ids.recycle.push(r.id); const nw = cls(r) === "new"; rc[nw ? "new" : "past"]++; if (nw) rcN[kcRecycleRank(r.status, r.last_memo)]++; continue; }
-      const uc = r.unassigned ? cls(r) : "";
+      const { b, why, uc } = kcBucketOf(r, { okIds, mrOut, cls }); ids[b].push(r.id);
       if (uc) { unassignedIn++; ua[uc]++; }   // 未割り当てのリストの、かける・従業員数100〜500（失注の回数で分ける）
-      if (uc === "out") { taishogai++; ids.taishogai.push(r.id); continue; }   // 未割り当てで失注4回以上は対象外
-      kakeru++; ids.kakeru.push(r.id);
+      if (b === "archive") archive++;
+      else if (b === "qualified") qualified++;
+      else if (b === "kakeru") kakeru++;
+      else if (b === "recycle") { recycle++; const nw = cls(r) === "new"; rc[nw ? "new" : "past"]++; if (nw) rcN[kcRecycleRank(r.status, r.last_memo)]++; }
+      else { taishogai++; if (why === "ステージ") { const k = String(r.stage || "").trim() || "（空）"; other[k] = (other[k] || 0) + 1; } }
     }
     _kcBucketIds = ids; _kcIdList = idList;
     //   リスト別（2026-11-29 田中さん「未分類リストは、クロスの商談で1回でも商談していたら、過去失注リストに入れて」）
@@ -12007,7 +12158,7 @@ async function kcStageAll() {
     const crossN = (x) => { if (!idx) return 0; const seen = new Map(); for (const it of (idx.byName.get(csCoKey(x.company || "")) || [])) seen.set(it.id, it); const ph = String(x.phone || "").replace(/\D/g, ""); if (ph.length >= 10) for (const it of (idx.byPhone.get(ph) || [])) seen.set(it.id, it); return [...seen.values()].filter((i) => i.kind === "クロス").length; };
     const bucketOf = new Map(); for (const [b, arr] of Object.entries(ids)) for (const id of arr) bucketOf.set(id, b);
     const byKind = Object.fromEntries(KC_KINDS.map((k) => [k, { total: 0, moved: 0, kakeru: 0, recycle: 0, archive: 0, qualified: 0, taishogai: 0 }]));
-    const idKind = new Map(), idOwner = new Map();
+    const idKind = new Map(), idOwner = new Map(), idBase = new Map(), byBase = {};
     const byOwnerKind = {};   // メンバー別のページ用：持ち主ごと・種類ごとの件数（2026-11-29 田中さん）
     for (const r of all0) {
       let k = kcListKind(r.list_name, r.list_kind);
@@ -12017,8 +12168,12 @@ async function kcStageAll() {
       const o = byKind[k]; o.total++; const b = bucketOf.get(r.id); if (b) o[b]++;
       const ow = String(r.list_owner || "").trim().toLowerCase() || (["アーカイブ", "リサイクル"].includes(String(r.list_name || "").trim()) ? "__shared__" : "__none__"); idOwner.set(r.id, ow);   // 持ち主なし＝未割り当て（__none__）。共有のアーカイブ・リサイクルは別（__shared__）
       { const ok = ((byOwnerKind[ow] = byOwnerKind[ow] || {})[k] = byOwnerKind[ow][k] || { total: 0, kakeru: 0, recycle: 0, archive: 0, qualified: 0, taishogai: 0 }); ok.total++; if (b) ok[b]++; }
+      if (k === KC_BASE_KIND) {
+        const nm = kcBaseName(r.list_name); idBase.set(r.id, nm); const x = (byBase[nm] = byBase[nm] || { kakeru: 0, recycle: 0, last: 0, owners: {} });
+        x.last = Math.max(x.last, Number(r.list_id) || 0); if (b === "recycle") x.recycle++; if (b === "kakeru") { x.kakeru++; x.owners[ow] = (x.owners[ow] || 0) + 1; }
+      }
     }
-    _kcIdKind = idKind; _kcIdOwner = idOwner;
+    _kcIdKind = idKind; _kcIdOwner = idOwner; _kcIdBase = idBase;
     //   メンバーごと：持っている「かける」のリードのうち、その人が4回以上かけたもの（2026-12-08 田中さん「メンバーカードにも、かける数のうちそのメンバーが4回以上架電しているリードの割合を」）
     const manyByOwner = {};
     try {
@@ -12028,7 +12183,7 @@ async function kcStageAll() {
     } catch (e) { console.warn("[kincall] 4回以上（メンバー別）:", e.message); }
     for (const [b, arr] of Object.entries(ids)) for (const id of arr) { const l = idList.get(id); (byListB[l] = byListB[l] || {})[b] = (byListB[l][b] || 0) + 1; }
     ua.out = 0;   // 未割り当ての失注4回以上は上で対象外に数え済み（下の taishogai + ua.out で二重にしない）
-        return { manyByOwner, kakeru, recycle, qualified, recycleNew: rc.new, recyclePast: rc.past, recycleNewA: rcN.A, recycleNewB: rcN.B, recycleNewC: rcN.C, recycleNewRevive: rvMap.size /* 今週復活：復活させると NEW になるので、ステージに関係なく今週復活にしたものを数える */, total: all0.length, banned, byListB, byKind, byOwnerKind, byList: all0.reduce((m, r) => { const k = String(r.list_id); m[k] = (m[k] || 0) + 1; return m; }, {}), other, archive, taishogai: taishogai + ua.out, unassignedIn, unassignedNew: ua.new, unassignedPast: ua.past, unassignedOut: ua.out };   // 対象外には未割り当ての失注4回以上も入れる
+        return { manyByOwner, kakeru, recycle, qualified, recycleNew: rc.new, recyclePast: rc.past, recycleNewA: rcN.A, recycleNewB: rcN.B, recycleNewC: rcN.C, recycleNewRevive: rvMap.size /* 今週復活：復活させると NEW になるので、ステージに関係なく今週復活にしたものを数える */, total: all0.length, banned, byListB, byKind, byBase, byOwnerKind, byList: all0.reduce((m, r) => { const k = String(r.list_id); m[k] = (m[k] || 0) + 1; return m; }, {}), mailReplied: mrOut.size, other, archive, taishogai: taishogai + ua.out, unassignedIn, unassignedNew: ua.new, unassignedPast: ua.past, unassignedOut: ua.out };   // 対象外には未割り当ての失注4回以上も入れる
   });
 }
 // ===== 当日の勤怠と、未割り当てのリストの分配（2026-11-29 田中さん）=====
@@ -12122,6 +12277,126 @@ async function kcDistributeCore(mem, by = "kinbot", { skipCalledToday = false } 
     console.log(`[kincall] 未割り当てを ${mem.length}人に分けました ${moved}件 by ${by}`);
     return { moved, per };
 }
+// ===== 追加予定のリスト（2026-12-22 田中さん「リスト管理のところに追加予定のリスト枠をつくって、そこでリストの振り分けなどができるようにしたい」）=====
+//   取り込んだリストはまずここに入る。だれにも配っていない間は、かける画面・件数・自動の割り振りのどれにも入らない
+async function kcPlannedStat(id = null) {
+  const ls = await plannedLists(id); if (!ls.length) return [];
+  const leads = await plannedLeads(ls.map((l) => l.id));
+  const okIds = new Set((await dropApproachBanned(leads)).map((r) => r.id));
+  const cls = await kcLostClassifier(), mrOut = await mailReplyOutIds();
+  const by = new Map(ls.map((l) => [l.id, { ...l, total: 0, ids: { kakeru: [], recycle: [], archive: [], taishogai: [], qualified: [] }, why: {}, noEmp: [] }]));
+  for (const r of leads) {
+    const o = by.get(r.list_id); if (!o) continue; o.total++;
+    const { b, why } = kcBucketOf(r, { okIds, mrOut, cls }); o.ids[b].push(r.id);
+    if (b === "taishogai") { const w = why !== "従業員数" ? why : /\d/.test(String(r.employees || "")) ? "従業員数99以下・501以上" : "従業員数が空白"; o.why[w] = (o.why[w] || 0) + 1; if (w === "従業員数が空白") o.noEmp.push({ id: r.id, company: r.company, lead_id: r.lead_id || "" }); }
+  }
+  return [...by.values()];
+}
+const kcCanDist = async (req) => canHideLists(req) || (await isCloserUser(req.user).catch(() => false));
+const _plnBusy = new Set();   // 2回押し・2人同時で、同じリードを二重に動かさないため
+async function kcPlannedGuard(req, res, fn) {
+  const id = parseInt(req.params.id, 10);
+  try {
+    if (!(await kcCanDist(req))) return res.status(403).json({ error: "振り分けられるのは、決められた人だけです" });
+    if (!id || _plnBusy.has(id)) return res.status(409).json({ error: "いま動かしている途中です。少し待ってから、もう一度お試しください" });
+  } catch (e) { return res.status(500).json({ error: e.message }); }
+  _plnBusy.add(id);
+  try { await fn(id); } catch (e) { res.status(500).json({ error: e.message }); } finally { _plnBusy.delete(id); }
+}
+app.get("/api/calls/planned", async (req, res) => {
+  try {
+    const st = await getSettings().catch(() => ({})); const kinds = Array.isArray(st.kcReturnLists) ? st.kcReturnLists : [];
+    const stat = await kcPlannedStat(); const skip = {}; for (const s of await importSkips(stat.map((l) => l.id)).catch(() => [])) skip[s.list_id] = (skip[s.list_id] || 0) + 1;
+    const items = stat.map((l) => {
+      const kind = kcListKind(l.name, l.list_kind);
+      return { id: l.id, name: l.name, kind, manualKind: l.list_kind || "", by: l.created_by || "", at: l.created_at, total: l.total,
+        ...Object.fromEntries(Object.entries(l.ids).map(([k, v]) => [k, v.length])), why: l.why, noEmp: l.noEmp.length, skipped: skip[l.id] || 0,
+        nightly: !st.kcAutoDistOff && (!kinds.length || kinds.includes(kind)) };   // 毎晩の戻し・配り直しの対象になる種類か（画面で知らせる）
+    });
+    const inside = await kcInsideMembers().catch(() => []);
+    res.json({ ok: true, can: await kcCanDist(req), items, inside: inside.map((m) => ({ email: m.email, name: m.name, working: m.working })) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 従業員数が空のリード（画面から少しずつ /enrich-employees に渡して埋める）
+app.get("/api/calls/planned/:id/no-emp", async (req, res) => {
+  try { const [l] = await kcPlannedStat(parseInt(req.params.id, 10) || 0); res.json({ ok: true, items: l ? l.noEmp : [] }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post("/api/calls/planned/:id/assign", (req, res) => kcPlannedGuard(req, res, async (id) => {
+  const ms = await listMembers().catch(() => []);
+  const want = new Map();
+  for (const m of (Array.isArray(req.body?.members) ? req.body.members : [])) {
+    const em = String(m.email || "").toLowerCase().trim(), n = Math.floor(Number(m.n) || 0); if (!em || n <= 0) continue;
+    const who = ms.find((x) => String(x.email || "").toLowerCase() === em && x.active !== false); if (!who) return res.status(400).json({ error: `メンバーが見つかりません：${em}` });
+    want.set(em, { email: em, name: String(who.name || "").trim(), n: ((want.get(em) || {}).n || 0) + n });
+  }
+  if (!want.size) return res.status(400).json({ error: "振り分ける人と件数を入れてください" });
+  const [l] = await kcPlannedStat(id); if (!l) return res.status(404).json({ error: "この追加予定のリストは、もうありません。画面を更新してください" });
+  const sum = [...want.values()].reduce((a, m) => a + m.n, 0), pool0 = l.ids.kakeru.concat(req.body?.withRecycle === true ? l.ids.recycle : []);
+  if (sum > pool0.length) return res.status(400).json({ error: `かけられるのは ${pool0.length}件です（いまの合計 ${sum}件）。件数を減らしてください` });
+  for (let i = pool0.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool0[i], pool0[j]] = [pool0[j], pool0[i]]; }   // 並びの偏り（良い会社が上に固まるなど）が人に寄らないように混ぜる
+  const per = {}; let moved = 0, at = 0; const insideIds = []; const inside = await insideEmailSet().catch(() => new Set());
+  for (const m of want.values()) {
+    const part = pool0.slice(at, at + m.n); at += m.n;
+    const to = await findOrCreateNamedList(m.email, `${l.name} - ${m.name}`, req.user); if (!to || !to.id) throw new Error(`${m.name}さんのリストを作れませんでした（ここまでに ${moved}件を振り分けました）`);
+    if (l.list_kind || l.list_cat) await pool.query(`UPDATE call_lists SET list_kind = COALESCE($2, list_kind), list_cat = COALESCE($3, list_cat) WHERE id = $1`, [to.id, l.list_kind, l.list_cat]);
+    const r = await moveCallTargets(part, to.id); if (r.error) throw new Error(`${m.name}さんの分で止まりました：${r.error}（ここまでに ${moved}件を振り分けました）`);
+    per[m.email] = { name: m.name, n: r.moved || 0 }; moved += r.moved || 0; if (inside.has(m.email)) insideIds.push(...part);
+  }
+  const rest = pool0.length - sum; let released = null;
+  if (!rest) released = await releasePlannedList(id);   // かけられる分を配り終えたら、残り（対象外など）は未割り当てのリストにして、追加予定から外す
+  _hubCache.delete("stage-all");
+  console.log(`[kincall] 追加予定「${l.name}」を振り分けました ${moved}件（${Object.values(per).map((x) => `${x.name}${x.n}`).join("・")}）残り ${rest}件 by ${req.user}`);
+  res.json({ ok: true, moved, per: Object.values(per), rest, others: released ? released.left : 0 });
+  //   クローザー所有のリードを、インサイドに配った分だけ中澤さんの所有へ（取り込みのときにしていたこと。SF を待たせるので裏で）
+  if (insideIds.length) (async () => {
+    const { rows } = await pool.query(`SELECT lead_id FROM call_targets WHERE id = ANY($1::int[]) AND COALESCE(lead_id,'') <> ''`, [insideIds]); if (!rows.length) return;
+    const r = await reassignCloserLeadsToProxy(await pickSfUser(req.user, req), rows.map((x) => x.lead_id));
+    console.log(`[kincall] 追加予定「${l.name}」：SF の所有者を ${r.changed}件変えました${r.errors.length ? `／${r.errors.slice(0, 2).join("／")}` : ""}`);
+  })().catch((e) => console.warn("[kincall] 追加予定：SF の所有者", e.message));
+}));
+// ほかのリストから引っ張る（2026-12-23 田中さん）。find＝探して見せるだけ、pull＝選んだものを移す
+app.post("/api/calls/planned/:id/pull/find", (req, res) => kcPlannedGuard(req, res, async (id) => {
+  const [l] = await plannedLists(id); if (!l) return res.status(404).json({ error: "この追加予定のリストは、もうありません。画面を更新してください" });
+  const t = (v, n) => String(v || "").trim().slice(0, n);
+  const rows = (Array.isArray(req.body?.rows) ? req.body.rows : []).slice(0, 5000).map((r) => ({ company: t(r.company, 200), phone: t(r.phone, 40), email: t(r.email, 200), leadId: t(r.leadId, 20) })).filter((r) => r.company || r.phone || r.email || r.leadId);
+  const ids = req.body?.skipped === true ? (await importSkips([id])).map((s) => s.target_id) : [];
+  if (!rows.length && !ids.length) return res.status(400).json({ error: "会社名・メールアドレス・電話番号のどれかを入れてください" });
+  const r = await findTargetsElsewhere(id, { rows, ids });
+  const okIds = new Set((await dropApproachBanned(r.hits)).map((x) => x.id)), mrOut = await mailReplyOutIds(), cls = await kcLostClassifier();
+  const nm = new Map((await listMembers().catch(() => [])).map((m) => [String(m.email || "").toLowerCase(), m.name]));
+  const LB = { kakeru: "かける", recycle: "リサイクル", archive: "アーカイブ", qualified: "Qualified", taishogai: "対象外" };
+  const items = r.hits.map((x) => {
+    const { b, why } = kcBucketOf(x, { okIds, mrOut, cls }); const chase = /ジャッジ|営業フォロー|アポ/.test(`${x.stage || ""} ${x.status || ""}`) || /ナーチャリング/.test(x.list_name || "");
+    return { id: x.id, row: x.row, company: x.company, person: x.person || "", list: x.list_name, owner: nm.get(String(x.list_owner || "").toLowerCase()) || (x.planned ? "追加予定" : "未割り当て"), stage: x.stage || "", status: x.status || "", bucket: LB[b] + (why ? `（${why}）` : ""), how: x.how, last: x.last_at, banned: !okIds.has(x.id), chase, ok: !chase && (b === "kakeru" || b === "recycle") };
+  });
+  //   はじめから選んでおくのは、1社につき1件。担当者が追いかけているもの（ジャッジ・営業フォロー・アポ）と、対象外などは選ばない
+  items.sort((a, b2) => (b2.ok - a.ok) || (new Date(b2.last || 0) - new Date(a.last || 0))); const seen = new Set();
+  for (const x of items) { x.pick = x.ok && !seen.has(x.row); if (x.pick) seen.add(x.row); }
+  res.json({ ok: true, items: items.slice(0, 3000), notFound: r.notFound.slice(0, 500), notFoundN: r.notFound.length, inList: r.inList });
+}));
+app.post("/api/calls/planned/:id/pull", (req, res) => kcPlannedGuard(req, res, async (id) => {
+  const [l] = await plannedLists(id); if (!l) return res.status(404).json({ error: "この追加予定のリストは、もうありません。画面を更新してください" });
+  const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map((x) => parseInt(x, 10)).filter(Boolean))].slice(0, 5000);
+  const found = await findTargetsElsewhere(id, { ids }); const go = (await dropApproachBanned(found.hits)).map((x) => x.id);   // アプローチ禁止の会社は移さない
+  if (!go.length) return res.status(400).json({ error: "移すリードを選んでください" });
+  const n = await pullTargets(id, go); _hubCache.delete("stage-all");
+  clearTimeout(_mrAfterAdd); await kcMailReplyRun({ sync: false }).catch((e) => console.warn("[kincall] メルマガの返信:", e.message));   // 返信があったところは、その場で外す
+  console.log(`[kincall] 追加予定「${l.name}」へ、ほかのリストから ${n}件を引っ張りました by ${req.user}`);
+  res.json({ ok: true, moved: n });
+}));
+app.post("/api/calls/planned/:id/release", (req, res) => kcPlannedGuard(req, res, async (id) => {
+  const r = await releasePlannedList(id); _hubCache.delete("stage-all");
+  console.log(`[kincall] 追加予定${id}を未割り当てに入れました ${r.left}件 by ${req.user}`); res.json({ ok: true, ...r });
+}));
+app.post("/api/calls/planned/:id/cancel", (req, res) => kcPlannedGuard(req, res, async (id) => {
+  const r = await cancelPlannedList(id); if (!r) return res.status(404).json({ error: "この追加予定のリストは、もうありません" }); _hubCache.delete("stage-all");
+  console.log(`[kincall] 追加予定${id}を取り消しました（消した ${r.deleted}件・元のリストへ戻した ${r.back}件）by ${req.user}`); res.json({ ok: true, ...r });
+}));
+app.put("/api/calls/planned/:id", (req, res) => kcPlannedGuard(req, res, async (id) => {
+  const name = String(req.body?.name || "").trim().slice(0, 120); if (!name) return res.status(400).json({ error: "リストの名前を入れてください" });
+  await pool.query(`UPDATE call_lists SET name = $2 WHERE id = $1 AND planned`, [id, name]); res.json({ ok: true });
+}));
 app.post("/api/calls/distribute-unassigned", async (req, res) => {
   try {
     if (!canHideLists(req) && !(await isCloserUser(req.user).catch(() => false))) return res.status(403).json({ error: "分けられるのは、決められた人だけです" });
@@ -12230,6 +12505,130 @@ app.post("/api/calls/give-to", async (req, res) => {
     if (!to.email.includes("@") || !to.name) return res.status(400).json({ error: "渡す相手が分かりません" });
     const from = Array.isArray(b.from) && b.from.length ? b.from : (await kcInsideMembers()).map((m) => m.email);
     res.json({ ok: true, ...(await kcGiveToCore(to, from, { dry: b.dry !== false }, req.user || "kinbot")) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// やめた人の「かける」リードを、残る人へ割合を決めて引きつぐ（2026-12-21 田中さん「もえとは退職したため、かけれるリストは、秀斗を多めに、ほかのインターン生にも分配してほしい」）。
+//   ・渡すのは、やめた人が持っている「かける」のリード全部（ジャッジ＝ナーチャリング中も、やめた人に残しても誰もかけないので渡す）
+//   ・to は [{ email, name, weight }]。weight の割合で件数を決め、リストごとに「元の名前 - 受け取る人」へ移す（分けたときと同じ並び）
+//   ・dry=true のときは数だけ返す（実行の前に確かめるため）
+async function kcHandOverCore(from, to, { dry = true } = {}, by = "kinbot") {
+  _hubCache.delete("stage-all"); await kcStageAll();
+  const kak = (_kcBucketIds && _kcBucketIds.kakeru) || [];
+  const fe = String(from.email || "").toLowerCase();
+  const ids = kak.filter((id) => ((_kcIdOwner && _kcIdOwner.get(id)) || "") === fe).sort((a, b) => a - b);
+  const W = to.reduce((a, t) => a + Math.max(0, Number(t.weight) || 0), 0) || 1;
+  // 割合どおりの件数（端数は割合の大きい順に1件ずつ足す）
+  const want = to.map((t) => (ids.length * Math.max(0, Number(t.weight) || 0)) / W);
+  const cnt = want.map((x) => Math.floor(x)); let rest = ids.length - cnt.reduce((a, b) => a + b, 0);
+  for (const i of want.map((x, i) => [x - Math.floor(x), i]).sort((a, b) => b[0] - a[0]).map((x) => x[1])) { if (rest <= 0) break; cnt[i]++; rest--; }
+  // 同じリストのリードが1人に偏らないよう、リストの順に並べてから順番に配る
+  const byListOrder = [...ids].sort((a, b) => String(_kcIdList.get(a)).localeCompare(String(_kcIdList.get(b))) || a - b);
+  const assign = to.map(() => []); const left = [...cnt]; let k = 0;
+  for (const id of byListOrder) { let tries = 0; while (left[k % to.length] <= 0 && tries < to.length) { k++; tries++; } const i = k % to.length; if (left[i] <= 0) break; assign[i].push(id); left[i]--; k++; }
+  const { rows: st } = ids.length ? await pool.query(`SELECT id, COALESCE(stage,'') AS stage FROM call_targets WHERE id = ANY($1::int[])`, [ids]) : { rows: [] };
+  const judge = new Set(st.filter((r) => /ジャッジ/.test(r.stage)).map((r) => r.id));
+  const plan = to.map((t, i) => ({ email: t.email, name: t.name, weight: t.weight, get: assign[i].length, judge: assign[i].filter((id) => judge.has(id)).length }));
+  if (dry) return { dry: true, from: { ...from, have: ids.length, judge: judge.size }, plan };
+  const { rows: ls } = await pool.query(`SELECT id, name FROM call_lists WHERE id = ANY($1::int[])`, [[...new Set(ids.map((id) => Number(_kcIdList.get(id))))]]);
+  const lname = new Map(ls.map((l) => [String(l.id), String(l.name || "")]));
+  const sfx = ` - ${from.name}`; let moved = 0;
+  for (let i = 0; i < to.length; i++) {
+    const groups = new Map(); for (const id of assign[i]) { const l = String(_kcIdList.get(id)); if (!groups.has(l)) groups.set(l, []); groups.get(l).push(id); }
+    for (const [l, arr] of groups) {
+      const nm = lname.get(l) || ""; const base = nm.endsWith(sfx) ? nm.slice(0, -sfx.length) : nm;
+      const dst = await findOrCreateNamedList(to[i].email, `${base} - ${to[i].name}`, by); if (!dst || !dst.id) continue;
+      const r = await moveCallTargets(arr, dst.id); moved += r.moved || 0;
+    }
+  }
+  _hubCache.delete("stage-all");
+  console.log(`[kincall] ${from.name}さんのリード ${moved}件を ${to.map((t, i) => `${t.name}${assign[i].length}`).join("・")} に引きつぎました by ${by}`);
+  return { dry: false, moved, from: { ...from, have: ids.length, judge: judge.size }, plan };
+}
+// 「かける」のリードを、決めた人たちに混ぜて均等に配り直す（2026-12-22 田中さん「かけるのなかでナーチャリング、ジャッジ、営業フォロー、コネクト情報取得以外は 飯島、栗林、高橋、中村、崎山、阿部にシャッフル。対象外、リサイクル、アーカイブは動かさないで」）
+//   ・動かすのは「かける」の箱だけ（対象外・リサイクル・アーカイブ・コンバート済みは、もともと別の箱なので入らない）
+//   ・残すもの：ジャッジ・営業フォロー・コネクト情報（ステージかステータス）、一度ジャッジにしたもの、ナーチャリングのリストにあるもの
+//   ・owners：だれの分を混ぜるか（メールか "__none__"＝未割り当て）。渡さなければ、受け取る人たち＋未割り当て
+//   ・リストごとに均等に分けて「元の名前 - 受け取る人」へ。ステージは変えない（復活のリストでも NEW に戻さない）
+//   ・動かす前の場所を kc_move_snapshots に残し、/api/calls/shuffle-undo で戻せる
+const KC_SHUF_KEEP = [["ジャッジ", /ジャッジ/], ["営業フォロー", /営業フォロー/], ["コネクト情報", /コネクト情報/]];
+async function kcShuffleCore(mem, { dry = true, owners = null } = {}, by = "kinbot") {
+  _hubCache.delete("stage-all"); await kcStageAll();
+  const kak = ((_kcBucketIds && _kcBucketIds.kakeru) || []).slice();
+  const own = new Set((owners && owners.length ? owners : [...mem.map((m) => m.email), "__none__"]).map((x) => String(x).toLowerCase()));
+  const { rows } = kak.length ? await pool.query(
+    `SELECT t.id, t.list_id, t.assigned_to, COALESCE(t.stage,'') AS stage, COALESCE(t.status,'') AS status, t.judged_at, t.nurture_from_id, l.name AS lname, COALESCE(l.kind,'') AS lkind, COALESCE(l.hidden,false) AS hidden, COALESCE(l.closed,false) AS closed
+       FROM call_targets t JOIN call_lists l ON l.id = t.list_id WHERE t.id = ANY($1::int[])`, [kak]) : { rows: [] };
+  const keepWhy = (r) => {
+    const s = `${r.stage} ${r.status}`; for (const [k, re] of KC_SHUF_KEEP) if (re.test(s)) return k;
+    if (r.judged_at || r.nurture_from_id || r.lkind === "nurture" || /ナーチャリング/.test(r.lname)) return "ナーチャリング（一度ジャッジにしたもの）";
+    return "";
+  };
+  const by_owner = {}, stages = {}, keep = {}; const pick = [];
+  for (const r of rows) {
+    const o = (_kcIdOwner && _kcIdOwner.get(r.id)) || "__none__"; const b = (by_owner[o] = by_owner[o] || { かける: 0, 残す: 0, 動かせる: 0, 隠れたリスト: 0 });
+    b.かける++; const w = keepWhy(r);
+    if (w) { b.残す++; if (own.has(o)) keep[w] = (keep[w] || 0) + 1; continue; }
+    if (r.hidden || r.closed) { b.隠れたリスト++; continue; }   // 隠した・閉じたリストの分は、出てきてしまうので動かさない
+    b.動かせる++;
+    if (own.has(o)) { pick.push(r); const k = `${r.stage || "（空）"}`; stages[k] = (stages[k] || 0) + 1; }
+  }
+  // 「元の名前 - メンバー名」の後ろを外して、元の名前でまとめる
+  const names = [...new Set([...(await listMembers().catch(() => [])).map((m) => String(m.name || "").trim()), ...mem.map((m) => m.name), "菅原萌人"].filter(Boolean))];
+  const baseOf = (n) => { let s = String(n || "").trim(); for (let again = true; again;) { again = false; for (const x of names) if (s.endsWith(` - ${x}`) && s.length > x.length + 3) { s = s.slice(0, -(x.length + 3)).trim(); again = true; } } return s || "リスト"; };
+  const groups = new Map(); for (const r of pick) { const b = baseOf(r.lname); if (!groups.has(b)) groups.set(b, []); groups.get(b).push(r); }
+  const plan = []; const get = Object.fromEntries(mem.map((m) => [m.email, 0])); let turn = 0;
+  for (const [base, arr] of groups) {
+    for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; }
+    const bk = mem.map(() => []); arr.forEach((r, i) => bk[(i + turn) % mem.length].push(r.id)); turn += arr.length;
+    bk.forEach((ids, i) => { if (ids.length) { plan.push([base, i, ids]); get[mem[i].email] += ids.length; } });
+  }
+  const sum = { 対象: pick.length, リスト数: groups.size, 受け取る: mem.map((m) => ({ name: m.name, email: m.email, 件数: get[m.email], いま: by_owner[m.email] || null })), 持ち主別: by_owner, 残す内訳: keep, 動かすステージ: stages };
+  if (dry || !pick.length) return { dry: true, ...sum };
+  await pool.query(`CREATE TABLE IF NOT EXISTS kc_move_snapshots (id SERIAL PRIMARY KEY, at TIMESTAMPTZ DEFAULT now(), by TEXT, note TEXT, data JSONB, undone_at TIMESTAMPTZ)`);
+  const { rows: sn } = await pool.query(`INSERT INTO kc_move_snapshots (by, note, data) VALUES ($1,$2,$3::jsonb) RETURNING id`, [by, "かけるのシャッフル", JSON.stringify(pick.map((r) => [r.id, r.list_id, r.assigned_to || null]))]);
+  let moved = 0, stay = 0; const errs = [];
+  for (const [base, i, ids] of plan) {
+    const to = await findOrCreateNamedList(mem[i].email, `${base} - ${mem[i].name}`, by); if (!to || !to.id) { errs.push(`${base} - ${mem[i].name}`); continue; }
+    const r = await moveCallTargets(ids, to.id, { keepStage: true }); if (r.error) errs.push(r.error); moved += r.moved || 0; stay += ids.length - (r.moved || 0);
+  }
+  _hubCache.delete("stage-all");
+  console.log(`[kincall] かけるのシャッフル ${pick.length}件（動いた ${moved}・同じ人のまま ${stay}）を ${mem.map((m) => m.name).join("・")} に by ${by}（控え ${sn[0].id}）`);
+  return { dry: false, moved, 同じ人のまま: stay, 控え: sn[0].id, errs, ...sum };
+}
+app.post("/api/calls/shuffle", async (req, res) => {
+  try {
+    if (!canHideLists(req) && !(await isCloserUser(req.user).catch(() => false))) return res.status(403).json({ error: "シャッフルできるのは、決められた人だけです" });
+    const b = req.body || {};
+    const mem = (Array.isArray(b.members) ? b.members : []).map((m) => ({ email: String(m.email || "").toLowerCase().trim(), name: String(m.name || "").trim() })).filter((m) => m.email.includes("@") && m.name);
+    if (mem.length < 2) return res.status(400).json({ error: "分ける人を2人以上選んでください" });
+    const owners = Array.isArray(b.owners) ? b.owners.map((x) => String(x).toLowerCase().trim()).filter(Boolean) : null;
+    res.json({ ok: true, ...(await kcShuffleCore(mem, { dry: b.dry !== false, owners }, req.user || "kinbot")) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// シャッフルの前の場所へ戻す。そのあとで別の人が動かしたリード（今のリストがシャッフル先でないもの）も、控えの場所へ戻す
+app.post("/api/calls/shuffle-undo", async (req, res) => {
+  try {
+    if (!req.isAdmin) return res.status(403).json({ error: "戻せるのは管理者だけです" });
+    const id = parseInt(req.body?.id, 10); if (!id) return res.status(400).json({ error: "控えの番号を入れてください" });
+    const { rows } = await pool.query(`SELECT data, undone_at FROM kc_move_snapshots WHERE id = $1`, [id]);
+    if (!rows[0]) return res.status(404).json({ error: "控えが見つかりません" });
+    if (rows[0].undone_at) return res.status(409).json({ error: "この控えは、もう戻してあります" });
+    const d = rows[0].data || [];
+    const r = await pool.query(`UPDATE call_targets t SET list_id = x.l, assigned_to = x.a FROM unnest($1::int[], $2::int[], $3::text[]) AS x(i, l, a) WHERE t.id = x.i`, [d.map((x) => x[0]), d.map((x) => x[1]), d.map((x) => x[2])]);
+    await pool.query(`UPDATE kc_move_snapshots SET undone_at = now() WHERE id = $1`, [id]); _hubCache.delete("stage-all");
+    console.log(`[kincall] シャッフル（控え ${id}）を元に戻しました ${r.rowCount}件 by ${req.user}`);
+    res.json({ ok: true, moved: r.rowCount });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post("/api/calls/hand-over", async (req, res) => {
+  try {
+    if (!canHideLists(req) && !(await isCloserUser(req.user).catch(() => false))) return res.status(403).json({ error: "引きつげるのは、決められた人だけです" });
+    const b = req.body || {};
+    const from = { email: String(b.from?.email || "").toLowerCase().trim(), name: String(b.from?.name || "").trim() };
+    const to = (Array.isArray(b.to) ? b.to : []).map((t) => ({ email: String(t.email || "").toLowerCase().trim(), name: String(t.name || "").trim(), weight: Number(t.weight) || 0 })).filter((t) => t.email.includes("@") && t.name && t.weight > 0 && t.email !== from.email);
+    if (!from.email.includes("@") || !from.name) return res.status(400).json({ error: "引きつぐ元の人が分かりません" });
+    if (!to.length) return res.status(400).json({ error: "受け取る人を選んでください" });
+    res.json({ ok: true, ...(await kcHandOverCore(from, to, { dry: b.dry !== false }, req.user || "kinbot")) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.post("/api/calls/return-unassigned", async (req, res) => {
@@ -12402,8 +12801,10 @@ setInterval(() => { kcReviveTick(); }, 60 * 60 * 1000).unref?.();
 //   9:00 … 今日出勤しているインサイドに、未割り当ての「かける」リードを均等に分ける
 //   9:00〜18:30 … 分けた人が途中で休み・退勤になったら、その人の分（分けたリスト）を未割り当てに戻し、今日まだ架電していないリードを、いま出勤しているインサイドに分け直す
 //   18:30 … インサイドの「戻すリストの設定」の種類（設定が空なら分けたリスト）を、未割り当てに戻す。ジャッジは各メンバーに残す
+//   20:00 … 明日シフトが入っているインサイドに、未割り当ての「かける」リードを均等に分ける（2026-12-21 田中さん「毎日２０時になったら明日来るメンバーに割り振ってほしい」）。
+//          明日だれもシフトが無ければ何もしない（その日は 9:00 の割り振りで分ける）。止めたいときは settings.kcEveDistOff = true
 //   止めたいときは settings.kcAutoDistOff = true
-const KC_INSIDE_NAMES = ["飯島", "中村", "栗林", "高橋", "菅原", "松本", "阿部", "﨑山"];   // 画面の NM_INSIDE と同じ
+const KC_INSIDE_NAMES = ["飯島", "中村", "栗林", "高橋", "松本", "阿部", "﨑山"];   // 画面の NM_INSIDE と同じ（2026-12-21 菅原さんは退職のため外した）
 async function kcInsideMembers() {
   const nz = (x) => String(x || "").normalize("NFKC").replace(/[\s　]/g, "");
   const ms = (await listMembers().catch(() => [])).filter((m) => m.active !== false && String(m.email || "").includes("@"));
@@ -12414,6 +12815,21 @@ async function kcInsideMembers() {
     const em = String(m.email).toLowerCase();
     const a = people.find((p) => p.email === em) || people.find((p) => p.name && nz(p.name) === nz(m.name)) || null;
     out.push({ email: em, name: String(m.name || "").trim(), working: !!(a && a.working), status: a ? a.status : "予定なし" });
+  }
+  return out;
+}
+// ある日（YYYY-MM-DD）にシフトが入っているインサイド（休みは除く）。前の晩の割り振りで「明日来る人」を出すため（2026-12-21 田中さん）
+async function kcInsideMembersOn(day) {
+  const nz = (x) => String(x || "").normalize("NFKC").replace(/[\s　]/g, "");
+  const ms = (await listMembers().catch(() => [])).filter((m) => m.active !== false && String(m.email || "").includes("@"));
+  const sh = await listInsideShifts(day, day).catch(() => []);
+  const out = [];
+  for (const sn of KC_INSIDE_NAMES) {
+    const m = ms.find((x) => nz(x.name).startsWith(sn)); if (!m) continue;
+    const em = String(m.email).toLowerCase();
+    const mine = sh.filter((r) => String(r.email || "").toLowerCase() === em || (r.name && nz(r.name) === nz(m.name)));
+    if (!mine.length || mine.some((r) => r.absent) || !mine.some((r) => r.start_min != null && r.end_min != null)) continue;
+    out.push({ email: em, name: String(m.name || "").trim() });
   }
   return out;
 }
@@ -12495,6 +12911,16 @@ async function kcNurtureOverdueHandoff(on, ins, { dryRun = false, by = "自動�
   if (moved) console.log(`[kincall] 期日を2日過ぎたナーチャリング ${moved}件を、今日だけ ${on.map((m) => m.name).join("・")} の今日の箱へ by ${by}`);
   return { moved, found: todo.length, per };
 }
+// 前の晩の割り振りの様子（明日来る人・今日の晩に分けた結果）。管理者が確かめる用（2026-12-21）
+app.get("/api/calls/eve-dist", async (req, res) => {
+  try {
+    if (!req.isAdmin && !canHideLists(req)) return res.status(403).json({ error: "管理者だけが見られます" });
+    const st = await getSettings().catch(() => ({}));
+    const tm = new Date(Date.now() + 9 * 3600e3 + 86400e3).toISOString().slice(0, 10);
+    const mem = await kcInsideMembersOn(tm);
+    res.json({ ok: true, 止めている: !!st.kcEveDistOff, 明日: tm, 明日来る人: mem.map((m) => m.name), 前の晩の結果: st.kcAutoDistEve || null, 今日: st.kcAutoDist ? { day: st.kcAutoDist.day, 戻した: st.kcAutoDist.ret, 晩に分けた: !!st.kcAutoDist.eve, 件数: st.kcAutoDist.eveMoved } : null });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 let _kcAutoBusy = false;
 async function kcAutoDistTick() {
   if (_kcAutoBusy || !pool) return; _kcAutoBusy = true;
@@ -12502,10 +12928,22 @@ async function kcAutoDistTick() {
     const st = await getSettings().catch(() => ({}));
     if (st.kcAutoDistOff) return;
     const j = new Date(Date.now() + 9 * 3600e3); const day = j.toISOString().slice(0, 10); const now = j.getUTCHours() * 60 + j.getUTCMinutes();
-    const s0 = st.kcAutoDist && st.kcAutoDist.day === day ? st.kcAutoDist : { day, dist: false, ret: false, given: [], ended: [] };
+    const eveGiven = st.kcAutoDistEve && st.kcAutoDistEve.day === day && Array.isArray(st.kcAutoDistEve.given) ? st.kcAutoDistEve.given : [];   // 前の晩（20:00）に分けた人も、今日分けた人として扱う（途中で休みになったら戻す）
+    const s0 = st.kcAutoDist && st.kcAutoDist.day === day ? st.kcAutoDist : { day, dist: false, ret: false, given: eveGiven.slice(), ended: [] };
     const save = async () => saveSettings({ kcAutoDist: s0 }).catch(() => {});
     if (now >= 18 * 60 + 30) {
-      if (s0.ret) return;
+      if (s0.ret) {
+        //   20:00：明日来る人に分ける（1日1回）
+        if (now >= 20 * 60 && !s0.eve && !st.kcEveDistOff) {
+          const tm = new Date(Date.now() + 9 * 3600e3 + 86400e3).toISOString().slice(0, 10);
+          const mem = await kcInsideMembersOn(tm);
+          let moved = 0;
+          if (mem.length) { const r = await kcDistributeCore(mem, "自動（前の晩 20:00）"); moved = r.moved || 0; await saveSettings({ kcAutoDistEve: { day: tm, given: mem.map((m) => m.email), moved, at: new Date().toISOString() } }).catch(() => {}); }
+          s0.eve = true; s0.eveMoved = moved; s0.eveFor = tm; s0.eveMem = mem.map((m) => m.name); await save();
+          console.log(`[kincall] 自動の割り振り（前の晩 20:00・${tm} の分）：${mem.length ? mem.map((m) => m.name).join("・") : "明日シフトの人なし"} に ${moved}件`);
+        }
+        return;
+      }
       const kinds = Array.isArray(st.kcReturnLists) && st.kcReturnLists.length ? st.kcReturnLists : null;
       let moved = 0;
       for (const m of await kcInsideMembers()) { const r = await kcReturnCore(m.email, m.name, kinds ? { kinds } : {}, "自動（18:30）"); moved += r.moved || 0; }
@@ -12701,13 +13139,80 @@ app.post("/api/calls/lost-counts", async (req, res) => {
     res.json({ ok: true, counts: out, at: new Date(idx.at).toISOString() });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+// ===== メルマガに返信があったところを、メルマガのリストから外す（2026-12-22 田中さん）===== 突き合わせの決まりは server/kcmailreply.js
+//   読むのは、ボタンを押した人の Gmail に届いている contact_doc@ あてのメールだけ。1度押した人を覚えて、そのあとは1時間ごとに自動で読む
+let _mrBusy = null, _mrLast = null;
+const isMailmagaList = (name, kind) => kcListKind(name, kind) === "メルマガリスト";
+async function kcMailReplySync(owner) {
+  const have = await mailReplyCount();
+  const q = `{to:${MAIL_REPLY_BOX} cc:${MAIL_REPLY_BOX}} -from:pardot.com newer_than:${have ? "21d" : "400d"}`;
+  const ids = await gmailMessageIds(owner, q, 3000);
+  const known = await knownReplyIds(ids); const todo = ids.filter((x) => !known.has(x));
+  let read = 0, ok = 0, ng = 0;
+  for (let i = 0; i < todo.length; i += 8) {
+    const got = (await Promise.all(todo.slice(i, i + 8).map((id) => gmailReadMessage(owner, id).catch(() => { ng++; return null; })))).filter(Boolean);
+    read += got.length; ok += await saveReplies(got);
+  }
+  return { found: ids.length, read, ok, ng };
+}
+async function kcMailReplyRun({ owner = "", dry = false, sync = true } = {}) {
+  if (_mrBusy) await _mrBusy.catch(() => {});
+  _mrBusy = (async () => {
+    let got = null, warn = "";
+    if (sync) {
+      const saved = String((await getSettings().catch(() => ({}))).kcMailReplyReader || "");
+      for (const who of [...new Set([owner, saved].filter(Boolean))]) {
+        try { const r = await kcMailReplySync(who); if (r.found || !got) got = { ...r, who }; if (r.found) { if (who !== saved) await saveSettings({ kcMailReplyReader: who }); warn = ""; break; } }
+        catch (e) { warn = String(e.message || e).slice(0, 160); }
+      }
+      if (!got && !warn) warn = "メールを読む人が決まっていません";
+    }
+    const r = await applyMailReplies(isMailmagaList, { dry });
+    if (!dry && r.added) { _hubCache.delete("stage-all"); console.log(`[kincall] メルマガの返信があった会社のリードを ${r.added}件外しました`); }
+    _mrLast = { at: new Date().toISOString(), warn };
+    return { ...r, sync: got, warn };
+  })();
+  try { return await _mrBusy; } finally { _mrBusy = null; }
+}
+app.get("/api/calls/mail-replies", async (req, res) => {
+  try { res.json({ ok: true, box: MAIL_REPLY_BOX, last: _mrLast, reader: !!(await getSettings().catch(() => ({}))).kcMailReplyReader, can: canHideLists(req) || (await canMailmaga(req)), maybe: (await applyMailReplies(isMailmagaList, { dry: true })).maybe, ...(await listMailReplyOut()) }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post("/api/calls/mail-replies/run", async (req, res) => {
+  try {
+    if (!canHideLists(req) && !(await canMailmaga(req))) return res.status(403).json({ error: "リストを管理できる人・クローザーだけが使えます" });
+    const r = await kcMailReplyRun({ owner: req.user, dry: req.body?.dry === true });
+    //   取り込みの画面から：取り込みを始めてからここまでに外したもの（途中で自動でも外しているため、今回の1回ぶんだけでは足りない）
+    const ms = Number(req.body?.withinMs) || 0; const recent = ms ? await recentMailReplyOut(ms) : undefined;
+    res.json({ ok: true, ...r, recent });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post("/api/calls/mail-replies/decide", async (req, res) => {
+  try {
+    if (!canHideLists(req) && !(await canMailmaga(req))) return res.status(403).json({ error: "リストを管理できる人・クローザーだけが使えます" });
+    const id = parseInt(req.body?.id, 10); const it = (await applyMailReplies(isMailmagaList, { dry: true })).maybe.filter((x) => x.id === id);
+    if (!it.length) return res.status(404).json({ error: "もう決まっているか、見つかりません。開き直してください" });
+    await decideMailReplied(it, req.user, req.body?.out === true); _hubCache.delete("stage-all");
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post("/api/calls/mail-replies/restore", async (req, res) => {
+  try {
+    if (!canHideLists(req) && !(await canMailmaga(req))) return res.status(403).json({ error: "リストを管理できる人・クローザーだけが使えます" });
+    const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map((x) => parseInt(x, 10)).filter(Boolean);
+    if (!ids.length) return res.status(400).json({ error: "戻すリードを選んでください" });
+    const n = await restoreMailReplied(ids, req.user, req.body?.on !== false); _hubCache.delete("stage-all");
+    res.json({ ok: true, n });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+setInterval(async () => { const st = await getSettings().catch(() => ({})); if (st.kcMailReplyReader) await kcMailReplyRun({}).catch((e) => console.warn("[kincall] メルマガの返信:", e.message)); }, 60 * 60 * 1000).unref?.();
 // ===== kincall のリード表（スプレッドシートの形）（2026-10-30）=====
 app.get("/api/calls/sheet", async (req, res) => {
   try {
     if (!req.isAdmin && !req.actingCloser && !(await isCloserUser(req.user))) return res.status(403).json({ error: "クローザー・管理者だけが使えます" });
     const d = await callSheet(req.query || {});
     // アプローチ禁止の会社は出さない（印 excluded が付く前でも名簿で直接はじく）
-    if (Array.isArray(d.rows)) { const before = d.rows.length; d.rows = await dropApproachBanned(d.rows); d.total = Math.max(0, Number(d.total || 0) - (before - d.rows.length)); }
+    if (Array.isArray(d.rows)) { const before = d.rows.length; d.rows = await dropMailReplied(await dropApproachBanned(d.rows)); d.total = Math.max(0, Number(d.total || 0) - (before - d.rows.length)); }
     res.json({ ok: true, ...d });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -13166,8 +13671,8 @@ app.get("/api/calls/targets", async (req, res) => {
       // かける画面の「新規リスト・過去失注リスト」のタブ（2026-11-29 田中さん「リスト管理と同じ名前のリストでまとめた方がいい」）
       //   自分が持っているリストの「かける」リードを、リスト管理のリスト別と同じ種類（リードごとに決まる）でまとめて出す
       await kcStageAll();
-      const kind = listParam.slice(3); const me = String(req.user || "").toLowerCase();
-      const idsB = ((_kcBucketIds && _kcBucketIds.kakeru) || []).filter((id) => _kcIdKind && _kcIdKind.get(id) === kind && _kcIdOwner && _kcIdOwner.get(id) === me);
+      const [kind, base] = kcKindBase(listParam.slice(3)); const me = String(req.user || "").toLowerCase();
+      const idsB = ((_kcBucketIds && _kcBucketIds.kakeru) || []).filter((id) => _kcIdKind && _kcIdKind.get(id) === kind && _kcIdOwner && _kcIdOwner.get(id) === me && (!base || (_kcIdBase && _kcIdBase.get(id) === base)));
       rows = idsB.length ? await listStageTargets("__kc_none__", { q: String(req.query.q || ""), limit: 30000, extraIds: idsB }) : [];
     } else if (/^bko:(kakeru|recycle|archive|qualified|taishogai|all):[^:]+:.+$/.test(listParam)) {
       // メンバー別のページの箱（2026-11-29）：その人のリストのうち、その種類・その箱のリード
@@ -13179,9 +13684,9 @@ app.get("/api/calls/targets", async (req, res) => {
     } else if (/^bkk:(kakeru|recycle|archive|qualified|taishogai|all):.+$/.test(listParam)) {
       // リスト別の種類のページの箱（2026-11-29）：リードごとに決めた種類で出す（未分類のうちクロス失注ありは過去失注へ）
       await kcStageAll();
-      const m = /^bkk:([a-z]+):(.+)$/.exec(listParam); const b = m[1], kind = m[2];
+      const m = /^bkk:([a-z]+):(.+)$/.exec(listParam); const b = m[1], [kind, base] = kcKindBase(m[2]);
       const pool0 = b === "all" ? Object.values(_kcBucketIds || {}).flat() : ((_kcBucketIds && _kcBucketIds[b]) || []);
-      const idsB = pool0.filter((id) => _kcIdKind && _kcIdKind.get(id) === kind);
+      const idsB = pool0.filter((id) => _kcIdKind && _kcIdKind.get(id) === kind && (!base || (_kcIdBase && _kcIdBase.get(id) === base)));
       rows = idsB.length ? await listStageTargets("__kc_none__", { q: String(req.query.q || ""), limit: 30000, extraIds: idsB }) : [];
     } else if (/^bk:(kakeru|recycle|archive|qualified|taishogai):[\d,]+$/.test(listParam)) {
       // リスト別のカードの中の、ステージごとの箱（2026-11-28）：その種類のリストに入っている、その箱のリードだけ
@@ -13399,7 +13904,7 @@ app.get("/api/calls/targets", async (req, res) => {
     // SFアカウントの無い人（インターン生）でも数を見られるよう、
     // 代わりに更新する人の連携を使う。
     // アプローチ禁止の会社は、どのリスト・どのまとめ（アーカイブ・ナーチャリング等）から開いても出さない
-    if (listParam !== "taishogai" && !/^bk[ko]?:(taishogai|all):/.test(listParam)) rows = await dropApproachBanned(rows);   // 対象外の箱には、アプローチ禁止の会社も入れて見せる（2026-11-28）
+    if (listParam !== "taishogai" && !/^bk[ko]?:(taishogai|all):/.test(listParam)) rows = await dropMailReplied(await dropApproachBanned(rows));   // 対象外の箱には、アプローチ禁止の会社・メルマガに返信があった会社も入れて見せる（2026-11-28）
     const sfCount = new Map();
     const ids = [...new Set(rows.map((r) => r.lead_id).filter(Boolean))];
     // 履歴（SF の架電の件数）を数える人：本人 → 代理ログインしている人 → 代わりの人 → 運用者 の順に、連携が生きている人（pickSfUser）。
@@ -14183,11 +14688,14 @@ async function csCandidateUrlFor(company, extraOwners = []) {
 async function csSettings() {
   const st = await getSettings().catch(() => ({}));
   // CS担当の候補：メンバー管理で役割「CS」を付けた在籍中の人 ＋ CS連携の設定に入れた人
-  const fromMembers = (await listMembers().catch(() => [])).filter((m) => m.active !== false && (m.roles || []).includes("cs") && m.email)
+  //   CS連携は DOC の CS だけ（2026-12-15 田中さん「MOCHICA の CS も CS連携で割り振られてしまっている。DOC の CS だけ割り振るように」）：
+  //   メンバー管理は「DOC の役割」で CS の人だけ（MOCHICA だけの CS は入れない）。設定に入れた人も MOCHICA の人は外す
+  const fromMembers = (await listMembers().catch(() => [])).filter((m) => m.active !== false && memberHasRole(m, "cs", "DOC") && m.email)
     .map((m) => ({ email: String(m.email).toLowerCase(), name: String(m.name || m.email) }));
   const fromSetting = (Array.isArray(st.csMembers) ? st.csMembers : []).filter((x) => x && x.email).map((x) => ({ email: String(x.email).toLowerCase(), name: String(x.name || x.email) }));
+  const mcPeople = await kxMochicaPeople().catch(() => new Set());
   const seen = new Set();
-  const members = [...fromMembers, ...fromSetting].filter((x) => (seen.has(x.email) ? false : (seen.add(x.email), true)));
+  const members = [...fromMembers, ...fromSetting].filter((x) => !mcPeople.has(x.email)).filter((x) => (seen.has(x.email) ? false : (seen.add(x.email), true)));
   return {
     members,
     space: String(st.csChatSpace || CS_DEFAULT_SPACE),
@@ -14743,6 +15251,12 @@ async function csFindClientEmail({ company, sfUrl, user, noApo = false }) {
   } catch (e) { console.warn("[cs] 先方のメールを探す", e.message); }
   return null;
 }
+// MOCHICA の商談か：FS が MOCHICA の人（kinXs から外す MOCHICA の人と同じ決まり）か、予定名に MOCHICA が入っている
+async function csIsMochica(owner, title) {
+  if (/MOCHICA|モチカ|【MO】/i.test(String(title || ""))) return true;
+  const e = String(owner || "").toLowerCase().trim(); if (!e) return false;
+  return (await kxMochicaPeople().catch(() => new Set())).has(e);
+}
 // 確認MTGの日時が決まったら（議事録の「次回MTGの日時」の文からも）、CSのカレンダーを見て空いている人を自動で割り振る
 async function csEnsureConfirmAndCs(k, { announce = true } = {}) {
   if (!k || k.is_test) return k;
@@ -14752,6 +15266,7 @@ async function csEnsureConfirmAndCs(k, { announce = true } = {}) {
     if (iso) k = (await upsertCsKickoff(k.bot_id, { confirm_start: iso, confirm_from: k.confirm_from || "議事録" })) || k;
   }
   if (k.cs_email || !k.confirm_start) return k;
+  if (await csIsMochica(k.fs_email, k.title)) return k;   // MOCHICA の会社には DOC の CS を割り振らない
   const cfg = await csSettings();
   const pk = await csAutoPickCs(k.confirm_start, cfg.members).catch(() => null);
   if (!pk || !pk.email) return k;
@@ -14811,7 +15326,8 @@ async function csTick() {
     const st = await getSettings().catch(() => ({}));
     let since = st.csStartAt;
     if (!since) { since = new Date(Date.now() - 24 * 3600000).toISOString(); await saveSettings({ csStartAt: since }).catch(() => {}); }
-    for (const m of await pendingKickoffMeetings(7, since)) await csProcessKickoff(m).catch((e) => console.warn("[cs] 連携エラー", e.message));
+    //   MOCHICA のキックオフは取り込まない（CS連携は DOC の CS だけ。2026-12-15 田中さん「MOCHICA の CS も割り振られてしまっている」）
+    for (const m of await pendingKickoffMeetings(7, since)) { if (await csIsMochica(m.owner, m.title)) continue; await csProcessKickoff(m).catch((e) => console.warn("[cs] 連携エラー", e.message)); }
     for (const k0 of await listCsKickoffs(60)) {
       if (k0.cs_email || Date.now() - Date.parse(k0.meeting_at || k0.created_at || 0) > 30 * 86400000) continue;
       if (k0.confirm_start && Date.parse(k0.confirm_start) < Date.now()) continue;
@@ -15212,13 +15728,15 @@ const kinxsIs2D = (n) => /空間デザイン制作/.test(kxNorm(n)) && /[(（]\s
 const kinxsIsAchi = (n) => /アチコチバース/.test(kxNorm(n));
 const kinxsIsSpace = (n) => /空間デザイン制作/.test(kxNorm(n)) && !kinxsIs2D(n);
 // 商品名を集める対象（会社ごとの判定に使うので、2Dもいったん集める）
-const kinxsIsTarget = (n) => kinxsIsAchi(n) || /空間デザイン制作/.test(kxNorm(n));
+//   【DOC】エントリー／スタンダード／ライトプランだけの計上も、DOC の導入企業として入れる（2026-12-23 皆葉さん：エントリープランだけのユーシーカード株式会社が一覧に出ていなかった）
+const kinxsIsDocPlan = (n) => /【DOC】\s*(エントリー|スタンダード|ライト)プラン/i.test(kxNorm(n));
+const kinxsIsTarget = (n) => kinxsIsAchi(n) || kinxsIsDocPlan(n) || /空間デザイン制作/.test(kxNorm(n));
 // 会社ごとの判定（2026-10-24 田中さん）：「空間デザイン制作(2D)だけ」「アチコチバースだけ」の会社はカードにしない
 //   → 空間デザイン制作（2D以外）がある会社、または アチコチバースと2Dの両方がある会社だけ
 //   （2026-10-24 追加：アチコチバース（年間）の会社は、アチコチバースだけでも残す）
 //   （2026-12-11 田中さん：アチコチバース（月額自動更新プラン）も、アチコチバースだけで残す。月額の初受注の株式会社タツミが kinXs に出ていなかった）
 const kinxsIsAchiAnnual = (n) => kinxsIsAchi(n) && /年間|月額|自動更新/.test(kxNorm(n));
-const kinxsAccountOk = (names) => { const ns = names || []; return ns.some(kinxsIsSpace) || ns.some(kinxsIsAchiAnnual) || (ns.some(kinxsIsAchi) && ns.some(kinxsIs2D)); };
+const kinxsAccountOk = (names) => { const ns = names || []; return ns.some(kinxsIsSpace) || ns.some(kinxsIsDocPlan) || ns.some(kinxsIsAchiAnnual) || (ns.some(kinxsIsAchi) && ns.some(kinxsIs2D)); };
 let _kinxsBusy = false, _kinxsLast = null;
 async function kinxsSync() {
   if (_kinxsBusy) return _kinxsLast;
@@ -15359,7 +15877,9 @@ function arStatusOn(r, ym) {
   if (E && E < ym) return "解約済";
   if (E && E === ym) return "解約確定";
   if (st === "解約済" && !E) return "解約済";
-  if (r.ar_start && r.ar_start > ym) return "開始待ち";
+  //   契約開始月がまだ決まっていない会社は、受注した月から「開始待ち」（請求には入れない）（2026-12-24）
+  if (!r.ar_start) return r.ar_booked && r.ar_booked > ym ? "受注前" : "開始待ち";
+  if (r.ar_start > ym) return "開始待ち";
   return "更新確定";
 }
 // その月に請求するか：自動更新で、その月が「更新確定」
@@ -15496,7 +16016,7 @@ app.get("/api/kinxs/autorenew", async (req, res) => {
     const inboxAll = await arInboxViews().catch(() => []);
     const inbox = inboxAll.map(({ raw, log, ...x }) => x);
     const nowYm = arYm(Date.now());
-    const alerts = { sfNotDone: ym === nowYm ? bill.filter((x) => !x.sf).map((x) => x.name) : [], unpaid: all.filter((x) => x.status === "未入金").map((x) => x.name), form: arInboxAlerts(inboxAll) };
+    const alerts = { sfNotDone: ym === nowYm ? bill.filter((x) => !x.sf).map((x) => x.name) : [], unpaid: all.filter((x) => x.status === "未入金").map((x) => x.name), form: arInboxAlerts(inboxAll), noStart: waiting.filter((x) => !x.start).map((x) => x.name) };
     res.json({ ok: true, ym, prev, price: AR_PRICE, cost: AR_COST, next: arAdd(ym, 1), all, bill, cancels, waiting, diff, recon, exports: await arExports(ym), canEdit: !req.kincsOnly, inbox, alerts,
       form: { sheet: stA.arCancelSheetId ? `https://docs.google.com/spreadsheets/d/${stA.arCancelSheetId}/edit` : "", at: _arIntakeAt, error: _arIntakeErr, replyOn: stA.arReplyOn !== false,
         replyOwner: stA.arReplyOwner || "", replyFrom: stA.arReplyFrom || "", replyAlso: stA.arReplyAlso != null ? stA.arReplyAlso : AR_REPLY_ALSO_DEFAULT, replyCs: stA.arReplyCs !== false, csMails: stA.arCsMails || {}, shareDay: Number(stA.arShareBizDay || 20), shareDate: arBizDay(ym, Number(stA.arShareBizDay || 20)), replyReady: stA.arReplyOwner ? !!(await arWithin(gmailReady(stA.arReplyOwner).catch(() => false), 5000, false)) : false,
@@ -15973,6 +16493,11 @@ function arPlanOf(product, rules) {
   if (/自動更新/.test(p)) return { plan: "自動更新", known: true };   // 2026-11-10：「月額」だけでは自動更新にしない（年間の商品にも「月額利用料」と付くことがあるため）。決まった商品名は設定のルールで足す
   return { plan: "年間", known: !!p };
 }
+// 企業カードの札（自動・年間）に出すプラン区分。
+//   ar_plan は納品一覧のシート（1時間ごと）か「直す」で入るので、受注したばかりでシートにまだ無い会社は空のまま、札が出なかった
+//   （2026-12-24 田中さん「自動更新プランなのに自動タグになってないのはどうして？」医療法人社団一成会）。空のときは、SF のいちばん新しいアチコチバースの商品名で決める。
+//   ar_plan には書かない（SF の商品が直されたときに、古い区分が残らないように）
+const kxArPlanOf = (r) => r.ar_plan || arPlanFromProducts(r.products).plan;
 let _arSyncBusy = false;
 let _arDelivMiss = [], _arDelivN = 0;
 async function arSyncSheet(by = "自動") {
@@ -16139,7 +16664,7 @@ app.get("/api/kinxs/renewals", async (req, res) => {
       if (ovOnly) { if (!ov.active) return null; r = { ...r, renew_month: ov.renew }; }
       const left = r.renew_month ? daysTo(r.renew_month) : null;
       const warn = left != null && left <= warnDays && ["B", "C", "Z"].includes(r.rank || "Z") && r.rank !== "F";
-      return { id: r.account_id, prodLabels: Array.isArray(r.prod_labels) ? r.prod_labels : kxGuessLabels(r.products), name: r.name_override || r.name, formerNames: (Array.isArray(r.former_names) ? r.former_names : []), logo: r.logo_url ? `/api/kinxs/logo/${encodeURIComponent(r.account_id)}?v=${encodeURIComponent(String(r.logo_at ? Date.parse(r.logo_at) : ""))}` : "", rank: r.rank || "Z", renew: r.renew_month, renew2: r.renew_month2 || "", left, warn, ovice: ov, oviceOnly: ovOnly, estimated: !!r.end_estimated, end: r.end_on, booked: r.booked_on,
+      return { id: r.account_id, arPlan: kxArPlanOf(r), prodLabels: Array.isArray(r.prod_labels) ? r.prod_labels : kxGuessLabels(r.products), name: r.name_override || r.name, formerNames: (Array.isArray(r.former_names) ? r.former_names : []), logo: r.logo_url ? `/api/kinxs/logo/${encodeURIComponent(r.account_id)}?v=${encodeURIComponent(String(r.logo_at ? Date.parse(r.logo_at) : ""))}` : "", rank: r.rank || "Z", renew: r.renew_month, renew2: r.renew_month2 || "", left, warn, ovice: ov, oviceOnly: ovOnly, estimated: !!r.end_estimated, end: r.end_on, booked: r.booked_on,
         cs: r.cs_name || "", fs: r.fs_name || "", products: (r.products || []).map((p) => p.name), error: r.error || "", rankAt: r.rank_at, rankBy: r.rank_by || "", manual: r.source === "manual" };
     });
     res.json({ ok: true, thisMonth, warnDays, items: items.filter(Boolean), sync: _kinxsLast, fields: st.kinxsFields || {} });
@@ -16454,9 +16979,14 @@ async function kinxsBuild() {
     return { id: r.account_id, name: r.name, products: (r.products || []).map((p) => p.name), label, autoLabel: auto, locked: !!r.label_locked, rank, renew: r.renew_month, renew2: r.renew_month2 || "", left,
       kenshu, mail, cs: (k && k.cs_name) || r.cs_name || "", fs: r.fs_name || "", followDone: !!followMt, followAt: followMt ? ymd0(followMt.created_at) : "", lastTouch, sinceTouch, usage: r.usage_status || "", na: r.na_text || "", naDue: kxYmdOf(r.na_due), naType: r.na_type || "", naAt: r.na_at ? new Date(r.na_at).toISOString() : "", naSource: r.na_source || "", naSuggest: r.na_suggest || null,
       memo: r.memo || "", published: !!r.published, kenshuDone: r.kenshu_done, mailDone: r.mail_done, kickBot: k ? k.bot_id : "", alerts: shown, score: shown.reduce((a, b) => a + b.score, 0),
+      // kincloud で「打ち合わせの新しい順」に並べるため、いちばん新しい打ち合わせの日と名前も渡す（2026-12-15 田中さん）
+      lastMeetAt: (() => { const m0 = mts.reduce((a0, m) => (!a0 || toMs(m.created_at) > toMs(a0.created_at) ? m : a0), null); return m0 ? new Date(toMs(m0.created_at)).toISOString() : ""; })(),
+      lastMeetTitle: (() => { const m0 = mts.reduce((a0, m) => (!a0 || toMs(m.created_at) > toMs(a0.created_at) ? m : a0), null); return m0 ? String(m0.title || "").slice(0, 80) : ""; })(),
       meetings: mts.length, error: r.error || "", estimated: !!r.end_estimated, manual: r.source === "manual", test: r.source === "test", sfLinked: !!(r.info && r.info.sf_linked), formerNames, renewLocked: !!r.renew_locked,
       productItems: (r.products || []).map((p) => (typeof p === "string" ? { name: p } : p)).map((p) => ({ name: p.name, cls: kxClassOf(p.name), booked: p.booked || "", stage: p.stage || "", opp: p.opp || "", oppName: p.oppName || "" })),
       prodLabels: Array.isArray(r.prod_labels) ? r.prod_labels : kxGuessLabels(r.products), prodLabelsAuto: !Array.isArray(r.prod_labels),
+      // DOC の契約のプラン区分（自動更新／年間）。企業カードの札に「自動」「年間」と出すため（2026-12-21 田中さん）
+      arPlan: kxArPlanOf(r),
       // 受注した商品が oVice などの DOC ではないツールだけの会社（DOC の商品が1つもない）。札が「空間」になっていても DOC に数えない
       nonDoc: (() => { const ns = (r.products || []).map((p) => String((p && typeof p === "object" ? p.name : p) || "")).filter(Boolean); return ns.length > 0 && ns.some((n) => KX_NON_DOC_TOOL.test(n)) && !ns.some((n) => /空間デザイン|アチコチ|どこでもオープン|ＤＯＣ|DOC/i.test(n)); })(),
       // 初期費用の有無：DOCの商品のうち、アチコチバース（空間利用料）以外（エントリープランなど）があれば「あり」（2026-11-11 田中さん：カードに）。DOCの商品が無ければ null
@@ -16872,9 +17402,10 @@ const kxTaskKeyOld = (t) => `auto:${crypto.createHash("sha1").update([t.src, t.a
 const kxTaskTitleCore = (s0) => String(s0 || "").normalize("NFKC").replace(/[（(][^）)]*[）)]/g, "").replace(/\d+/g, "#").replace(/\s+/g, "");
 const kxTaskKey = (t) => `auto:${crypto.createHash("sha1").update(["v2", t.src, t.accountId, t.kind, t.link || "", t.link ? "" : kxTaskTitleCore(t.title)].join("|")).digest("hex").slice(0, 16)}`;
 // 自動のやること（kinXs・メール・チャット）と、手で足したタスクを合わせて、状態を当てる
-async function kinxsTasksMerged(user, { fresh = false } = {}) {
-  const h = await kinxsHome(user, { fresh });
-  const own = await kxTaskList(user).catch(() => []);
+//   inbox=false：メール・チャットの返事を読まない（Google ToDo とそろえるとき。待たせない・出たり消えたりしないものだけ）。読めないときは空にせず止める
+async function kinxsTasksMerged(user, { fresh = false, inbox = true } = {}) {
+  const h = inbox ? await kinxsHome(user, { fresh }) : await kinxsHomeBase(user);
+  const own = inbox ? await kxTaskList(user).catch(() => []) : await kxTaskList(user);
   const byKey = new Map(own.map((r) => [r.key, r]));
   const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const out = []; const gone = [];   // gone：消したもの（同じ内容のタスクをまとめるときに使う）
@@ -16931,6 +17462,92 @@ async function kxTaskResolveAccount(user, company) {
   const x = items.find((i) => i.id === q) || items.find((i) => i.name === q) || items.find((i) => csCoKey(i.name) === csCoKey(q)) || items.find((i) => i.name.includes(q) || (i.formerNames || []).some((f) => f.includes(q)));
   return x ? { id: x.id, name: x.name } : { id: "", name: q };
 }
+// ===== kinXs のタスクと Google ToDo（2026-12-22 田中さん「kinXsのタスクはGoogleのtodoで連携させたい」）===== そろえ方の決まりは server/gtasks.js
+//   kinXs を変えるのは、画面のボタンと同じ窓口（kxSelf）から。次回アクションを済みにしたときの続きの動きなども、画面で押したときと同じになる
+function kxGtSide(user) {
+  const u = String(user).toLowerCase(), req = { user: u, isAdmin: false }; const co = (t) => `/api/kinxs/accounts/${encodeURIComponent(t.accountId)}`;
+  const put = (t, patch) => t.isProd ? kxSelf("PUT", `/api/kinxs/prod-tasks/${t.prodId}`, req, patch) : t.id && !String(t.key).startsWith("auto:") ? kxSelf("PUT", `/api/kinxs/tasks/${t.id}`, req, { ...patch, dups: t.dups })
+    : kxSelf("POST", "/api/kinxs/tasks/state", req, { key: t.key, title: t.title, accountId: t.accountId, account: t.account, src: t.src, status: t.status || "未着手", dups: t.dups, ...patch });
+  //   制作タスク（サイドバーの「タスク」）のうち、対応者が自分で、まだ完了していないもの
+  const prod = async () => {
+    const me = await kxProdWhoOf(u);
+    return (await kxProdList()).filter((p) => p.status !== "完了" && [me, u].filter(Boolean).includes(String(p.assignee || "").trim()) && String(p.request || "").trim()).map((p) => ({ key: `p:${p.id}`, isProd: true, prodId: p.id, raw: String(p.request), title: String(p.request).slice(0, 300), account: p.co_name || "",
+      due: p.due || "", status: "未着手", note: ["制作タスク", p.kind, p.scene, p.work_type].filter(Boolean).join("・"), link: `${PUBLIC_URL}/kinxs?p=task` }));
+  };
+  return {
+    load: async () => [...(await kinxsTasksMerged(u, { inbox: false })).tasks.filter((t) => t.kind === "次回アクション" || !/^kinXs$/.test(String(t.src || ""))).map((t) => {
+      const isNa = t.kind === "次回アクション" && !!t.accountId;
+      return { ...t, isNa, key: isNa ? `na:${t.accountId}` : t.key, due: String(t.due || "").slice(0, 10), link: t.accountId ? `${PUBLIC_URL}/kinxs?co=${encodeURIComponent(t.accountId)}` : `${PUBLIC_URL}/kinxs`,
+        ...(isNa ? { renewed: (old) => kxTitleSim(String(old || "").replace(`【${t.account}】`, ""), t.title) < 0.5 } : {}) };
+    }), ...(await prod())],
+    fate: async (key) => {
+      if (key.startsWith("p:")) { const p = await kxProdGet(Number(key.slice(2))); return p && !p.deleted && p.status === "完了" ? "done" : "gone"; }
+      if (key.startsWith("na:")) { const x = (await kinxsBuildMemo()).items.find((i) => String(i.id) === key.slice(3)); return !x ? "keep" : !x.archived && !x.na ? "done" : "gone"; }
+      const o = (await kxTaskList(u)).find((y) => y.key === key); return o && !o.deleted && o.status === "完了" ? "done" : "gone";
+    },
+    done: (t) => t.isNa ? kxSelf("PUT", co(t), req, { na_text: "" }) : put(t, { status: "完了" }),
+    del: (t) => t.isNa ? kxSelf("PUT", co(t), req, { na_text: "", na_at: "" }) : put(t, { deleted: true }),
+    due: (t, d) => {
+      if (!t.isNa) return put(t, { due: d || "" });
+      const tm = t.at && d ? new Date(new Date(t.at).getTime() + 9 * 3600000).toISOString().slice(11, 16) : "";   // 時間が決まっている次回アクションは、時間をそのまま残す
+      return kxSelf("PUT", co(t), req, tm ? { na_at: `${d}T${tm}` } : { na_due: d || "" });
+    },
+    //   制作タスクの依頼内容が長い・改行があるときは、Google の題（1行）で上書きしない（次のときに元の題へ戻る）
+    title: (t, v) => t.isProd ? (/\n/.test(t.raw) || t.raw.length > 200 ? null : put(t, { request: v })) : t.isNa ? kxSelf("PUT", co(t), req, { na_text: String(v).replace(/^【[^】]{1,8}】/, "") }) : put(t, { title: v }),
+    add: async ({ title, company, due, note, reopen }) => {
+      if (reopen && reopen.startsWith("p:")) { const id = Number(reopen.slice(2)), p = await kxProdGet(id); if (p && p.deleted) { await kxProdUpdate(id, { deleted: false }); return { key: reopen }; } await kxSelf("PUT", `/api/kinxs/prod-tasks/${reopen.slice(2)}`, req, { status: KX_PROD_STATUS[0] }); return { key: reopen }; }
+      if (reopen && !reopen.startsWith("na:")) { const o = (await kxTaskList(u)).find((y) => y.key === reopen); if (o) { await kxTaskUpdate(u, o.id, { status: "未着手", deleted: false }); return { key: o.key }; } }
+      const d = await kxSelf("POST", "/api/kinxs/tasks", req, { title, company, due, note, src: "Google ToDo" }); if (!d.item) throw new Error("kinXs にタスクを作れませんでした");
+      return { key: d.item.key };
+    },
+  };
+}
+const GT_MSG = { scope: "Google ToDo を使う許可がありません。「Google ToDo とつなぐ」を押して、許可してください", api: "Google Cloud で「Google Tasks API」が有効になっていません。管理者が有効にすると、つながります", link: "Google とつながっていません。「Google ToDo とつなぐ」を押してください" };
+async function kxGtRun(user) {
+  const u = String(user).toLowerCase();
+  try {
+    const token = await googleAccessToken(u).catch((e) => { if (/refresh 40[01]/.test(e.message)) e.needScope = true; throw e; });
+    if (!token) throw Object.assign(new Error(GT_MSG.link), { needScope: true });
+    const r = await gtSync(u, gtasksApi(token), kxGtSide(u));
+    if (r.pushed || r.updated || r.closed || r.fromGoogle || r.added) console.log(`[kinxs-gtasks] ${u}：Googleへ 足す${r.pushed}・直す${r.updated}・閉じる${r.closed}／Googleから 変更${r.fromGoogle}・追加${r.added}`);
+    return r;
+  } catch (e) {
+    const kind = e.serviceDisabled ? "api" : e.needScope ? "scope" : "other"; const msg = GT_MSG[kind] || String(e.message || e).slice(0, 200);
+    await gtSet(u, { last_error: msg, err_kind: kind }).catch(() => {}); console.warn(`[kinxs-gtasks] ${u}：${e.message}`);
+    throw Object.assign(new Error(msg), { kind });
+  }
+}
+let _gtOn = new Set();
+async function kxGtTick() { _gtOn = new Set(await gtActive()); for (const u of _gtOn) await kxGtRun(u).catch(() => {}); }
+setTimeout(() => { kxGtTick().catch(() => {}); }, 90 * 1000).unref?.();
+let _gtTicking = false;
+setInterval(async () => { if (_gtTicking) return; _gtTicking = true; try { await kxGtTick(); } catch (e) { console.warn("[kinxs-gtasks]", e.message); } finally { _gtTicking = false; } }, 5 * 60 * 1000).unref?.();
+//   kinXs で変えたら、少し待ってから送る。会社の一覧は1分控えているので、次回アクションの分は控えが新しくなってからもう一度
+const _gtSoon = new Map();
+function kxGtSoon(user) {
+  const u = String(user || "").toLowerCase(); if (!_gtOn.has(u)) return;
+  for (const [k, ms] of [["a", 4000], ["b", 70000]]) { const id = `${u}|${k}`; clearTimeout(_gtSoon.get(id)); const t = setTimeout(() => { _gtSoon.delete(id); kxGtRun(u).catch(() => {}); }, ms); t.unref?.(); _gtSoon.set(id, t); }
+}
+app.use("/api/kinxs", (req, res, next) => { if (req.method !== "GET" && /^\/(tasks|accounts|prod-tasks)\b/.test(req.path) && _gtOn.has(String(req.user || "").toLowerCase())) res.on("finish", () => { if (res.statusCode < 400) kxGtSoon(req.user); }); next(); });
+app.get("/api/kinxs/gtasks", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" });
+    const u = await gtUser(req.user); res.json({ ok: true, active: !!(u && u.active), lastAt: u && u.last_at, error: (u && u.active && u.last_error) || "", errKind: (u && u.active && u.err_kind) || "" });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post("/api/kinxs/gtasks/sync", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" });
+    const u = await gtUser(req.user); if (!u || !u.active) return res.json({ ok: true, active: false });
+    //   画面を開いたとき（auto）は、1分以内にそろえていれば何もしない
+    if (req.body?.auto && u.last_at && Date.now() - new Date(u.last_at).getTime() < 60000) return res.json({ ok: true, active: true, skipped: true });
+    res.json({ ok: true, active: true, ...(await kxGtRun(req.user)) });
+  } catch (e) { res.status(e.kind ? 400 : 500).json({ error: e.message, kind: e.kind || "" }); }
+});
+app.post("/api/kinxs/gtasks/off", async (req, res) => {
+  try { if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" }); await gtSet(req.user, { active: false, last_error: null, err_kind: null }); _gtOn.delete(String(req.user).toLowerCase()); res.json({ ok: true }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.get("/api/kinxs/tasks", async (req, res) => {
   try { if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" }); res.json({ ok: true, items: await kxTaskList(req.user), statuses: KX_TASK_STATUS }); }
   catch (e) { res.status(500).json({ error: e.message }); }
@@ -17038,13 +17655,27 @@ async function kxAutoTasksFor(user, ctx, maps, hours = 2) {
     else { const s0 = it.bot.summary || {}; blocks.push(`[${it.ref}] 会社：${it.accName}（id ${it.accId}）／議事録：${it.bot.title || ""}\n${[s0.overview, ...(s0.action_items || []).map((a) => (typeof a === "string" ? a : a.task || a.text || "")), ...(s0.next_actions || []).map((a) => (typeof a === "string" ? a : a.task || a.text || ""))].filter(Boolean).join("\n").slice(0, 1500)}`); }
   }
   const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
-  const sys = "あなたはネオキャリア（当社）のカスタマーサクセスのアシスタントです。メールや議事録から、当社の担当者がやるべきこと（タスク）だけを取り出します。先方がやること・もう終わったこと・挨拶やお礼だけのもの・広告は出しません。必ずJSONだけを返します。";
-  const userP = `今日は${today}です。次の材料から、当社がやるべきタスクを取り出してください（1つの材料につき3つまで、無ければ出さない）。期日が書いてあれば YYYY-MM-DD、無ければ null。\n\n${blocks.join("\n\n")}\n\n形式：{"tasks":[{"ref":"材料の[ ]の中","account_id":"会社のid","title":"誰に・何をするかが分かる1文（40字まで）","due":"YYYY-MM-DD か null"}]}`;
+  const sys = "あなたはネオキャリア（当社）のカスタマーサクセスのアシスタントです。メールや議事録から、当社の担当者がやるべきこと（タスク）だけを取り出します。先方がやること・もう終わったこと・挨拶やお礼だけのもの・広告は出しません。" +
+    // 制作タスク（2026-12-17 田中さん「商談の議事録やメール、メールワイズからタスクを引っ張ってきて、いまの kinXs と同じ感じで読み取る」）：
+    //   同じ読み取りの中で「制作の依頼か」も見分けてもらう（AI を呼ぶ回数は増やさない）。制作＝AI の作り物（AI面接の質問・AIの設定など）か、空間（バーチャル空間）への設置・入れ替え・削除・移動・遷移先の変更。資料作成・請求書・見積もりは制作ではない
+    "そのタスクが『制作の依頼』（AI の作り物、または 空間＝バーチャル空間の中への画像・動画・ボタンなどの設置・入れ替え・削除・移動・遷移先の変更）なら prod を true にし、種別・シーン名・作業・置く場所の指定を埋めます。資料作成・請求書・見積もり・日程調整は制作ではありません（prod は false）。必ずJSONだけを返します。";
+  const userP = `今日は${today}です。次の材料から、当社がやるべきタスクを取り出してください（1つの材料につき3つまで、無ければ出さない）。期日が書いてあれば YYYY-MM-DD、無ければ null。\n\n${blocks.join("\n\n")}\n\n形式：{"tasks":[{"ref":"材料の[ ]の中","account_id":"会社のid","title":"誰に・何をするかが分かる1文（40字まで）","due":"YYYY-MM-DD か null","prod":false,"kind":"AI か 空間（prod のときだけ）","scene":"シーン（場面）の名前。書いていなければ空","work":"設置・入れ替え・削除・移動・遷移先の変更 のどれか（prod で 空間のとき）","place":"あり か なし（置く場所の指定がお客さまからあったか）","place_note":"指定があれば、どの辺か（例：受付の右）"}]}`;
   let out = { tasks: [] };
-  try { out = JSON.parse(String(await callLLMPublic(sys, userP, 1500, { json: true })).replace(/```json|```/g, "").trim()); } catch (e) { console.warn("[自動タスク]", u, e.message); return { user: u, made: 0, read: 0, error: e.message }; }
+  try { out = JSON.parse(String(await callLLMPublic(sys, userP, 2400, { json: true })).replace(/```json|```/g, "").trim()); } catch (e) { console.warn("[自動タスク]", u, e.message); return { user: u, made: 0, read: 0, error: e.message }; }
   let made = 0;
   for (const t of (out.tasks || []).slice(0, 30)) {
     const it = fresh.find((i) => i.ref === t.ref) || fresh.find((i) => i.accId === t.account_id); if (!it || !t.title) continue;
+    // 制作の依頼は、制作タスクの表に入れる（CS のタスクには入れない）。同じ材料・似た依頼は二重に作らない
+    if (t.prod === true || t.prod === "true") {
+      const pkey = `auto:${it.ref}:${kxHash(t.title)}`; if (await kxProdKeyExists(pkey)) continue;
+      const prev = await kxProdRecent(it.accId, 60).catch(() => []); if (prev.some((r0) => kxTitleSim(t.title, r0.request || "") >= 0.5)) continue;
+      const kind0 = String(t.kind || "").replace(/^DOC/, ""); const kind = KX_PROD_KIND.includes(kind0) ? kind0 : null; const work = KX_PROD_WORK.includes(t.work) ? t.work : null;
+      const srcName = it.kind === "メール" ? "メール（自動）" : it.kind === "メールワイズ" ? "メールワイズ（自動）" : "議事録（自動）";
+      await kxProdAdd({ co_no: await kxProdCoNo(it.accName, it.accId).catch(() => null), co_name: it.accName, account_id: it.accId, request: String(t.title).slice(0, 300), kind, due: /^\d{4}-\d{2}-\d{2}$/.test(String(t.due || "")) ? t.due : null,
+        assignee: (await kxProdCsOf(it.accId, it.accName).catch(() => null)) || (await kxProdWhoOf(u)), status: "対応前", requested_on: null, next_note: "", created_by: "kinXs（自動）", scene: String(t.scene || "").slice(0, 120), work_type: work,
+        place_spec: ["あり", "なし"].includes(t.place) ? t.place : null, place_note: String(t.place_note || "").slice(0, 300), src: srcName, src_key: pkey, src_note: it.kind !== "議事録" ? `件名：${it.subject}` : `議事録：${(it.bot && it.bot.title) || ""}` });
+      made++; continue;
+    }
     const key = `auto:${it.ref}:${kxHash(t.title)}`; if (await kxTaskKeyExists(u, key)) continue;
     // 済ませた（または消した・まだ残っている）タスクとよく似た内容は、また作らない（2026-11-19 田中さん「済にした内容がまた復活してくる」）。
     //   同じメールの返信や同じ会議の要約から、題が少しちがうだけの同じタスクが作られていた。2文字ずつの重なりが5割以上なら同じとみなす
@@ -17117,6 +17748,78 @@ async function kxAutoTasksTick(opt = {}) {
     return res;
   } finally { _kxAutoBusy = false; }
 }
+// いまある議事録・メール・メールワイズから、制作タスクをまとめて作る（2026-12-17 田中さん「いまあるものをいったん入れてほしい」）。
+//   ふだんの自動タスクは「読んだ印」を付けて先へ進むので、すでに読んだものから制作の依頼を拾い直すには、別の印（prod:）でもう一度読む。
+//   AI に渡す量を減らすため、制作らしい言葉が入っているものだけを読む。CS のタスクは作らない（制作タスクの表だけ）
+const KX_PROD_HINT = /空間|VR|バーチャル|3D|３Ｄ|ホットスポット|設置|差し替|差替|入れ替|入替|画像|動画|素材|AI面接|面接AI|質問|シーン|遷移|ボタン|パネル|写真|ロゴ|バナー|制作|修正|反映|掲載|追加/i;
+let _kxProdFill = { running: false, at: null, done: null, users: 0, read: 0, made: 0, calls: 0, errors: [] };
+async function kxProdBackfill(days = 60) {
+  if (_kxProdFill.running) return _kxProdFill;
+  _kxProdFill = { running: true, at: new Date().toISOString(), done: null, days, users: 0, read: 0, made: 0, calls: 0, errors: [] };
+  try {
+    const hours = Math.max(24, Math.min(180, Number(days) || 60) * 24);
+    const { ctx, byEmail, byDomain, byTitle } = await kxCompanyMatchers();
+    const meetings = await listRecentSummarizedMeetings(hours, 2000);
+    const mwMails = await kxMwRecent(hours, 3000).catch(() => []);
+    const accOf = (addr) => addr && !/neo-career|neocareer/.test(addr) ? (byEmail.get(addr) || byDomain.get(addr.split("@")[1] || "")) : null;
+    for (const p of await kxPeople()) {
+      const u = String(p.email).toLowerCase(); const items = []; _kxProdFill.users++;
+      try {
+        if (await gmailReady(u).catch(() => false)) {
+          const ths = await gmailSearchThreads(u, `newer_than:${Math.round(hours / 24)}d -in:chats -category:promotions -category:social`, 150).catch(() => []);
+          for (const t of ths) {
+            const fromAddr = kxAddrOf(t.from); if (!fromAddr) continue; const sent = fromAddr === u; let acc = null;
+            if (sent) { for (const a0 of String(`${t.to || ""},${t.cc || ""}`).split(/[,;]+/)) { acc = accOf(kxAddrOf(a0)); if (acc) break; } }
+            else { if (/neo-career|neocareer/.test(fromAddr)) continue; acc = accOf(fromAddr); }
+            if (acc) items.push({ ref: `mail:${t.messageId || t.threadId}`, kind: "メール", sent, accId: acc.id, accName: acc.name, threadId: t.threadId, subject: t.subject || "" });
+          }
+        }
+        for (const m of mwMails.filter((m0) => String(m0.owner || "").toLowerCase() === u)) items.push({ ref: `mw:${m.id}`, kind: "メールワイズ", accId: m.account_id, accName: m.account_name, subject: m.subject || "", mw: m });
+        for (const m of meetings.filter((m0) => String(m0.owner || "").toLowerCase() === u)) { const acc = byTitle(m.title || ""); if (acc) items.push({ ref: `mtg:${m.bot_id}`, kind: "議事録", accId: acc.id, accName: acc.name, bot: m }); }
+        const seen = await kxAutoSeen(`prod:${u}`, items.map((i) => i.ref)); const todo = items.filter((i) => !seen.has(i.ref));
+        // 中身を作り、制作らしい言葉があるものだけ残す
+        const ready = [];
+        for (const it of todo) {
+          let body = "";
+          if (it.kind === "メールワイズ") body = String(it.mw.body || "").slice(0, 1500);
+          else if (it.kind === "メール") { const th = await gmailGetThread(u, it.threadId).catch(() => null); const last = th && th.messages && th.messages[th.messages.length - 1]; body = String((last && last.body) || "").replace(/\n>.*$/gm, "").slice(0, 1500); }
+          else { const s0 = it.bot.summary || {}; body = [s0.overview, ...(s0.action_items || []).map((a) => (typeof a === "string" ? a : a.task || a.text || "")), ...(s0.next_actions || []).map((a) => (typeof a === "string" ? a : a.task || a.text || ""))].filter(Boolean).join("\n").slice(0, 1500); }
+          if (!KX_PROD_HINT.test(`${it.subject || ""} ${(it.bot && it.bot.title) || ""} ${body}`)) continue;
+          const head = it.kind === "メールワイズ" ? "メールワイズのメール" : it.kind === "メール" ? (it.sent ? "当社から送ったメール" : "先方から届いたメール") : `議事録：${(it.bot && it.bot.title) || ""}`;
+          ready.push({ it, text: `[${it.ref}] 会社：${it.accName}（id ${it.accId}）／${head}／件名：${it.subject || ""}\n${body}` });
+        }
+        _kxProdFill.read += ready.length;
+        const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+        const sys = "あなたはネオキャリア（当社）の制作担当のアシスタントです。メールや議事録から、当社がやるべき『制作の依頼』だけを取り出します。制作＝AI の作り物（AI面接の質問・AIの設定など）か、空間（バーチャル空間）の中への画像・動画・ボタンなどの設置・入れ替え・削除・移動・遷移先の変更。資料作成・請求書・見積もり・日程調整・お礼は出しません。もう終わったことも出しません。必ずJSONだけを返します。";
+        for (let i = 0; i < ready.length; i += 10) {
+          const part = ready.slice(i, i + 10);
+          const userP = `今日は${today}です。次の材料から、当社がやるべき制作の依頼を取り出してください（1つの材料につき3つまで、無ければ出さない）。期日が書いてあれば YYYY-MM-DD、無ければ null。\n\n${part.map((x) => x.text).join("\n\n")}\n\n形式：{"tasks":[{"ref":"材料の[ ]の中","title":"何をどうするかが分かる1文（40字まで）","due":"YYYY-MM-DD か null","kind":"AI か 空間","scene":"シーン（場面）の名前。書いていなければ空","work":"設置・入れ替え・削除・移動・遷移先の変更 のどれか（空間のとき）","place":"あり か なし","place_note":"置く場所の指定があれば、どの辺か"}]}`;
+          let out = { tasks: [] }; _kxProdFill.calls++;
+          try { out = JSON.parse(String(await callLLMPublic(sys, userP, 2400, { json: true })).replace(/```json|```/g, "").trim()); } catch (e) { _kxProdFill.errors.push(`${u}: ${e.message}`.slice(0, 200)); continue; }
+          for (const t of (out.tasks || []).slice(0, 30)) {
+            const x = part.find((y) => y.it.ref === t.ref); if (!x || !t.title) continue; const it = x.it;
+            const pkey = `auto:${it.ref}:${kxHash(t.title)}`; if (await kxProdKeyExists(pkey)) continue;
+            const prev = await kxProdRecent(it.accId, 365).catch(() => []); if (prev.some((r0) => kxTitleSim(t.title, r0.request || "") >= 0.5)) continue;
+            await kxProdAdd({ co_no: await kxProdCoNo(it.accName, it.accId).catch(() => null), co_name: it.accName, account_id: it.accId, request: String(t.title).slice(0, 300),
+              kind: KX_PROD_KIND.includes(String(t.kind || "").replace(/^DOC/, "")) ? String(t.kind).replace(/^DOC/, "") : null, due: /^\d{4}-\d{2}-\d{2}$/.test(String(t.due || "")) ? t.due : null, assignee: (await kxProdCsOf(it.accId, it.accName).catch(() => null)) || (await kxProdWhoOf(u)), status: "対応前", requested_on: null, next_note: "", created_by: "kinXs（まとめて取り込み）",
+              scene: String(t.scene || "").slice(0, 120), work_type: KX_PROD_WORK.includes(t.work) ? t.work : null, place_spec: ["あり", "なし"].includes(t.place) ? t.place : null, place_note: String(t.place_note || "").slice(0, 300),
+              src: it.kind === "メール" ? "メール（自動）" : it.kind === "メールワイズ" ? "メールワイズ（自動）" : "議事録（自動）", src_key: pkey, src_note: it.kind !== "議事録" ? `件名：${it.subject}` : `議事録：${(it.bot && it.bot.title) || ""}` });
+            _kxProdFill.made++;
+          }
+          await kxAutoMark(`prod:${u}`, part.map((x) => x.it.ref));
+        }
+      } catch (e) { _kxProdFill.errors.push(`${u}: ${e.message}`.slice(0, 200)); }
+    }
+  } catch (e) { _kxProdFill.errors.push(e.message); }
+  finally { _kxProdFill.running = false; _kxProdFill.done = new Date().toISOString(); console.log("[制作タスク まとめて取り込み]", JSON.stringify({ ..._kxProdFill, errors: _kxProdFill.errors.length })); }
+  return _kxProdFill;
+}
+app.post("/api/kinxs/prod-tasks/backfill", express.json(), async (req, res) => {
+  if (!req.user) return res.status(401).json({ error: "ログインしてください" });
+  if (!_kxProdFill.running) kxProdBackfill(Number(req.body && req.body.days) || 60).catch(() => {});
+  res.json({ ok: true, started: true, status: _kxProdFill });
+});
+app.get("/api/kinxs/prod-tasks/backfill", (req, res) => { if (!req.user) return res.status(401).json({ error: "ログインしてください" }); res.json(_kxProdFill); });
 setTimeout(() => kxAutoTasksTick().catch((e) => console.warn("[自動タスク]", e.message)), 10 * 60 * 1000);
 setInterval(() => kxAutoTasksTick().catch((e) => console.warn("[自動タスク]", e.message)), 60 * 60 * 1000);
 // 拡張機能が読んできたメールワイズのメールを受け取る（2026-11-11）。スペース名→持ち主（メンバー）、メールアドレス→会社
@@ -17527,6 +18230,154 @@ app.put("/api/kinxs/act-owner", async (req, res) => {
     await saveSettings({ kxActOwner: map }); res.json({ ok: true, map });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+// ── 制作タスク（2026-12-17 田中さん「タスク管理で頼まれた内容」）
+//   AI・空間の制作の依頼を、企業ごとにまとめず一覧で持つ。企業には番号を振る（担当がはっきりするように）。
+//   ステータスは6つ：自分たちボール＝対応前・対応中・提出中（社内チェック中）・完了、お客さんボール＝素材待ち・確認待ち。
+//   ボールが移った（自分たち⇔お客さん）日を自動で残し、完了にした日を「完了日」として残す（期日と並べて、間に合ったかが分かる）
+// ブレインバース（空間を作っている会社）でないと直せないものは、対応者を「ブレインバース」、ステータスを「ブレインバース待ち」にして、
+//   だれがボールを持っているか（自分たち・お客さん・ブレインバース）が分かるようにする（2026-12-17 田中さん・声で）
+const KX_PROD_STATUS = ["対応前", "対応中", "提出中", "完了", "素材待ち", "確認待ち", "ブレインバース待ち"];
+const KX_PROD_KIND = ["AI", "空間", "SNS", "動画"];   // SNS・動画は 2026-12-23 鶴川さん
+const KX_PROD_WORK = ["設置", "入れ替え", "削除", "移動", "遷移先の変更"];
+const kxProdBall = (s0) => (s0 === "素材待ち" || s0 === "確認待ち" ? "お客さん" : s0 === "ブレインバース待ち" ? "ブレインバース" : "自分たち");
+// 制作タスクの対応者に選べる名前（2026-12-17 田中さん「ここは今はブレインバース・北島・皆葉・鶴川・田中。鉛筆マークであとから追加できるように」）。
+//   営業のメンバー全員から選ぶと長すぎるので、制作に関わる人だけを名前（名字）で持つ。足す・外すは表の鉛筆から
+const KX_PROD_WHO_DEFAULT = ["ブレインバース", "北島", "皆葉", "鶴川", "田中"];
+async function kxProdWho() { const st = await getSettings().catch(() => ({})); const l = Array.isArray(st.kxProdWho) ? st.kxProdWho.map((x) => String(x || "").trim()).filter(Boolean) : []; return l.length ? l : KX_PROD_WHO_DEFAULT; }
+// 自動で作るときの対応者：その議事録・メールの持ち主の名字が対応者の並びにあればその名前、なければ空（営業の人を対応者にしない）
+async function kxProdWhoOf(email) {
+  const who = await kxProdWho(); const p = (await kxPeople().catch(() => [])).find((x) => String(x.email || "").toLowerCase() === String(email || "").toLowerCase());
+  const sur = String((p && p.name) || "").trim().split(/[\s　]+/)[0]; return sur && who.includes(sur) ? sur : null;
+}
+// 起動したときに1回：自動で作った制作タスクのうち、対応者がメールアドレスのままのものを名字（並びに無ければ空）に直す
+setTimeout(async () => { try { const rows = await kxProdAutoMailAssignees(); let n = 0; for (const r of rows) { await kxProdUpdate(r.id, { assignee: await kxProdWhoOf(r.assignee) }); n++; } if (n) console.log("[制作タスク] 対応者を名字に直しました：", n, "件"); } catch (e) { console.warn("[制作タスク] 対応者の直し", e.message); } }, 90 * 1000);
+// その会社の CS 担当（kinXs の CS 担当）の名字（2026-12-17 田中さん「一旦全部、対応者はそれぞれの CS 担当で」）
+async function kxProdCsOf(accountId, coName) {
+  const items = ((await kinxsBuildMemo().catch(() => ({ items: [] }))).items) || [];
+  const it = items.find((i) => accountId && String(i.id) === String(accountId)) || items.find((i) => coName && (i.name || i.company) === coName);
+  if (!it || !it.cs) return null;
+  // 名字と名前の間に空きが無い名前（「田中欽也」など）もあるので、対応者の並びの名前で始まるならその名前にそろえる
+  const full = String(it.cs).replace(/[\s　]+/g, ""); const w = (await kxProdWho()).find((x) => full.startsWith(x)); return w || kxSurnameSrv(it.cs);
+}
+app.post("/api/kinxs/prod-tasks/assign-cs", express.json(), async (req, res) => {
+  try { if (!req.user) return res.status(401).json({ error: "ログインしてください" });
+    const rows = await kxProdList(); let n = 0, none = 0;
+    for (const t of rows) { const cs = await kxProdCsOf(t.account_id, t.co_name); if (!cs) { none++; continue; } if (cs === t.assignee) continue;
+      await kxProdUpdate(t.id, { assignee: cs }); await kxProdLogAdd(t.id, req.user, [{ field: "対応者", old: t.assignee || "", new: cs }]).catch(() => {}); n++; }
+    res.json({ ok: true, changed: n, noCs: none, total: rows.length });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.put("/api/kinxs/prod-who", express.json(), async (req, res) => {
+  try { if (!req.user) return res.status(401).json({ error: "ログインしてください" });
+    const list = [...new Set((Array.isArray(req.body && req.body.list) ? req.body.list : []).map((x) => String(x || "").trim().slice(0, 30)).filter(Boolean))].slice(0, 40);
+    if (!list.length) return res.status(400).json({ error: "1人以上入れてください" });
+    await saveSettings({ kxProdWho: list }); res.json({ ok: true, list }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get("/api/kinxs/prod-tasks", async (req, res) => {
+  try { if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" }); 
+    // その会社の CS 担当（kinXs の CS 担当・名字）も付けて返す。対応者とは別の列で見せる（2026-12-17 田中さん「CS担当列を対応者の前に。対応者とちがう場合もある」）
+    const who = await kxProdWho(); const kx = ((await kinxsBuildMemo().catch(() => ({ items: [] }))).items) || [];
+    const byId = new Map(kx.map((i) => [String(i.id), i.cs || ""])); const byName = new Map(kx.map((i) => [i.name || i.company || "", i.cs || ""]));
+    const sur = (full) => { if (!full) return ""; const f = String(full).replace(/[\s　]+/g, ""); return who.find((x) => f.startsWith(x)) || kxSurnameSrv(full); };
+    const items = (await kxProdList()).map((t) => ({ ...t, cs: sur((t.account_id && byId.get(String(t.account_id))) || byName.get(t.co_name || "") || "") }));
+    res.json({ items, statuses: KX_PROD_STATUS, kinds: KX_PROD_KIND, works: KX_PROD_WORK, who }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+function kxProdClean(b) {
+  const t = {};
+  if (b.co_name !== undefined) t.co_name = String(b.co_name || "").trim().slice(0, 120);
+  if (b.account_id !== undefined) t.account_id = String(b.account_id || "").slice(0, 60) || null;
+  if (b.request !== undefined) t.request = String(b.request || "").slice(0, 1000);
+  if (b.kind !== undefined) { const k0 = String(b.kind || "").replace(/^DOC/, ""); t.kind = KX_PROD_KIND.includes(k0) ? k0 : null; }
+  if (b.due !== undefined) t.due = /^\d{4}-\d{2}-\d{2}$/.test(String(b.due || "")) ? b.due : null;
+  for (const k of ["due_material", "due_confirm", "due_bv"]) if (b[k] !== undefined) t[k] = /^\d{4}-\d{2}-\d{2}$/.test(String(b[k] || "")) ? b[k] : null;   // 待ちの期日
+  if (b.requested_on !== undefined) t.requested_on = /^\d{4}-\d{2}-\d{2}$/.test(String(b.requested_on || "")) ? b.requested_on : null;
+  if (b.assignee !== undefined) t.assignee = String(b.assignee || "").slice(0, 120) || null;
+  if (b.next_note !== undefined) t.next_note = String(b.next_note || "").slice(0, 300);
+  if (b.scene !== undefined) t.scene = String(b.scene || "").slice(0, 120);
+  if (b.work_type !== undefined) t.work_type = KX_PROD_WORK.includes(b.work_type) ? b.work_type : null;
+  if (b.place_spec !== undefined) t.place_spec = ["あり", "なし"].includes(b.place_spec) ? b.place_spec : null;
+  if (b.place_note !== undefined) t.place_note = String(b.place_note || "").slice(0, 300);
+  if (b.status !== undefined) { if (!KX_PROD_STATUS.includes(b.status)) throw Object.assign(new Error("ステータスが正しくありません"), { status: 400 }); t.status = b.status; }
+  return t;
+}
+app.post("/api/kinxs/prod-tasks", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" });
+    const t = kxProdClean(req.body || {});
+    if (t.co_name) t.co_no = await kxProdCoNo(t.co_name, t.account_id);
+    t.created_by = req.user;
+    const id = await kxProdAdd(t); await kxProdLogAdd(id, req.user, [{ field: "作成", old: null, new: t.request || "" }]).catch(() => {}); res.json({ ok: true, id });
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+app.put("/api/kinxs/prod-tasks/:id", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" });
+    const id = parseInt(req.params.id, 10); const cur = await kxProdGet(id); if (!cur || cur.deleted) return res.status(404).json({ error: "見つかりません" });
+    const b = req.body || {}; const t = kxProdClean(b);
+    if (b.deleted === true) t.deleted = true;
+    if (t.co_name !== undefined) t.co_no = t.co_name ? await kxProdCoNo(t.co_name, t.account_id || cur.account_id) : null;
+    if (t.status && t.status !== cur.status) {
+      if (kxProdBall(t.status) !== kxProdBall(cur.status)) t.ball_at = new Date();   // ボールが移った日
+      t.done_on = t.status === "完了" ? new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) : null;   // 完了にした日（完了から戻したら消す）
+    }
+    await kxProdUpdate(id, t);
+    // 動きの記録（だれが・どの項目を・何から何へ）。自分たちで直した印の欄だけ
+    const lab = { co_name: "企業名", request: "依頼内容", kind: "種別", scene: "シーン名", work_type: "作業", place_spec: "置く場所", place_note: "どの辺", due: "期日", due_material: "素材の期日", due_confirm: "お客さま確認の期日", due_bv: "ブレインバースの期日", assignee: "対応者", status: "ステータス", requested_on: "依頼日", next_note: "次にやること", deleted: "削除" };
+    const norm = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : v == null ? "" : String(v).slice(0, 500));
+    const ch = Object.keys(t).filter((k) => lab[k] && norm(cur[k]) !== norm(t[k])).map((k) => ({ field: lab[k], old: norm(cur[k]), new: norm(t[k]) }));
+    await kxProdLogAdd(id, req.user, ch).catch(() => {});
+    res.json({ ok: true });
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+// 制作タスクの「更新」・ファイル・動きの記録（2026-12-17 田中さん：monday のように、タスクを開くと右に「更新／ファイル／アクティビティログ」）
+async function kxProdNames() { return new Map((await kxPeople().catch(() => [])).map((p0) => [String(p0.email || "").toLowerCase(), kxSurnameSrv(p0.name) || p0.name || String(p0.email).split("@")[0]])); }
+app.get("/api/kinxs/prod-tasks/:id/thread", async (req, res) => {
+  try { if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" });
+    const th = await kxProdThread(parseInt(req.params.id, 10)); const nm = await kxProdNames(); const nameOf = (u) => nm.get(String(u || "").toLowerCase()) || (/@/.test(String(u || "")) ? String(u).split("@")[0] : String(u || ""));
+    const me = String(req.user || "").toLowerCase();
+    res.json({ updates: th.updates.map((u) => ({ ...u, name: nameOf(u.by_user), mine: String(u.by_user || "").toLowerCase() === me, files: th.files.filter((f) => f.update_id === u.id) })), files: th.files.map((f) => ({ ...f, name_by: nameOf(f.by_user) })), log: th.log.map((l) => ({ ...l, name: nameOf(l.by_user) })),
+      people: [...new Set([...(await kxProdWho()), ...[...nm.values()]])] });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 書き込み（ファイルも付けられる：1つ 15MB まで・まとめて 30MB まで）。@名前 は呼んだ人として残す
+app.post("/api/kinxs/prod-tasks/:id/updates", express.json({ limit: "45mb" }), async (req, res) => {
+  try { if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" });
+    const id = parseInt(req.params.id, 10); const cur = await kxProdGet(id); if (!cur || cur.deleted) return res.status(404).json({ error: "見つかりません" });
+    const body = String((req.body && req.body.body) || "").slice(0, 8000).trim();
+    const files = (Array.isArray(req.body && req.body.files) ? req.body.files : []).slice(0, 10).map((f) => ({ name: String(f.name || "ファイル").slice(0, 200), mime: String(f.mime || "application/octet-stream").slice(0, 100), data: Buffer.from(String(f.data || ""), "base64") })).filter((f) => f.data.length);
+    if (!body && !files.length) return res.status(400).json({ error: "書き込みかファイルを入れてください" });
+    if (files.some((f) => f.data.length > 15 * 1024 * 1024)) return res.status(413).json({ error: "ファイルは1つ15MBまでです" });
+    if (files.reduce((a, f) => a + f.data.length, 0) > 30 * 1024 * 1024) return res.status(413).json({ error: "ファイルは合わせて30MBまでです" });
+    const who = [...(await kxProdWho()), ...[...(await kxProdNames()).values()]];
+    const mentions = [...new Set(who.filter((w) => w && body.includes("@" + w)))];
+    const uid = body || files.length ? await kxProdUpdateAdd(id, body, req.user, mentions) : null;
+    for (const f of files) await kxProdFileAdd(id, uid, f, req.user);
+    res.json({ ok: true, id: uid });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete("/api/kinxs/prod-updates/:uid", async (req, res) => {
+  try { if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" });
+    const u = await kxProdUpdateGet(parseInt(req.params.uid, 10)); if (!u) return res.status(404).json({ error: "見つかりません" });
+    if (String(u.by_user || "").toLowerCase() !== String(req.user || "").toLowerCase()) return res.status(403).json({ error: "自分の書き込みだけ消せます" });
+    await kxProdUpdateDel(u.id); res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get("/api/kinxs/prod-files/:fid", async (req, res) => {
+  try { if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" });
+    const f = await kxProdFileGet(parseInt(req.params.fid, 10)); if (!f) return res.status(404).send("見つかりません");
+    res.setHeader("Content-Type", f.mime || "application/octet-stream"); res.setHeader("Content-Disposition", `${/^image\/|^video\/|pdf/.test(f.mime || "") && !req.query.dl ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name || "file")}`);
+    res.setHeader("Cache-Control", "private, max-age=86400"); res.send(f.data);
+  } catch (e) { res.status(500).send(e.message); }
+});
+app.delete("/api/kinxs/prod-files/:fid", async (req, res) => {
+  try { if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" });
+    const f = await kxProdFileGet(parseInt(req.params.fid, 10)); if (!f) return res.status(404).json({ error: "見つかりません" });
+    if (String(f.by_user || "").toLowerCase() !== String(req.user || "").toLowerCase()) return res.status(403).json({ error: "自分が付けたファイルだけ消せます" });
+    await kxProdFileDel(f.id); res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.get("/api/kinxs/home/tasks", async (req, res) => {
   try {
     if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" });
@@ -17765,14 +18616,14 @@ async function kinxsMcpCall(name, args, req) {
     const kind = ["won", "open"].includes(a.kind) ? a.kind : "quote";
     let rows = m ? all.filter((x) => kind === "won" ? x.state === "won" && inM(x.won) : kind === "open" ? x.state === "open" && inM(x.created) : inM(x.quote)) : all;
     const q = String(a.q || "").normalize("NFKC").toLowerCase().replace(/\s/g, "");
-    if (q) rows = rows.filter((x) => `${x.account} ${x.name} ${x.owner} ${x.ps} ${x.circus} ${(x.plans || []).join(" ")}`.normalize("NFKC").toLowerCase().replace(/\s/g, "").includes(q));
+    if (q) rows = rows.filter((x) => `${x.account} ${x.name} ${x.owner} ${x.rep ? `${x.rep.name} ${x.rep.dept || ""}` : x.ps} ${x.circus} ${(x.plans || []).join(" ")}`.normalize("NFKC").toLowerCase().replace(/\s/g, "").includes(q));
     const quoted = m ? all.filter((x) => inM(x.quote)) : [];
     const won = m ? all.filter((x) => x.state === "won" && inM(x.won)) : [];
     return {
       month: m || undefined,
       counts: m ? { quoted: quoted.length, won: won.length, winRateFromQuotes: quoted.length ? Math.round(quoted.filter((x) => x.state === "won").length / quoted.length * 1000) / 10 : null, wonAmount: won.reduce((t, x) => t + (Number(x.amount) || 0), 0), openCreated: all.filter((x) => x.state === "open" && inM(x.created)).length } : undefined,
       total: rows.length,
-      items: rows.slice(0, 500).map((x) => ({ company: x.account || x.name, opportunity: x.id ? x.name : undefined, sfId: x.id || undefined, owner: x.owner || undefined, ps: x.ps || undefined, plans: x.plans && x.plans.length ? x.plans : undefined,
+      items: rows.slice(0, 500).map((x) => ({ company: x.account || x.name, opportunity: x.id ? x.name : undefined, sfId: x.id || undefined, owner: x.owner || undefined, ps: (x.rep ? x.rep.name : x.ps) || undefined, psDept: (x.rep && x.rep.dept) || undefined, plans: x.plans && x.plans.length ? x.plans : undefined,
         quote: x.quote || undefined, quoteMonthOnly: x.quoteMonthOnly || undefined, quoteFrom: x.quoteFrom || undefined, quoteHidden: x.quoteHidden || undefined,
         circusNo: x.circus || undefined, circusSent: x.circusSent || undefined, circusLast: x.circusLast || undefined,
         stage: x.stage, state: x.state, created: x.created || undefined, won: x.won || undefined, amount: x.amount || undefined, next: x.next || undefined, nextDue: x.nextDue || undefined })),
@@ -18432,6 +19283,31 @@ app.delete("/api/me/gemini-link", async (req, res) => {
   try { if (req.viaToken) return res.status(403).json({ error: "kinbot の画面から無効にしてください" }); const n = await deleteOauthTokensFor(req.user, GEMINI_CLIENT); res.json({ ok: true, removed: n }); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
+// Musu でつなぐ（2026-12-21 田中さん「外部連携に musu を追加して。kinbot・kincall・kinXs の MCP リンクとベアラーキーを作って欲しい」）。
+//   Musu は MCP の URL と「Authorization: Bearer キー」で接続するので、URL（合言葉なし）とその人専用のキーを分けて渡す。
+//   キーはその人の権限で動く（180日）。作り直すと前のキーは使えなくなる。無効にもできる。キーは作ったときだけ見せる
+const MUSU_CLIENT = "musu";
+app.get("/api/me/musu-link", async (req, res) => {
+  try { const rows = await listOauthTokensFor(req.user, MUSU_CLIENT); res.json({ ok: true, active: rows.length > 0, createdAt: rows[0] ? rows[0].created_at : null, expiresAt: rows[0] ? rows[0].expires_at : null }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post("/api/me/musu-link", async (req, res) => {
+  try {
+    if (!req.user || req.user === "admin") return res.status(400).json({ error: "自分のアカウントでログインしてから作ってください" });
+    if (req.viaToken) return res.status(403).json({ error: "kinbot の画面から作ってください" });   // キーからキーを作れないようにする
+    await deleteOauthTokensFor(req.user, MUSU_CLIENT);
+    const token = `kbtat_${crypto.randomBytes(24).toString("hex")}`;
+    await saveOauthToken({ access_token: token, refresh_token: null, client_id: MUSU_CLIENT, owner: req.user, is_admin: !!req.isAdmin, expiresInSec: 86400 * 180 });
+    const base = PUBLIC_URL || `${String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0]}://${req.get("host")}`;
+    console.log(`[musu] Musu 用のキーを作りました：${req.user}`);
+    res.setHeader("cache-control", "no-store");
+    res.json({ ok: true, key: token, urls: { kinbot: `${base}/mcp`, kincall: `${base}/kincall/mcp`, kinxs: `${base}/kinxs/mcp` } });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete("/api/me/musu-link", async (req, res) => {
+  try { if (req.viaToken) return res.status(403).json({ error: "kinbot の画面から無効にしてください" }); const n = await deleteOauthTokensFor(req.user, MUSU_CLIENT); res.json({ ok: true, removed: n }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
 // Claude Code にスキルを入れる（2026-12-08 田中さん「Claudeコードからスキル設定できるようにして」）。
 //   画面で「コマンドを作る」→ 1回きりの番号の入ったコマンドを出す（期限なし。2026-12-08 田中さん「10分以内はやばい。無制限で」）→
 //   Claude Code（ターミナル）で実行すると ~/.claude/skills/kinbot にスキルが入る。合言葉はコマンドにも画面にも出さない（実行したときに PC に直接書く）。
@@ -18546,7 +19422,10 @@ app.delete("/api/me/claude-skill", async (req, res) => {
   try { if (req.viaToken) return res.status(403).json({ error: "kinbot の画面から無効にしてください" }); const n = await deleteOauthTokensFor(req.user, SKILL_CLIENT); res.json({ ok: true, removed: n }); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
-mountMcpEndpoint(app, "/kinxs/mcp", { tools: KINXS_TOOLS, serverInfo: { name: "kinXs", version: "1.0.0" }, call: kinxsMcpCall });
+// kinXs のコネクタにも、空間エディタの道具（space_*）を入れる（2026-12-20 田中さん「kinXs を入れている人も皆葉さんもできるようにしたい」）。
+//   エディタは kinXs のメニューにあるので、CS のみなさんが Claude から空間を直せるように。中身は kinbot のコネクタと同じ（server/spacemcp.js）
+const spaceMcpCall = makeSpaceMcpCall({ self: kxSelf, upload: spSelfUpload, drive: spDriveFile, baseUrl: (process.env.PUBLIC_BASE_URL || "https://kinbot-production-225f.up.railway.app").replace(/\/+$/, "") });
+mountMcpEndpoint(app, "/kinxs/mcp", { tools: [...KINXS_TOOLS, ...SPACE_TOOLS], serverInfo: { name: "kinXs", version: "1.0.0" }, call: (name, args, req) => (String(name).startsWith("space_") ? spaceMcpCall(name, args, req) : kinxsMcpCall(name, args, req)) });
 // SHOBO（kinbot for MOCHICA）のコネクタ（2026-11-29 田中さん）：MOCHICA の商談・Bales・MOCHICALL の分析。読み取りだけ
 mountMcpEndpoint(app, "/shobo/mcp", { tools: SHOBO_TOOLS, serverInfo: { name: "SHOBO", version: "1.0.0" }, call: shoboMcpCall });
 //   kinbot のコネクタ（/mcp）からも MOCHICALL を分析できるように、mochicall_ の道具だけ足す（商談の mochica_ はもともとある）
@@ -18757,18 +19636,20 @@ async function kxSheetCsv(user) {
       }
     } catch (e) { console.warn("[kinXs] 書き出しで SF を読めませんでした", e.message); }
     const nm = (c) => [c.LastName, c.FirstName].filter(Boolean).join(" ");
-    const head = ["SFID", "企業名", "電話番号", "担当者名", "メールアドレス", "担当者の電話", "部署・役職", "ほかの担当者", "受注日", "更新月", "CS担当", "FS", "住所", "HP"];
+    //   担当者は「苗字」「名前」の2列に分ける（2026-12-21 田中さん「シートにだすときに苗字と名前を分けてほしい」）。kinXs の名前はスペースで分け、SF の人は姓・名をそのまま使う
+    const split = (n) => { const p = String(n || "").trim().replace(/様$/, "").trim().split(/[\s　]+/).filter(Boolean); return [p[0] || "", p.slice(1).join(" ")]; };
+    const head = ["SFID", "企業名", "電話番号", "担当者の苗字", "担当者の名前", "メールアドレス", "担当者の電話", "部署・役職", "ほかの担当者", "受注日", "更新月", "CS担当", "FS", "住所", "HP"];
     const out = [head];
     for (const x of list) {
       const inf = (rowBy.get(x.id) || {}).info || {}; const k = String(x.id).slice(0, 15); const sa = acc.get(k) || {};
       //   担当者：kinXs に入れた人を先に、無ければ SF の取引先責任者（メールのある人を先に）
-      let people = (Array.isArray(inf.contacts) ? inf.contacts : []).filter((c) => c && (c.name || c.email)).map((c) => ({ name: c.name || "", email: c.email || "", phone: c.phone || "", title: c.title || "" }));
-      if (!people.length) people = (cons.get(k) || []).sort((p, q) => (q.Email ? 1 : 0) - (p.Email ? 1 : 0)).map((c) => ({ name: nm(c), email: c.Email || "", phone: c.Phone || c.MobilePhone || "", title: [c.Department, c.Title].filter(Boolean).join(" ") }));
+      let people = (Array.isArray(inf.contacts) ? inf.contacts : []).filter((c) => c && (c.name || c.email)).map((c) => ({ name: c.name || "", last: split(c.name)[0], first: split(c.name)[1], email: c.email || "", phone: c.phone || "", title: c.title || "" }));
+      if (!people.length) people = (cons.get(k) || []).sort((p, q) => (q.Email ? 1 : 0) - (p.Email ? 1 : 0)).map((c) => ({ name: nm(c), last: c.LastName || "", first: c.FirstName || "", email: c.Email || "", phone: c.Phone || c.MobilePhone || "", title: [c.Department, c.Title].filter(Boolean).join(" ") }));
       const p1 = people[0] || {};
       out.push([
         x.id, x.name || "",
         inf.phone || sa.Phone || "",
-        p1.name || "", p1.email || "", p1.phone || "", p1.title || "",
+        p1.last || "", p1.first || "", p1.email || "", p1.phone || "", p1.title || "",
         people.slice(1, 6).map((p) => [p.name, p.email].filter(Boolean).join(" ")).join(" ／ "),
         x.docBooked || x.lastBooked || "", x.renew || "", x.cs || "", x.fs || "",
         inf.address || [sa.BillingState, sa.BillingCity, sa.BillingStreet].filter(Boolean).join(""),
@@ -18818,6 +19699,165 @@ async function kxSheetSyncTick() {
   finally { _kxSheetBusy = false; }
 }
 setInterval(() => { kxSheetSyncTick(); }, 2 * 60 * 1000).unref?.();
+// 空間エディタ（aticoti の空間を、見ながら動かす・直す）（2026-12-16 田中さん）。中身は server/spaceedit.js
+registerSpaceEditor(app, { kinxsList, canKinxs, spaceBackupAdd, spaceBackupList, spaceBackupGet, spaceBackupRecent, spaceGroupList, spaceGroupAdd, spaceGroupDel, spaceMapGet, spaceMapSet, spaceMapImageAdd, spaceMapImageGet, driveAccessToken, ownerEmail: aiOwnerEmail });
+// 空間エディタを Claude のコネクタ（kinbot）からも動かせるようにする（2026-12-20 田中さん「クロードからコネクタで、エディタを操作できるようにしたい」）。
+//   中身はエディタの画面と同じ /api/space/... を、つないでいる人として呼ぶ（保存の前の形の控えも画面と同じ）。道具は server/spacemcp.js
+async function spSelfUpload(req, site, buf, name, mime) {
+  const port = process.env.PORT || 3000; const fd = new FormData(); fd.append("site", site); fd.append("file", new Blob([buf], { type: mime }), name);
+  const r = await fetch(`http://127.0.0.1:${port}/api/space/media`, { method: "POST", headers: { "x-kb-self": KB_SELF_SECRET, "x-kb-self-user": String(req.user), "x-kb-self-admin": req.isAdmin ? "1" : "0" }, body: fd });
+  const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || `上げられませんでした（${r.status}）`); return d;
+}
+// Google ドライブのファイルを、kinbot につないだ Google（田中さん）として読む（2026-12-20：素材がドライブにあるとき、Claude から ID だけで上げられるように）。
+//   ほかの人がこれで田中さんのドライブを読めないよう、持ち主本人がつないでいるときだけ使える
+async function spDriveFile(req, id) {
+  if (String(req.user || "").toLowerCase() !== aiOwnerEmail()) throw new Error("Google ドライブから直接上げられるのは、kinbot に Google をつないだ本人だけです。共有リンク（だれでも見られる）か、上げるページを使ってください");
+  const fid = String(id || "").replace(/[^\w-]/g, ""); if (!fid) throw new Error("ドライブのファイルIDが分かりません");
+  const tok = await driveAccessToken(aiOwnerEmail()); if (!tok) throw new Error("kinbot に Google ドライブがつながっていません");
+  const h = { authorization: `Bearer ${tok}` };
+  const m = await fetch(`https://www.googleapis.com/drive/v3/files/${fid}?fields=name,mimeType,size&supportsAllDrives=true`, { headers: h });
+  if (!m.ok) throw new Error(`ドライブのファイルを読めませんでした（${m.status}）`);
+  const meta = await m.json(); if (Number(meta.size || 0) > 20 * 1024 * 1024) throw new Error("20MB を超えるファイルは上げられません");
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${fid}?alt=media&supportsAllDrives=true`, { headers: h });
+  if (!r.ok) throw new Error(`ドライブのファイルを取れませんでした（${r.status}）`);
+  return { buf: Buffer.from(await r.arrayBuffer()), name: meta.name || `${fid}.bin`, mime: meta.mimeType || "" };
+}
+addKinbotTools(SPACE_TOOLS, spaceMcpCall);   // kinbot のコネクタ（kinXs のコネクタと同じ中身）
+
+// ── kincloud（kinXs の資料置き場）（2026-12-15 田中さん）
+//   「打ち合わせをした順に企業カードが出てきて、資料を格納させることができる。トラッキングのリンク発行はもちろん」。
+//   会社は CS の会社（kinXs の会社）だけ（田中さん「CSの会社だけ」）。並びは、いちばん新しい打ち合わせの日の新しい順（打ち合わせが無い会社は後ろ）。
+//   資料は今の資料トラッキングの資料（doc_files）をそのまま使い、「どの会社のカードに入れたか」だけを kc_account に持つ。
+//   リンクの発行も、今の資料トラッキングの発行（/api/doc-links）をそのまま使う（閲覧の記録・通知も同じ）
+app.get("/api/kincloud/companies", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが見られます" });
+    const [{ items }, rows, docs, links, folders] = await Promise.all([kinxsBuildMemo(), kinxsList(), kcCloudDocs(), kcCloudLinks(), kcFolders()]);
+    const foldersBy = new Map(); for (const f of folders) { if (!foldersBy.has(f.account_id)) foldersBy.set(f.account_id, []); foldersBy.get(f.account_id).push({ id: f.id, name: f.name }); }
+    const folderName = new Map(folders.map((f) => [f.id, f.name]));
+    const infoOf = new Map(rows.map((r) => [r.account_id, r.info || {}]));
+    const docsBy = new Map(); for (const d of docs) { const k = d.kc_account; if (!docsBy.has(k)) docsBy.set(k, []); docsBy.get(k).push({ id: d.id, name: d.name, filename: d.filename, mime: d.mime, size: d.size, big: d.big, at: d.created_at, by: d.uploaded_by, folder: d.kc_folder || null }); }
+    const linksBy = new Map(); for (const l of links) { const k = normCompanyKey(l.company); if (!k) continue; if (!linksBy.has(k)) linksBy.set(k, []); linksBy.get(k).push(l); }
+    const out = (items || []).filter((x) => !x.archived && !x.test).map((x) => {
+      const inf = infoOf.get(x.id) || {}; const ct = (Array.isArray(inf.contacts) ? inf.contacts : []).find((c) => c && (c.name || c.email)) || {};
+      // 送ったリンクは、今の名前と前の名前（社名変更）のどちらで出したものでも拾う
+      const keys = [...new Set([x.name, ...(x.formerNames || [])].map(normCompanyKey).filter(Boolean))];
+      const ls = keys.flatMap((k) => linksBy.get(k) || []).slice(0, 30).map((l) => ({ slug: l.slug, url: docUrl(PUBLIC_URL, l.slug), folderId: l.kc_folder_id || null, doc: l.kc_folder_id && folderName.has(l.kc_folder_id) ? `フォルダ「${folderName.get(l.kc_folder_id)}」` : l.doc_name, docId: l.doc_id, mime: l.doc_mime || "", filename: l.doc_filename || "", bundle: Array.isArray(l.bundle_slugs) ? l.bundle_slugs.length : 0, docIds: [...new Set([l.doc_id, ...(Array.isArray(l.bundle_doc_ids) ? l.bundle_doc_ids : [])].filter(Boolean))], to: l.contact || "", email: l.email || "", at: l.created_at, views: l.view_count, secs: l.total_seconds, viewedAt: l.viewed_at }));
+      return { id: x.id, name: x.name, logo: x.logo || "", cs: x.cs || "", lastMeetAt: x.lastMeetAt || "", lastMeetTitle: x.lastMeetTitle || "", contact: ct.name || "", email: ct.email || "", folders: foldersBy.get(x.id) || [], docs: docsBy.get(x.id) || [], links: ls };
+    });
+    out.sort((a, b) => (b.lastMeetAt || "").localeCompare(a.lastMeetAt || "") || a.name.localeCompare(b.name, "ja"));
+    res.json({ items: out });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 資料を会社のカードに入れる（資料は先に /api/docs で登録しておく）・カードから外す（資料は消さない）
+app.post("/api/kincloud/companies/:id/attach", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+    const docId = parseInt(req.body?.docId, 10); if (!docId) return res.status(400).json({ error: "資料がありません" });
+    const ok = (await kinxsList()).some((r) => r.account_id === req.params.id); if (!ok) return res.status(404).json({ error: "その会社が kinXs にありません" });
+    // フォルダの中に入れるときは、そのフォルダが同じ会社のものか確かめる
+    let fid = parseInt(req.body?.folderId, 10) || null;
+    if (fid) { const f = await kcFolderGet(fid); if (!f || f.account_id !== req.params.id) fid = null; }
+    const was = await kcFolderOfDoc(docId, req.params.id);
+    const r = await kcCloudAttach(docId, req.params.id, fid, req.user); if (!r) return res.status(404).json({ error: "資料が見つかりません" });
+    console.log(`[kincloud] ${req.params.id} に資料 ${docId} を入れました by ${req.user}`);
+    if (was && was !== fid) await syncFolderLinks(was);
+    const lk = fid ? await syncFolderLinks(fid) : { links: 0 };
+    res.json({ ok: true, doc: r, folderLinks: lk.links });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// フォルダを作る・名前を変える・消す（消しても中の資料は消さず、カードの直下に戻す）。資料をフォルダに移す（2026-12-15 田中さん「フォルダも作れるようにして」）
+app.post("/api/kincloud/companies/:id/folders", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+    const name = String(req.body?.name || "").replace(/[\r\n]+/g, " ").trim().slice(0, 60); if (!name) return res.status(400).json({ error: "フォルダの名前を入れてください" });
+    const ok = (await kinxsList()).some((r) => r.account_id === req.params.id); if (!ok) return res.status(404).json({ error: "その会社が kinXs にありません" });
+    const f = await kcFolderAdd(req.params.id, name, req.user);
+    res.json({ ok: true, folder: f });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.put("/api/kincloud/folders/:fid", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+    const name = String(req.body?.name || "").replace(/[\r\n]+/g, " ").trim().slice(0, 60); if (!name) return res.status(400).json({ error: "フォルダの名前を入れてください" });
+    const f = await kcFolderRename(parseInt(req.params.fid, 10), name); if (!f) return res.status(404).json({ error: "フォルダが見つかりません" });
+    res.json({ ok: true, folder: f });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.delete("/api/kincloud/folders/:fid", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+    const f = await kcFolderDelete(parseInt(req.params.fid, 10)); if (!f) return res.status(404).json({ error: "フォルダが見つかりません" });
+    console.log(`[kincloud] フォルダ「${f.name}」を消しました（中の資料はカードに戻した）by ${req.user}`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// これまでに出したフォルダのリンクを、フォルダにつなぐ（2026-12-22）。前はどのフォルダから出したかを残していなかったので、中身で見分ける。
+//   same＝リンクの中身といまのフォルダの中身がぴったり同じ（つないでもお客様に見えるものは変わらない）。part＝フォルダにあとから資料が増えている（つなぐと増えた分も見える）
+//   dry でないときは same だけつなぐ。part は slugs で選んだものだけ
+app.post("/api/kincloud/folder-links/backfill", async (req, res) => {
+  try {
+    if (!req.isAdmin) return res.status(403).json({ error: "管理者だけができます" });
+    const [docs, links, folders, { items }] = await Promise.all([kcCloudDocs(), kcCloudLinks(), kcFolders(), kinxsBuildMemo()]);
+    const accOf = new Map(); for (const x of items || []) for (const n of [x.name, ...(x.formerNames || [])]) { const k = normCompanyKey(n); if (k) accOf.set(k, x.id); }
+    const inFolder = new Map(folders.map((f) => [f.id, new Set(docs.filter((d) => d.kc_folder === f.id).map((d) => d.id))]));
+    const out = [];
+    for (const l of links) {
+      if (l.kc_folder_id || !Array.isArray(l.bundle_slugs) || l.bundle_slugs.length < 2) continue;
+      const ids = [...new Set([l.doc_id, ...(l.bundle_doc_ids || [])])], acc = accOf.get(normCompanyKey(l.company)); if (!acc) continue;
+      const f = folders.find((y) => y.account_id === acc && ids.every((id) => inFolder.get(y.id).has(id))); if (!f) continue;
+      out.push({ slug: l.slug, company: l.company, folderId: f.id, folder: f.name, リンク: ids.length, フォルダ: inFolder.get(f.id).size, kind: inFolder.get(f.id).size === ids.length ? "same" : "part", at: l.created_at });
+    }
+    const pick = new Set(Array.isArray(req.body?.slugs) ? req.body.slugs.map(String) : []);
+    let done = 0;
+    if (req.body?.dry === false) for (const o of out) { if (o.kind !== "same" && !pick.has(o.slug)) continue; done += await setDocLinkFolder([o.slug], o.folderId); await syncFolderLinks(o.folderId); }
+    res.json({ ok: true, done, items: out });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post("/api/kincloud/companies/:id/docs/:docId/move", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+    const fid = parseInt(req.body?.folderId, 10) || null;
+    if (fid) { const f = await kcFolderGet(fid); if (!f) return res.status(404).json({ error: "フォルダが見つかりません" }); if (f.account_id !== req.params.id) return res.status(400).json({ error: "ほかの会社のフォルダには移せません" }); }
+    const was = await kcFolderOfDoc(parseInt(req.params.docId, 10), req.params.id);
+    const r = await kcDocMove(parseInt(req.params.docId, 10), fid, req.params.id); if (!r) return res.status(404).json({ error: "このカードにその資料がありません" });
+    if (was && was !== fid) await syncFolderLinks(was);
+    const lk = fid ? await syncFolderLinks(fid) : { links: 0 };
+    res.json({ ok: true, doc: r, folderLinks: lk.links });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// kincloud で資料の中身を見る（2026-12-15 田中さん「過去に送ったやつもプレビュー見れるように」）。
+//   資料トラッキングのプレビューは「共有の資料と自分の資料」だけだが、CS の会社に送った資料はチームで見られないと困るため、
+//   kincloud のカードに入れた資料か、CS の会社（kinXs の会社）に送ったリンクの資料だけは、CS・FS・管理者なら見られるようにする
+app.get("/api/kincloud/docs/:docId/preview", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).send("CS・FS・管理者だけが見られます");
+    const id = parseInt(req.params.docId, 10);
+    let ok = (await kcCloudDocs()).some((d) => d.id === id);
+    if (!ok) {
+      const ls = (await kcCloudLinks()).filter((l) => l.doc_id === id);
+      if (ls.length) { const { items } = await kinxsBuildMemo(); const keys = new Set((items || []).flatMap((x) => [x.name, ...(x.formerNames || [])]).map(normCompanyKey).filter(Boolean)); ok = ls.some((l) => keys.has(normCompanyKey(l.company))); }
+    }
+    if (!ok) return res.status(404).send("見つかりません");
+    const f = await docBytesCached(id);
+    if (!f || (!f.bytes && !f.drive_file_id)) return res.status(404).send("資料がありません");
+    res.setHeader("x-content-type-options", "nosniff");
+    res.setHeader("content-type", /html|svg|xml|javascript/i.test(String(f.mime || "")) ? "application/octet-stream" : /^text\//i.test(String(f.mime || "")) ? "text/plain; charset=utf-8" : (f.mime || "application/pdf"));
+    res.setHeader("cache-control", "private, max-age=300");
+    res.setHeader("content-disposition", `inline; filename*=UTF-8''${encodeURIComponent(fixMojibake(f.filename) || "document.pdf")}`);
+    if (f.drive_file_id) return await sendDocFromDrive(req, res, f);
+    sendBytesRange(req, res, Buffer.from(f.bytes));
+  } catch (e) { if (!res.headersSent) res.status(500).send("読み込めませんでした"); }
+});
+app.post("/api/kincloud/companies/:id/docs/:docId/detach", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが使えます" });
+    const was = await kcFolderOfDoc(parseInt(req.params.docId, 10), req.params.id);
+    const r = await kcCloudDetach(parseInt(req.params.docId, 10), req.params.id); if (r && was) await syncFolderLinks(was); if (!r) return res.status(404).json({ error: "このカードにその資料がありません" });
+    console.log(`[kincloud] ${req.params.id} のカードから資料 ${req.params.docId} を外しました by ${req.user}`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.get("/api/kinxs/users", async (req, res) => {
   try {
     if (!(await canKinxs(req))) return res.status(403).json({ error: "CS・FS・管理者だけが見られます" });
@@ -20308,7 +21348,9 @@ async function kxSarcusScan() {
         const name = (String(m.snippet || "").match(/^\s*(.{2,60}?)\s*御中/) || [])[1] || "";
         if (!name) continue;
         const kind = /お見積り?提示/.test(m.subject) ? "送付" : (String(m.subject).replace(/^\[Sarcus\]\s*/i, "").replace(/【.*$/, "").replace(/のお知らせ$/, "").trim().slice(0, 12) || "知らせ");
-        list.push({ name: name.replace(/\s+/g, " ").trim(), date: new Date(Date.parse(m.date) + 9 * 3600000).toISOString().slice(0, 10), kind, subject: m.subject });
+        //   サーカスの案件番号（例：20261216BD002）も、冒頭（「案件番号：…」）から読む（2026-12-16 田中さん「サーカスの案件番号も送った時点で読み取って」）
+        const no = (String(m.snippet || "").match(/案件番号\s*[:：]\s*(\d{8}[A-Z]{2}\d{2,4})/) || [])[1] || "";
+        list.push({ name: name.replace(/\s+/g, " ").trim(), date: new Date(Date.parse(m.date) + 9 * 3600000).toISOString().slice(0, 10), kind, subject: m.subject, no });
       }
     }
     _kxSarcus = { at: Date.now(), list, err: errs.join(" ／ "), busy: false };
@@ -20323,8 +21365,16 @@ setTimeout(() => { kxSarcusScan().catch(() => {}); }, 130000);
 //   PS の一覧の行に、サーカスの知らせ（いちばん新しいもの・送付はその日）を重ねる
 function kxPsAddSarcus(items) {
   const by = new Map();
-  for (const s of kxSarcusList()) { const k = csCoKey(s.name); if (!k) continue; const o = by.get(k) || {}; if (s.kind === "送付" && (!o.sent || s.date > o.sent)) o.sent = s.date; if (!o.last || s.date > o.last.date) o.last = s; by.set(k, o); }
-  return items.map((x) => { const o = by.get(csCoKey(x.account || x.name)); return o ? { ...x, circusSent: o.sent || "", circusLast: o.last ? `${o.last.kind} ${o.last.date}` : "" } : x; });
+  for (const s of kxSarcusList()) { const k = csCoKey(s.name); if (!k) continue; const o = by.get(k) || {}; if (s.kind === "送付" && (!o.sent || s.date > o.sent)) { o.sent = s.date; if (s.no) o.no = s.no; } if (s.no && !o.no) o.no = s.no; if (!o.last || s.date > o.last.date) o.last = s; by.set(k, o); }
+  //   案件番号は、SF の商談に入っていればそれを、無ければ送付のメールから読んだものを出す
+  const merged = items.map((x) => { const o = by.get(csCoKey(x.account || x.name)); return o ? { ...x, circusSent: o.sent || "", circusLast: o.last ? `${o.last.kind} ${o.last.date}` : "", circus: x.circus || o.no || "", circusFromMail: !x.circus && !!o.no } : x; });
+  // サーカスの案件番号があれば、送付のメールが見つからなくても「サーカス送付済み」にする（2026-12-18 田中さん「サーカス番号が表示されてもサーカス送付済みにしてほしい」）。
+  //   番号の頭の8けた（例 20261218BD001 → 2026-12-18）を送付の日にする。読めなければ見積送付の日
+  return merged.map((x) => {
+    if (x.circusSent || !String(x.circus || "").trim()) return x;
+    const m = String(x.circus).trim().match(/^(20\d{2})(\d{2})(\d{2})/); const d = m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31 ? `${m[1]}-${m[2]}-${m[3]}` : String(x.quote || "").slice(0, 10);
+    return d ? { ...x, circusSent: d, circusSentByNo: true } : x;
+  });
 }
 let _kxPsCal = { at: 0, owner: "", list: [], err: "", busy: false };
 async function kxPsCalScan() {
@@ -20784,12 +21834,87 @@ app.get("/api/kinxs/ps-cal", async (req, res) => {
 app.get("/api/kinxs/ps", async (req, res) => {
   try {
     if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" });
+    //   更新の直後は、カレンダーをまだ読んでいなくて見積送付の数が少なく出ていた（11件→7件）。1回も読んでいなければ、読み終わるのを少しだけ待つ（2026-12-24）
+    if (!_kxPsCal.at) await Promise.race([kxPsCalScan().catch(() => {}), new Promise((r) => setTimeout(r, 8000))]);
     const stQ = await getSettings().catch(() => ({}));
     const hide = stQ.psQuoteHide || [];
     //   見積送付の元：手入力（2026-12-06）→ シート → カレンダー。サーカスの知らせは「サーカス」の列に重ねるだけ
     //   （Sarcus のメールは田中さんの直販の会社にも届くので、PS の見積送付の数には足さない。足すと PS 以外の会社まで数えてしまう）
     const items = kxPsAddSarcus(kxPsMergeQuotes(await kxPsOpps(req.query.force === "1"), [...(stQ.psQuoteManual || []), ...(stQ.psQuotes || []), ...kxPsCalQuotes()], hide));
-    res.json({ ok: true, items, hidden: hide, sarcusErr: _kxSarcus.err, at: _kxPsCache.at });
+    //   一覧で変えた企業名（表示だけ）を重ねる
+    const nm = stQ.psNames || {};
+    //   ネオステ（NeoSTAGE）の済・未（2026-12-16 田中さん「ネオステのところはプルダウンで済か未かにしてほしい」）。会社名ごとに settings.psNeo に持つ
+    const neo = stQ.psNeo || {};
+    const items2 = items.map((x) => { const k = csCoKey(x.account || x.name || ""); const d = nm[k]; return { ...x, ...(d ? { display: d } : {}), neoDone: !!neo[k], ...((stQ.psRep || {})[k] ? { rep: stQ.psRep[k] } : {}) }; });
+    res.json({ ok: true, items: items2, hidden: hide, sarcusErr: _kxSarcus.err, at: _kxPsCache.at });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+//   PS 管理の一覧で、SF の商談のステージを選んで変える（2026-12-14 田中さん「ステータスも選択できるようにしたい」）
+let _kxPsStages = { at: 0, v: null };
+app.get("/api/kinxs/ps-stages", async (req, res) => {
+  try {
+    if (!(await canKinxs(req))) return res.status(403).json({ error: "権限がありません" });
+    if (!_kxPsStages.v || Date.now() - _kxPsStages.at > 60 * 60 * 1000) {
+      const d = await describeObject(await pickSfUser(req.user, req), "Opportunity");
+      const f = (d.fields || []).find((x) => x.name === "StageName");
+      _kxPsStages = { at: Date.now(), v: ((f && f.picklistValues) || []).filter((o) => o.active !== false).map((o) => o.value) };
+    }
+    res.json({ ok: true, stages: _kxPsStages.v });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post("/api/kinxs/ps-stage", express.json(), async (req, res) => {
+  try {
+    if (!(await canKinxs(req)) || req.kincsOnly) return res.status(403).json({ error: "変えられるのは事業部だけです" });
+    const id = String(req.body?.id || "").replace(/[^a-zA-Z0-9]/g, ""), stage = String(req.body?.stage || "").trim().slice(0, 80);
+    if (!/^006/.test(id) || !stage) return res.status(400).json({ error: "商談かステージが分かりません" });
+    await sfUpdateRecord(await pickSfUser(req.user, req), "Opportunity", id, { StageName: stage });
+    _kxPsCache.at = 0;   // 次の読み込みで SF から取り直す
+    console.log(`[kinxs PS] ステージを変えました ${id} → ${stage} by ${req.user}`);
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: "Salesforce で変えられませんでした：" + String(e.message || "").slice(0, 200) }); }
+});
+//   PS 管理の一覧で、企業名の見せ方を変える（2026-12-14 田中さん「企業名を変更できるようにしたい」）
+//   kinbot の一覧での表示だけを変える（Salesforce・シート・カレンダーの元の名前は変えない）。空にすると元の名前に戻る
+app.post("/api/kinxs/ps-name", express.json(), async (req, res) => {
+  try {
+    if (!(await canKinxs(req)) || req.kincsOnly) return res.status(403).json({ error: "変えられるのは事業部だけです" });
+    const from = String(req.body?.from || "").trim().slice(0, 100), to = String(req.body?.to || "").trim().slice(0, 100), k = csCoKey(from);
+    if (!k) return res.status(400).json({ error: "元の企業名が分かりません" });
+    const st = await getSettings().catch(() => ({}));
+    const names = { ...(st.psNames || {}) };
+    if (!to || to === from) delete names[k]; else names[k] = to;
+    await saveSettings({ psNames: names });
+    res.json({ ok: true, names });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// PS 管理のネオステ（NeoSTAGE）を「済・未」で選ぶ（2026-12-16 田中さん）。表示のための印で、NeoSTAGE や SF には書かない
+app.post("/api/kinxs/ps-neo", express.json(), async (req, res) => {
+  try {
+    if (!(await canKinxs(req)) || req.kincsOnly) return res.status(403).json({ error: "変えられるのは事業部だけです" });
+    const k = csCoKey(String(req.body?.co || "").trim().slice(0, 100)); if (!k) return res.status(400).json({ error: "企業名が分かりません" });
+    const st = await getSettings().catch(() => ({}));
+    const neo = { ...(st.psNeo || {}) };
+    if (req.body?.done) neo[k] = new Date().toISOString().slice(0, 10); else delete neo[k];
+    await saveSettings({ psNeo: neo });
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// PS 管理の営業担当（PS 側の担当）を、会社の Google のアドレス帳から選んで入れる（2026-12-24 田中さん「営業担当列をつくって案件共有みたいに名前検索して、所属まで表示されるように」）
+//   会社名ごとに settings.psRep に、名前・メール・所属を持つ。kinbot の一覧だけの印で、Salesforce の「社内代理店営業担当」は書き換えない。email が空なら外す
+app.post("/api/kinxs/ps-rep", express.json(), async (req, res) => {
+  try {
+    if (!(await canKinxs(req)) || req.kincsOnly) return res.status(403).json({ error: "変えられるのは事業部だけです" });
+    const t = (v, n) => String(v || "").replace(/[\r\n]+/g, " ").trim().slice(0, n);
+    const k = csCoKey(t(req.body?.co, 100)); if (!k) return res.status(400).json({ error: "企業名が分かりません" });
+    const email = t(req.body?.email, 120).toLowerCase();
+    //   Google の名前には「( 12月25日 有休 )」「※9-16時勤務※」のようなその日のメモが付いていることがあるので、外して名前だけを残す
+    const name = t(t(req.body?.name, 200).normalize("NFKC").replace(/\([^)]*\)?/g, " ").replace(/[※★【].*$/, " ").replace(/\s+/g, " "), 60);
+    if (email && !/^[^@\s]+@[^@\s]+$/.test(email)) return res.status(400).json({ error: "メールアドレスの形が正しくありません" });
+    const st = await getSettings().catch(() => ({}));
+    const rep = { ...(st.psRep || {}) };
+    if (email) rep[k] = { name: name || email, email, dept: t(req.body?.dept, 120), title: t(req.body?.title, 60), by: req.user, at: new Date().toISOString().slice(0, 10) }; else delete rep[k];
+    await saveSettings({ psRep: rep });
+    res.json({ ok: true, rep: rep[k] || null });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // PS の見積送付（2026-12-01 田中さん：7月からの見積送付一覧と、PS 管理表の Q列＝見積送付日を kinXs に入れて）
@@ -21322,7 +22447,7 @@ app.put("/api/kinxs/accounts/:id", async (req, res) => {
       if ("group_parent" in b.info) cur.group_parent = /^[0-9A-Za-z_-]{5,40}$/.test(String(b.info.group_parent || "")) && String(b.info.group_parent) !== String(req.params.id) ? String(b.info.group_parent) : "";
       if (Array.isArray(b.info.places)) cur.places = b.info.places.slice(0, 20).map((p) => ({ where: String((p && p.where) || "").trim().slice(0, 60), url: /^https?:\/\//i.test(String((p && p.url) || "").trim()) ? String(p.url).trim().slice(0, 500) : "", memo: String((p && p.memo) || "").trim().slice(0, 200) })).filter((p) => p.where || p.url);
       // sf_id：この人が SF のどの取引先責任者か。名前やメールを直しても同じ人を直せるように持っておく（2026-11-17）
-      if (Array.isArray(b.info.contacts)) { kxOldCts = Array.isArray(cur.contacts) ? cur.contacts : []; cur.contacts = b.info.contacts.slice(0, 10).map((c) => ({ name: String(c.name || "").slice(0, 60), title: String(c.title || "").slice(0, 60), phone: String(c.phone || "").slice(0, 40), email: String(c.email || "").slice(0, 120), ...(/^003[0-9a-zA-Z]{12,15}$/.test(String(c.sf_id || "")) ? { sf_id: String(c.sf_id) } : {}) })).filter((c) => c.name || c.email || c.phone); }
+      if (Array.isArray(b.info.contacts)) { kxOldCts = Array.isArray(cur.contacts) ? cur.contacts : []; cur.contacts = b.info.contacts.slice(0, 10).map((c) => ({ ...(c.main ? { main: true } : {}), name: String(c.name || "").slice(0, 60), title: String(c.title || "").slice(0, 60), phone: String(c.phone || "").slice(0, 40), email: String(c.email || "").slice(0, 120), ...(/^003[0-9a-zA-Z]{12,15}$/.test(String(c.sf_id || "")) ? { sf_id: String(c.sf_id) } : {}) })).filter((c) => c.name || c.email || c.phone); }
       patch.info = { ...cur, auto: (patch.info && patch.info.auto) || cur.auto };
     }
     if ("na_type" in b) patch.na_type = KX_NA_TYPES.includes(b.na_type) ? b.na_type : null;
@@ -22525,7 +23650,7 @@ async function zoomRecSummaryCached(r, targetId, caller, options = []) {
     const summary = cleanCallSummary(c.summary);
     return { summary, result: options.length ? await guessCallResult(summary, options).catch(() => "") : "" };
   }
-  const o = await summarizeZoomRec(r, options);
+  const o = await runForOwner(caller || r.ownerEmail, () => summarizeZoomRec(r, options));
   if (o.summary) await saveZoomRecSummary({ recId: r.id, targetId, caller, at: r.at, duration: r.duration, summary: o.summary, downloadUrl: r.downloadUrl });
   return o;
 }
@@ -27259,7 +28384,11 @@ app.post("/api/ask-bot", async (req, res) => {
     }
     const attachText = attach.length ? `\n\n【添えられたファイル】\n${attach.map((a) => `■${a.name}\n${a.text}`).join("\n\n")}` : "";
     if (!message.trim() && attach.length) message = "（添えたファイルを見てください）";
-    const r = await askBot({ message: `${fromMc ? "【SHOBO（MiiTel の商談・Bales Cloud のリスト・Zoom Phone）の画面から】\n" : ""}${message}${attachText}`.slice(0, 12000), history, callLLM: callLLMPublic });
+    // 空間エディタの画面からは、エディタの話として答える。いま選んでいるものなどの様子も添える（2026-12-20 田中さん「？ボタンで使い方をチャットでも聞けるように」）
+    const fromSe = /^\/spaceedit/.test(String(req.body?.page || ""));
+    const seCtx = fromSe ? String(req.body?.ctx || "").replace(/\r/g, "").slice(0, 1500) : "";
+    const head = fromMc ? "【SHOBO（MiiTel の商談・Bales Cloud のリスト・Zoom Phone）の画面から】\n" : fromSe ? `【空間エディタ（Editor）の画面から。答えは資料の「空間エディタ」の章をもとに】\n${seCtx ? `【いまの画面の様子】\n${seCtx}\n【質問】\n` : ""}` : "";
+    const r = await askBot({ message: `${head}${message}${attachText}`.slice(0, 12000), history, callLLM: callLLMPublic });
 
     let saved = null; let answer = r.answer;
     if (r.note) {
@@ -27298,7 +28427,7 @@ app.post("/api/ask-bot", async (req, res) => {
             title: r.note.title,
             detail: `聞かれたこと：${message}${attach.length ? `\n\n【添えられたファイル】\n${attach.map((a) => `■${a.name}\n${String(a.text).slice(0, 1500)}`).join("\n\n")}` : ""}`.slice(0, 6000),
             source: "ロボに相談",
-            createdBy: req.user || "",
+            createdBy: req.user || "", page: String(req.body?.page || ""),
           }).catch(() => null);
           botNoteNotifyLater(saved);
           console.log(`[ロボ] 開発メモに残しました（${r.note.kind}）：${r.note.title}`);
@@ -27347,6 +28476,12 @@ setTimeout(async () => {
 }, 90 * 1000);
 // 新しい要望が1件追加されたら、その内容をGoogle Chatに送る。
 // hits が1のときだけ＝本当に新規のときだけ通知する（重複追加では送らない）。
+// kinXs の要望か：kinXs の画面から書かれたもの。ただし中身がほかの道具（kincall・SHOBO など）の話なら外す。ほかの画面からでも、kinXs と書いてあれば kinXs のもの
+function isKinxsNote(note) {
+  const t = `${note.title || ""} ${note.detail || ""}`.normalize("NFKC");
+  if (/kinxs|kincs|キンエックス/i.test(t)) return true;
+  return /^\/kinxs/.test(String(note.page || "")) && !/kincall|shobo|mochica|knowkin/i.test(t);
+}
 async function notifyNewDevNote(note) {
   try {
     if (!note || Number(note.hits) > 1) return;
@@ -27358,6 +28493,8 @@ async function notifyNewDevNote(note) {
     // 送り先の「開発依頼（kinbotチャット）」にチェックしたチャットへ。どこもチェックしていなければ、今までどおりのチャットへ
     const devSay = async (msg) => { const r0 = await notifyAll(msg, "devreq").catch(() => ({ ok: false })); if (!r0 || (!r0.ok && r0.skipped)) await notifyChat(msg); };
     await devSay(`📝 開発メモに${kindLabel}が追加されました${who}\n・${note.title}${detail}`);
+    // kinXs のものは、kinXs立ち上げチャットにも知らせる（2026-12-23 田中さん「kinXsの開発メモのやつは立ち上げチャットに通知させて欲しい」）
+    if (isKinxsNote(note)) { await ensureKxRelTarget(); await notifyAll(`📝 kinXs に${kindLabel}が届きました${who}\n・${note.title}${detail}`, "kxrel").catch((e) => console.warn("[開発メモ] kinXs立ち上げチャットに送れませんでした", e.message)); }
     // 要望・不具合が来たら、その場で自動改善（Claude Code）を起動して直す（2026-10-27）。
     //   自動改善がONで、「要望が来たらすぐ直す」（autoFixOnNote）を止めていないときだけ。危ういものはPRにして止まる
     if (["request", "bug"].includes(note.kind)) {
@@ -27772,6 +28909,19 @@ getSettings().then((s) => shoboSpendLoad(s && s.shoboGeminiSpend)).catch((e) => 
 setInterval(() => { const snap = shoboSpendSnapshot(); if (snap) saveSettings({ shoboGeminiSpend: snap }).catch((e) => console.warn("[SHOBO Gemini] 利用額の保存に失敗:", e.message)); }, 60 * 1000).unref?.();
 setInterval(() => { const rows = geminiUsageDrain(); if (rows.length) aiUsageAdd(rows).catch((e) => console.warn("[AI使用量]", e.message)); }, 2 * 60 * 1000).unref?.();
 //   起動したら、今日すでに使った Google 検索の回数（SHOBO 以外）を戻す（1日の上限を再起動でリセットしないため）（2026-12-02）
+//   MOCHICA だけの人の名簿を AI の振り分けに渡す（10分ごと）。読めないときは前の名簿のまま（2026-12-22）
+const _shoboOwnersTick = async () => { try { const x = await mcMochicaSet(); if (x && x.size) setShoboOwners(x); } catch (e) { console.warn("[SHOBO の名簿]", e.message); } };
+setTimeout(_shoboOwnersTick, 8000).unref?.(); setInterval(_shoboOwnersTick, 10 * 60 * 1000).unref?.();
+//   月の上限（server/doccap.js）：今月の分を DB から戻し、画面で決めた上限を当てる（2026-12-22）
+setTimeout(async () => { try { docCapSetLimit((await getSettings()).geminiMonthlyLimitJpy); docCapLoad(await aiUsageList(31)); const c = docCapStatus(); console.log(`[AI の上限] 今月 ${c.spentJpy.toLocaleString()}円 / ${c.limitJpy.toLocaleString()}円（段階 ${c.stage}${c.on ? "" : `・止めはじめは ${c.from}`}）`); } catch (e) { console.warn("[AI の上限]", e.message); } }, 15000).unref?.();
+app.put("/api/ai/limit", async (req, res) => {
+  try {
+    if (!isAiOwner(req) && !req.isAdmin) return res.status(403).json({ error: "管理者だけが変えられます" });
+    const n = Math.round(Number(req.body?.limitJpy)); if (!(n >= 1000 && n <= 1000000)) return res.status(400).json({ error: "1,000円から1,000,000円の間で入れてください" });
+    await saveSettings({ geminiMonthlyLimitJpy: n }); docCapSetLimit(n); console.log(`[AI の上限] ${n.toLocaleString()}円にしました by ${req.user}`);
+    res.json({ ok: true, cap: docCapStatus() });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 setTimeout(() => { aiUsageList(1).then((rows) => { const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); geminiSearchCapLoad(rows.filter((r) => r.day === today && !String(r.feature || "").startsWith("SHOBO:")).reduce((n, r) => n + (Number(r.search) || 0), 0)); }).catch(() => {}); }, 20000);
 // 1M トークンあたりの値段（USD・2026-11 の Google の値段表）。[入力（文字・画像）, 入力（音声）, 出力（思考を含む）]
 const AI_PRICE = [
@@ -27782,7 +28932,8 @@ const AI_PRICE = [
 ];
 const AI_USD_JPY = Number(process.env.AI_USD_JPY || 150);
 function aiCostUsd(r) {
-  const p = (AI_PRICE.find(([re]) => re.test(String(r.model || ""))) || [null, [0.30, 1.00, 2.50]])[1];
+  //   Gemini の値段は doccap.js に1つにまとめた（日付で変わるものがあるため）（2026-12-22）
+  const p = /^(anthropic|groq)/.test(String(r.model || "")) ? (AI_PRICE.find(([re]) => re.test(String(r.model || ""))) || [null, [0, 0, 0]])[1] : geminiPrice(r.model, r.day);
   return ((Number(r.in_text) + Number(r.in_other)) * p[0] + Number(r.in_audio) * p[1] + (Number(r.out_tokens) + Number(r.thoughts)) * p[2]) / 1e6;
 }
 // 機能の名前（関数の名前 → 人が分かる言葉）。無いものは関数の名前のまま出す
@@ -27823,11 +28974,12 @@ app.get("/api/ai/usage", async (req, res) => {
       const m = byModel.get(r.model) || { model: r.model, usd: 0, calls: 0 }; m.usd += usd; m.calls += r.calls; byModel.set(r.model, m);
       searchDay.set(r.day, (searchDay.get(r.day) || 0) + r.search);
     }
-    // Google 検索つき：1日 1,500 回までは無料、それをこえた分は 1,000 回で 35 USD（Gemini 2.5）
-    const searchUsd = [...searchDay.values()].reduce((n, c) => n + Math.max(0, c - 1500) * 0.035, 0);
+    // Google 検索つき：月 5,000 回までは無料、それをこえた分は 1,000 回で 14 USD（Gemini 3）。月ごとに数える（2026-12-22）
+    const searchMon = new Map(); for (const [d, c] of searchDay) searchMon.set(String(d).slice(0, 7), (searchMon.get(String(d).slice(0, 7)) || 0) + c);
+    const searchUsd = [...searchMon.values()].reduce((n, c) => n + Math.max(0, c - 5000) * 0.014, 0);
     const features = [...byF.values()].map((f) => ({ ...f, via: [...f.via.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([v, n]) => ({ via: v, label: AI_FEATURE_LABEL[v] || v, calls: n })), models: [...f.models] })).sort((a, b) => b.usd - a.usd);
     const total = features.reduce((n, f) => n + f.usd, 0) + searchUsd;
-    res.json({ ok: true, days, since: rows.length ? rows[rows.length - 1].day : null, rate: AI_USD_JPY, totalUsd: total, searchUsd, searchCap: geminiSearchCapStatus(), features, daily: [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day)), models: [...byModel.values()].sort((a, b) => b.usd - a.usd) });
+    res.json({ ok: true, days, since: rows.length ? rows[rows.length - 1].day : null, rate: AI_USD_JPY, totalUsd: total, searchUsd, searchCap: geminiSearchCapStatus(), cap: docCapStatus(), features, daily: [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day)), models: [...byModel.values()].sort((a, b) => b.usd - a.usd) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // 頭脳（LLM）の接続状況：どのプロバイダのAPIキーが入っているか（Railwayの環境変数を確認できる）。
@@ -32148,6 +33300,14 @@ app.post("/api/mochica/bales/ext/rows", express.json({ limit: "30mb" }), async (
         seen: (Array.isArray(g.seen) ? g.seen : []).slice(0, 40).map((x) => ({ ep: clean(x.ep), ct: clean(x.ct), status: Number(x.status) || 0, len: Number(x.len) || 0, arr: Number(x.arr) })) } }).catch(() => {});
       return res.json({ ok: true }); }
     if (b.writeDiag) { await saveSettings({ mcBalesWriteDiag: { at: Date.now(), ok: !!b.writeDiag.ok, mode: String(b.writeDiag.mode || "").slice(0, 40), reason: String(b.writeDiag.reason || "").slice(0, 300), shape: JSON.stringify(b.writeDiag.shape ?? null).slice(0, 8000), url: String(b.writeDiag.url || "").slice(0, 300), method: String(b.writeDiag.method || "").slice(0, 10) } }).catch(() => {}); return res.json({ ok: true }); }
+    // BALES からの書き込みは止めている（2026-12-15 福井さん。server/mcbalessync.js の balesSyncOff）。
+    //   見張り（10分ごとに自動）は「新しい行 0件」と返して静かに止める（拡張機能はそれでめくるのをやめる）。
+    //   人が押す取り込み・詳しい中身の読み込みは、止めていることが分かるよう理由を返す。BALES へ書く（writeTodo・written）は MOCHICALL を変えないので、そのまま
+    { const { balesSyncOff, BALES_OFF_MSG } = await import("./mcbalessync.js");
+      if (balesSyncOff()) {
+        if (b.feed) return res.json({ ok: true, n: 0, nw: 0, off: true });
+        if (b.start || b.todo || b.done || Array.isArray(b.details) || (Array.isArray(b.rows) && b.rows.length)) return res.status(409).json({ error: BALES_OFF_MSG, off: true });
+      } }
     // 見張り（架電の記録など）：新しい行を受け取り、いくつ新しかったかを返す（拡張機能は新しい行が無くなったらめくるのをやめる）
     if (b.feed) { const feed = mcBalesKeyOk(b.feed); if (!feed) return res.status(400).json({ error: "見張りの印がありません" });
       const view = Array.isArray(b.view) ? b.view.slice(0, 40).map((v) => ({ label: String(v.label || "").slice(0, 40), key: String(v.key || "").slice(0, 200) })).filter((v) => v.label && v.key) : null;
@@ -32268,7 +33428,7 @@ app.get("/api/mochica/bales/lists", async (req, res) => {
 });
 app.get("/api/mochica/bales/lists/:key/rows", async (req, res) => {
   try { if (!req.user) return res.status(401).json({ error: "ログインしてください" });
-    const o = { q: String(req.query.q || ""), col: String(req.query.col || ""), val: String(req.query.val ?? ""), offset: req.query.offset, limit: req.query.limit, hot: String(req.query.hot || ""), sort: String(req.query.sort || ""), cr: String(req.query.cr || ""), col2: String(req.query.col2 || ""), val2: String(req.query.val2 ?? ""), sf: String(req.query.sf || ""), src: String(req.query.src || ""), stg: String(req.query.stg || ""), pr: String(req.query.pr || ""), uni: String(req.query.uni || ""), tier: String(req.query.tier || ""), grp: String(req.query.grp || ""), gw: String(req.query.gw || "") };
+    const o = { q: String(req.query.q || ""), col: String(req.query.col || ""), val: String(req.query.val ?? ""), offset: req.query.offset, limit: req.query.limit, hot: String(req.query.hot || ""), sort: String(req.query.sort || ""), cr: String(req.query.cr || ""), col2: String(req.query.col2 || ""), val2: String(req.query.val2 ?? ""), sf: String(req.query.sf || ""), src: String(req.query.src || ""), stg: String(req.query.stg || ""), pr: String(req.query.pr || ""), uni: String(req.query.uni || ""), tier: String(req.query.tier || ""), grp: String(req.query.grp || ""), gw: String(req.query.gw || ""), cf: String(req.query.cf || ""), vals: String(req.query.vals || "").slice(0, 200) };
     //   表の1ページ（100件ほど）は控えから返す。割り振り用にまとめて読む（5000件）ときと今日かけるリストは、いつも新しく読む
     const big = Number(o.limit) > 200 || o.stg === "today";
     const key = String(req.params.key), run = () => mcBalesRows(key, o);
@@ -32542,15 +33702,19 @@ app.post("/api/mochica/bales/lists/:key/assign-plan", async (req, res) => {
     if (!people.length || !keys.length) return res.status(400).json({ error: "リードと割り振る人を選んでください" });
     const rows = await mcBalesHotOrder(key, keys);
     const items = rows.map((r, i) => { const p = people[i % people.length]; return { k: r.row_key, email: p.email || `name:${p.name}`, name: p.name }; });
-    await mcBalesAssignSet(key, items);
-    const plan = {}; for (const it of items) if (!it.email.startsWith("name:")) (plan[it.email] ||= []).push(it.k);
-    res.json({ ok: true, n: items.length, per: people.map((p) => ({ name: p.name, email: p.email, n: items.filter((x) => x.name === p.name).length })), plan });
+    const nSet = await mcBalesAssignSet(key, items);
+    //   関所（2026-12-15）：条件外の会社は担当にしない。弾いた会社と理由を返し、画面に「条件外のため追加できません：理由」と出す
+    const { refused = [], why: refusedWhy = {} } = (await import("./db.js")).mcBalesAssignSetLast();
+    const bad = new Set(refused.map((x) => x.k)), given = items.filter((x) => !bad.has(x.k));
+    const plan = {}; for (const it of given) if (!it.email.startsWith("name:")) (plan[it.email] ||= []).push(it.k);
+    res.json({ ok: true, n: nSet, refused, refusedWhy, per: people.map((p) => ({ name: p.name, email: p.email, n: given.filter((x) => x.name === p.name).length })), plan });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.post("/api/mochica/bales/lists/:key/assign-local", async (req, res) => {
   try { if (!req.user) return res.status(401).json({ error: "ログインしてください" });
     const items = (Array.isArray(req.body && req.body.items) ? req.body.items : []).slice(0, 5000).map((x) => ({ k: String(x.k || "").slice(0, 120), email: String(x.who || x.email || "").toLowerCase().slice(0, 200), name: String(x.name || "").slice(0, 80) })).filter((x) => x.k && x.email);
-    res.json({ ok: true, n: await mcBalesAssignSet(String(req.params.key), items) }); }
+    const n = await mcBalesAssignSet(String(req.params.key), items);
+    res.json({ ok: true, n, ...(await import("./db.js")).mcBalesAssignSetLast() }); }   // refused＝関所で弾いた会社と理由（2026-12-15）
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 // その人のかけるリストに会社を追加する（2026-11-25 福井さん「個人が持っているリストに特定の企業・リードを追加できるイメージ」）：一覧・追加・外す
@@ -32707,7 +33871,7 @@ app.get("/api/mochica/bales/lists/:key/csv", async (req, res) => {
     // 先頭にホット度と3つの判定（担当者名・ニーズ・検討時期）を足す（2026-11-16）
     const HL = { 3: "ホット", 2: "ウォーム" }; const hv = (h) => (h ? [HL[h.n] || "コールド", (h.name || {}).st || "", (h.need || {}).st || "", (h.when || {}).st || ""] : ["", "", "", ""]);
     const lines = [["ホット度", "担当者名", "ニーズ", "検討時期", ...cols].map(q).join(",")];
-    for (let off = 0; ; off += 5000) { const r = await mcBalesRows(key, { q: String(req.query.q || ""), col: String(req.query.col || ""), val: String(req.query.val ?? ""), offset: off, limit: 5000, hot: String(req.query.hot || ""), sort: String(req.query.sort || ""), cr: String(req.query.cr || ""), col2: String(req.query.col2 || ""), val2: String(req.query.val2 ?? ""), sf: String(req.query.sf || ""), src: String(req.query.src || ""), stg: String(req.query.stg || ""), pr: String(req.query.pr || ""), uni: String(req.query.uni || ""), tier: String(req.query.tier || ""), grp: String(req.query.grp || ""), gw: String(req.query.gw || "") }); for (const d of r.rows) lines.push([...hv(d.__hot), ...cols.map((c) => d[c])].map(q).join(",")); if (r.rows.length < 5000) break; }
+    for (let off = 0; ; off += 5000) { const r = await mcBalesRows(key, { q: String(req.query.q || ""), col: String(req.query.col || ""), val: String(req.query.val ?? ""), offset: off, limit: 5000, hot: String(req.query.hot || ""), sort: String(req.query.sort || ""), cr: String(req.query.cr || ""), col2: String(req.query.col2 || ""), val2: String(req.query.val2 ?? ""), sf: String(req.query.sf || ""), src: String(req.query.src || ""), stg: String(req.query.stg || ""), pr: String(req.query.pr || ""), uni: String(req.query.uni || ""), tier: String(req.query.tier || ""), grp: String(req.query.grp || ""), gw: String(req.query.gw || ""), cf: String(req.query.cf || "") }); for (const d of r.rows) lines.push([...hv(d.__hot), ...cols.map((c) => d[c])].map(q).join(",")); if (r.rows.length < 5000) break; }
     res.setHeader("content-type", "text/csv; charset=utf-8"); res.setHeader("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(`Bales_${l.name || key}.csv`)}`);
     res.send("﻿" + lines.join("\r\n"));
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -33184,6 +34348,15 @@ registerMcDash(app, { sfQueryAll, sfOperator, sfActor, sfInfo, readSheet, mochic
 registerTeleapoScience(app);
 registerKnowkinFeed(app);
 registerMcAudit(app, { isAdmin: isAiOwner });
+// 管理者：kinbot 本体（商談・Salesforce・MOCHICA）の使われ方（MCP のツール・API ごとの回数と人数）。読むだけ（2026-12-16 田中さん）
+//   from・to（YYYY-MM-DD）、scope＝kinbot（既定）／all、limit（API の道を何件まで）。コネクタの kinbot_usage と同じ中身
+app.get("/api/kb-usage", async (req, res) => {
+  try {
+    if (!isAiOwner(req)) return res.status(403).json({ error: "使われ方は管理者だけが見られます" });
+    res.json(await kbUsageReport({ from: req.query.from, to: req.query.to, scope: req.query.scope, limit: req.query.limit,
+      registered: [{ server: "kinbot", tools: mcpToolsOf("kinbot") }, { server: "kincall", tools: mcpToolsOf("kincall") }] }));
+  } catch (e) { res.status(/データベース/.test(e.message) ? 503 : 500).json({ error: `使われ方を読めませんでした：${e.message}。しばらくしてからもう一度開いてください。` }); }
+});
 app.post("/api/mochica/miitel/meetings/:id/rep", async (req, res) => {
   try { if (!req.user) return res.status(401).json({ error: "ログインしてください" });
     const id = String(req.params.id || ""); if (!(await mcMiitelGet(id))) return res.status(404).json({ error: "見つかりません" });
@@ -33382,7 +34555,7 @@ app.post("/api/mochica/sf/fill", async (req, res) => {
     const cal = (row.payload || {}).mt_cal || {}; const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); const mdate = row.started_at ? new Date(new Date(row.started_at).getTime() + 9 * 3600000).toISOString().slice(0, 10) : today;
     const spec = fields.map((f) => `- ${f.name}（${f.label}／${f.type}${f.options && f.options.length ? `／選択肢：${f.options.join("|")}` : ""}）`).join("\n");
     const sys = "あなたは MOCHICA（新卒採用の LINE ツール）の営業アシスタントです。商談の文字起こしだけを根拠に、Salesforce の商談の項目を埋めます。文字起こしに無いことは書かず、その項目は出しません。選択肢のある項目は選択肢の文字列そのままにします。日付は YYYY-MM-DD、チェックは true/false、数値は数字だけ。テキストは簡潔に（商談メモ・顧客の現状は箇条書きで、要点を落とさない）。出力は {\"項目名\": 値} の JSON だけ。";
-    const out = await callLLMPublic(sys, `商談：${cal.title || row.title || ""}（${mdate}、会社：${cal.company || ""}）\n今日：${today}\n\n埋める項目：\n${spec}\n\n文字起こし：\n${tr}`, 3000, { provider: "anthropic" });
+    const out = await callLLMPublic(sys, `商談：${cal.title || row.title || ""}（${mdate}、会社：${cal.company || ""}）\n今日：${today}\n\n埋める項目：\n${spec}\n\n文字起こし：\n${tr}`, 6000, { provider: "gemini" });   // MOCHICA の契約の Gemini で払うため、Claude の指定をやめた（2026-12-22 福井さん）。Gemini は考える分も出力の枠を使うので枠は広め
     let vals = {}; try { vals = typeof out === "string" ? JSON.parse(String(out).replace(/^```json|```$/g, "").trim()) : out || {}; } catch { vals = {}; }
     const ok = new Set(fields.map((f) => f.name)); for (const k of Object.keys(vals)) if (!ok.has(k)) delete vals[k];
     // 昇格日は、この会議の日付を入れる（文字起こしに無くても）
@@ -37741,7 +38914,7 @@ app.post("/api/meetings/:id/analyze", async (req, res) => {
 function googleRedirectUri() {
   return `${PUBLIC_URL}/auth/google/callback`;
 }
-app.get("/auth/google", (req, res) => {
+app.get("/auth/google", async (req, res) => {
   if (!googleConfigured()) return res.status(500).send("GOOGLE_CLIENT_ID/SECRET が未設定です");
   if (!PUBLIC_URL) return res.status(500).send("PUBLIC_URL が未設定です");
   // ふつうは「ログイン中の本人」が連携する。
@@ -37751,8 +38924,12 @@ app.get("/auth/google", (req, res) => {
   const owner = asEmail || req.user || "";
   if (!owner) return res.status(400).send("だれの連携か分かりません。ログインするか、連携リンクから開いてください。");
   // 連携リンク経由のときは印（C|）を付け、コールバックで成功ページを出す（設定画面に飛ばさない）。
-  const state = makeToken(asEmail ? `C|${owner}` : owner);
-  res.redirect(authUrl(googleRedirectUri(), state));
+  //   ?tasks=1（kinXs の「Google ToDo とつなぐ」）は、ToDo の許可も足して頼む（T| の印）。もうつないでいる人がふつうに連携し直すときも、
+  //   ToDo の許可を落とさないように一緒に頼む（2026-12-22）
+  const toDo = !asEmail && req.query.tasks === "1"; const had = toDo ? null : await gtUser(owner).catch(() => null);
+  const state = makeToken(asEmail ? `C|${owner}` : toDo ? `T|${owner}` : owner);
+  const hint = toDo ? await getPrimaryEmail(owner).catch(() => "") : "";
+  res.redirect(authUrl(googleRedirectUri(), state, { extraScope: toDo || (had && had.active) ? GTASKS_SCOPE : "", loginHint: hint || "" }));
 });
 app.get("/auth/google/callback", async (req, res) => {
   try {
@@ -37770,9 +38947,15 @@ app.get("/auth/google/callback", async (req, res) => {
       if (!t) return back("このメールアドレスのアカウントはまだありません。新規登録してください");
       return res.redirect("/reset.html?t=" + encodeURIComponent(t));
     }
-    const viaLink = raw.startsWith("C|");
-    const owner = viaLink ? raw.slice(2) : raw;
-    await exchangeCode(req.query.code, googleRedirectUri(), owner);
+    const viaLink = raw.startsWith("C|"), toDo = raw.startsWith("T|");
+    const owner = viaLink || toDo ? raw.slice(2) : raw;
+    if (toDo && !req.query.code) return res.redirect("/kinxs?gtasks=cancel");
+    const got = await exchangeCode(req.query.code, googleRedirectUri(), owner);
+    if (String((got && got.scope) || "").split(/\s+/).includes(GTASKS_SCOPE)) {
+      const u0 = await gtUser(owner).catch(() => null);
+      if (toDo || (u0 && u0.active)) { await gtSet(owner, { active: true, last_error: null, err_kind: null }); _gtOn.add(String(owner).toLowerCase()); }
+    }
+    if (toDo) return res.redirect(`/kinxs?gtasks=${_gtOn.has(String(owner).toLowerCase()) ? "ok" : "noscope"}`);
     if (viaLink) {
       // 連携リンクから来た人はログインしていないので、設定画面ではなく成功の案内を出す。
       res.set("content-type", "text/html; charset=utf-8");
@@ -37855,14 +39038,94 @@ app.get("/api/gmail/actions", async (req, res) => {
 // このコードがどのビルドかを示す印。ログと画面の両方で確認できる。
 // 新機能を足したらここを更新する。
 const START_TIME = new Date().toISOString();
-const BUILD_TAG = "2026-12-14ind2 SHOBO：業種の見立て（mochica_industry_infer）を SHOBO の人ならだれでも使えるように（SHOBO_INFER_USERS をやめた。予算は残りで止まる・1本だけ。run の結果は reset で消せないようにした） ／ 2026-12-14csrenew SHOBO CS管理：更新管理（8段階・有料終了月の3か月前から）とユーザー（CSV のアカウント一覧）を追加／顧客リストを CSV の企業だけに（手で足すのをやめた） ／ 2026-12-14ownidxMOCHICALL：未割り振りに戻した会社を持ち主なしとして配れるように（担当を全部外したのに、ほかの人の会社として配る下見で止まっていた）／2026-12-14nocsv SHOBO 顧客リスト：CSV が無いときも外せる（SF で有効な会社＋手で足した−手で外した）／2026-12-14docf3MOCHICALL：資料の追いかけの一覧を右にそろえて開く／2026-12-14docf2 MOCHICALL：資料の追いかけで「資料送付」で記録した会社を終わり扱いにしない／2026-12-14docf MOCHICALL：資料の追いかけ（doc-room の閲覧を送った人に知らせる）／2026-12-14ind1 SHOBO：業種の見立て（mochica_industry_infer。SF の取引先で業種が空の会社を gBizINFO→AI で見立てて mc_industry_infer に残す。SF には書かない・管理者だけ・SHOBO の月の上限の残りで止まる） ／ 2026-12-14kckind kincall：移し先の②はリストを1つずつ出さず種類（新卒リスト…）だけ。入れ先はその人のその種類の代表のリスト（名前が種類名で始まるもの→無ければ件数の多いもの） ／ 2026-12-14kcmerge kincall：全メンバーから探した表で同じ会社が2件以上あれば「1つにまとめる」（最終架電が新しいリードに履歴を寄せ、ほかを消す・2回押しで実行・セールス・管理者） ／ 2026-12-14rv MOCHICALL：架電画面の左に口コミ（OpenWork・転職会議・就活会議・Indeed の要点を会社×職種で。集めるのは Claude in Chrome）／2026-12-14kcmovekincall：リードの移し先を「誰の」→「どのリスト（リスト管理の種類ごと）」の2段で選ぶ（全メンバーから探した表・選んだリードを移す）。リード移管をセールス全員（クローザー＋中澤・植野・江田・田中）に ／ 2026-12-14shift MOCHICALL：新しく配る分（補充）はその日シフトに入っている人だけに（3人だけは 12/14 の1日だけ。全員そろえるの結果に人ごとの見込みアポ・接続率）／2026-12-14fair3 MOCHICALL：ナーチャリング以外の新しく配る分（補充）を小賀坂・内藤・足立の3人だけに（設定 mcFairOnly・/api/mccall/fair-only で変えられる・[] で全員に戻す） ／ 2026-12-14mustemp MOCHICALL：かけるリストの従業員100名以上の証拠の読み違いを直した（「2020年設立・従業員50名」を2020名・つながった数を502万名と読んでいた。読み方を切り口と同じ empParse に・出どころが食い違えば小さい方で外す・単位の無い年の数は分からない）／ナーチャリング・追いかけ・約束・掛け直しの会社も従業員数の証拠が無ければかけるリストに入れない ／ 2026-12-14when MOCHICALL：リスト分析にアポ率と並べて「時期一致率」（かけた月から見て検討時期が当月か翌月だったコールの割合）を出す ／ 2026-12-14fill8 MOCHICALL：公式サイトが分からない会社は Gemini の Google 検索つきで探してから読む（合計2,700円の中・今日かける分とアポ確率の高い順）／マイナビは媒体の読み取りとほかの調べで2分の間隔を共有し、毎晩の社名の分かった数と残りを記録する ／ 2026-12-14fill7 MOCHICALL：AI で従業員数・採用人数を読む列は、公式サイトを Bales の行の URL・会社のメールのドメインからも探す（前の版でサイトが分からなかった会社も見直す） ／ 2026-12-14fill6 MOCHICALL：かけるリストの従業員数・採用人数の残りを、公式サイトのページを AI（Gemini）に読ませて埋める（合計2,700円まで・根拠の文と URL を残す・夜の窓だけ）／「従業員数：50」「約2,800～3,000名」も人数として読む ／ 2026-12-14fill5 MOCHICALL：従業員数は語・「名」「人」に付いた数だけで帯にする（年・資本金・電話の数を使わない）／マイナビの一覧に社名の分からない会社が残るうちは「掲載なし」「確認済みで無し」にしない ／ 2026-12-14rb6 MOCHICALL：データの作り直し段階2の続き（電話だけが同じで会社名に共通点の無い2社は別の会社にして「電話が同じ」で結ぶ・架電画面に電話が同じのリンク・今日の分に同じ電話番号の会社を1日1社だけ。読み先は旧のまま・番号の付け直しは夜の窓） ／2026-12-14fill4 MOCHICALL：4項目（新卒媒体・マイナビ掲載・従業員数・採用人数）の充足（マイナビの一覧から掲載あり・なし／新卒媒体の突き合わせ済みは確認済みで無し／従業員数を充足率に／同じ会社の番号の行から読む／充足率の道具はすぐ返す） ／ 2026-12-14rb5 MOCHICALL：データの作り直し段階2の直し（自社・テスト・[[Unknown]] の行で会社をつながない・会社名に共通点の無い電話だけの組は「電話が同じ」で架電画面に出さない。読み先は旧のまま） ／ 2026-12-14rb4 MOCHICALL：データの作り直し段階2（会社に番号・支店や子会社は関係として持つ・関係のある会社へのリンク。読み先は旧のまま） ／ 2026-12-13rb3 MOCHICALL：データの作り直し段階1・単位3（読み先のフラグ・新旧の同等試験。一括直しの鍵の割り方をそろえた） ／ 2026-12-13rb2MOCHICALL：データの作り直し段階1・単位2（行とリードを結ぶ式を mcrowlink.js の1か所に。読み先は旧のまま） ／ 2026-12-13rb1MOCHICALL：データの作り直し段階1・単位1（行に番号 id・リードに row_id を夜の窓で付ける。読み先はまだ旧） ／ 2026-12-13rb0 MOCHICALL：データの作り直し段階0（会社のまとめ方の調べ・読むだけ） ／2026-12-13sweepSHOBO：顧客リストを MOCHICA の利用企業一覧（CSV）中心に・1社ずつ外す・足す・戻す（12/10 の直しが出ていなかったのを出した。12/13 の未反映の洗い出し） ／2026-12-11kxentrykinXs：【DOC】エントリープランの商品ラベルを「空間」から「AI」に（空間はスタンダード・ライト・空間デザイン制作） ／ 2026-12-11kakeru MOCHICALL：「今日かけるリスト」「今日の分」を「かけるリスト」に名前をそろえた（入れ先のリストの名前も。id は同じ）／2026-12-11kxmonthkinXs：アチコチバース（月額自動更新プラン）の受注もユーザーに取り込むようにした（株式会社タツミが出ていなかった） ／ 2026-12-11lana MOCHICALL：リスト分析の属性ごとの表に全体に占めるコールの割合を添え、新卒媒体の掲載は掲載ありを先頭に並べた。見積書の画面に「文字を直す」（宛名・日付・プラン名・品目・備考などをその場で書きかえ・改行。直した分はこのブラウザに残り、見積書の中身が変わったら使わない。「元に戻す」） ／ 2026-12-11ngratio MOCHICALL：リスト分析の新卒媒体掲載比率／2026-12-11must2 MOCHICALL：新卒媒体の証拠の照合を、MOCHICALL に入っていない会社（リスト管理の行）にも広げた（社名・電話・Web・都道府県でその場で突き合わせ・会社の鍵を行から作って夜の調べとマイナビも引く）／2026-12-11evi MOCHICALL：架電画面の左側「新卒採用」に、新卒媒体の掲載ページ（エビデンス）を媒体ごとに「根拠を開く」リンクで出す（前は「26卒」の文字にだけリンクが付いていて気づけなかった）／2026-12-11must MOCHICALL：かけるリストの必須の証拠（新卒媒体の掲載・従業員100名以上・直近30日のお断り。証拠が無い会社は配らない・条件に合わない持ちを抜く・証拠の一覧 /api/mccall/must）／2026-12-11blankexp MOCHICALL：リスト管理の未割り振りのカードの見込みアポ率を、メンバーと同じ決まりで数える（毎朝の配りで配れる会社を全部。前は上位150件・配れない会社も入れた平均で高く出ていた）／2026-12-10refactor2 MOCHICALL：データ構造の整理 第2弾（正規化・決まった言葉・控えと走っている印を mc*.js の共通の入口にまとめた。動きは同じ）・デイリー目標の「今日の分 200件」を「かけるリストを上から順に」に／2026-12-10mmdupメルマガのアポ：同じ会社・同じ商談日の予定が先にあれば、重なりとして外す（立ち上げ・確定メールをしない）。担当（作った人）を SF の立ち上げより先に決める（SF の所有者が立ち上げた人になっていた） ／ 2026-12-10uramm2 浦林さんのカレンダーも読むように（クローザー・インターンでないため読んでいなかった）。浦林さんのカレンダーからは「メルマガ…」の予定だけを拾う ／ 2026-12-10uramm 浦林さんが自分で作った「メルマガ…」の予定は、メルマガのアポとして拾う（SF の立ち上げ・確定メール・メルマガの数・担当は浦林さん）。浦林さんのほかの予定は今までどおり拾わない ／ 2026-12-10mmown メルマガ【初回】のアポは、カレンダーで予定を作った人（獲得者）の担当にする（メンバーに見つからないときだけ自動の割り振り）。担当が決まったらすぐ確定メール（設定ON・お客様のメールがあるとき） ／ 2026-12-10roster2 MOCHICALL：補充を受け取れる名前を一字一句で比べる（別の書き方に配らない）・12/10 の後始末をやり直す／2026-12-10rosterMOCHICALL：補充はインターン生の名簿の人だけ（名簿にない名前に何千件も配らない）・12/10 に名簿にない名前へ配った分を戻す／2026-12-10nocap MOCHICALL：手持ちの300件の上限を全部なくし、毎朝のかけるリストを配り直す（手を付けていない会社を戻して全員で交互に・アポ確率→接続率）／2026-12-10mcnt MOCHICALL：リスト管理のメンバー別カードの「かけるリスト」を、上の「かけるリスト」全件の内訳（全員＋未割り振り＋メンバー別に出していない人＝全件）にそろえた。前は「今日かけられる数」が大きく出ていて足しても合わなかった（今日かけられる数・残りの架け先は小さく並べた）／ 2026-12-10todayall MOCHICALL：インターン生全員の今日の分をまとめてそろえる（かけるの状態の「全員の今日の分をそろえる」・毎朝8:30の自動は既定オフ）／ 2026-12-10kxsheet4kinXs のスプレッドシートに解約済み（フェーズ・活用が解約）の会社を載せない（アーカイブも載せない・解約予定は載せる）。次の書き直しで消える ／ 2026-12-10kxsheet3 kinXs のスプレッドシートを自動で最新に（kinXs の会社が変わったら2分以内・変わらなくても1時間ごとに、書き出したことのある人のシートを書き直す。中身はいつもアーカイブ以外の全社） ／ 2026-12-10kxsheet2 kinXs のスプレッドシート書き出しを企業情報に（SFID・企業名・電話番号・担当者名・メール・担当者の電話・部署役職・ほかの担当者・受注日・更新月・CS・FS・住所・HP。kinXs の企業情報が空なら SF の取引先・取引先責任者で埋める） ／ 2026-12-10rb MOCHICALL：自分のかけるリストを MOCHICALL の画面から作り直せるように（インターン生も・自分の分だけ・10分に1回）／2026-12-10apo-zoom MOCHICALL：案内メールに Zoom のミーティングID（パスコードは許可待ちで既定オフ）・インターン生の署名を MOCHICA 事業部に・アポを FS にメールでも知らせる／2026-12-10kxsheet kinXs ユーザー一覧に「スプレッドシートに書き出す」（押した人の Google ドライブに「kinXs ユーザー一覧」を作り、2回目からは同じシートを上書き。中身は CSV で書き出すと同じ） ／ 2026-12-10nurkeep2 MOCHICALL：担当が空でも、人が決めた掛け直しの約束が残るリードは最後にかけた人の持ち物としてはがさない（松村物産の形）／ 2026-12-10fairMOCHICALL：選び方（全力・バランス・コールド育成）と配分の枠をやめ、補充を人の間で交互に配る（アポ確率→接続率の1本の並び）／2026-12-10nurkeep MOCHICALL：ナーチャリングに追いかけリストも含め、だれかが MOCHICALL で持っているナーチャリング・追いかけは、配る・グループで入れる・補充・今日の分の写しでほかの人へはがさない。はがされた追いかけを約束した人へ戻す管理者用 API（/api/mccall/nurture-peeled）／ 2026-12-10cs-adminSHOBO：CS管理の画面（/mccs.html・第1段階：ホーム・顧客一覧・会社の詳細・タスク・フェーズ別・要望/問い合わせ・CSV の取り込み。AI の読み取りは既定で止めてある）／2026-12-10apo-sei MOCHICALL：アポの案内メールは姓・ローマ字が無くても送る（止めるのは会議室 URL が無いときだけ・姓は名簿の苗字で補う）／2026-12-10nurpass kincall：次にかける日を2日過ぎたインサイドのナーチャリングを、出勤しているほかのインサイドの今日の箱へ（1日1回・担当はそのまま・セールスとアーカイブは対象外・settings.kcNurPassOn で入れる）。担当の人のリードに回る1週間前から「あと〇日でほかの人へ」の札 ／ 2026-12-10apogap MOCHICALL：アポの案内メールの空行を1つに（段落の間の空行2つ・署名の中の空行4つが先方に届いていた）／2026-12-10apomail-why MOCHICALL：アポの案内メールが送られていない理由と、下書きがだれの Gmail にあるかを表示／2026-12-10skip-ana MOCHICALL：飛ばした会社の切り口ごとの傾向を読む管理者用 API（/api/mccall/skip-ana）／2026-12-10listana-period MOCHICALL：リスト分析を期間で区切れるように（直近7日・30日・90日・今月・先月・日付2つで1年まで）／2026-12-09calllist MOCHICALL：毎朝の100〜200件の切り出しをやめ、1人1つの「かけるリスト」（持っていて・今かけられて・直近14日動きがない会社をアポ率→接続率の順）を上から順にかける形に統合。メンバー別カードの大きい数字は「かけるリスト」の1つ／「かけられる」の決まりを server/mccallable.js の1か所に ／ 2026-12-09docbig資料トラッキング：25MBを超える資料（1GBまで）は、アップロードした人の Google ドライブに8MBずつ送って置き、お客様には kinbot を通して流す（途中送り対応・URL は最長1週間） ／ 2026-12-09docexp3 公開の期限は通常なし（無制限）に戻し、25MB を超える資料を含むURLだけ自動で1週間に ／ 2026-12-09docexp2 公開の期限の見出しを1行に ／ 2026-12-09docexp 資料トラッキング：商談ごとの「＋追加」で発行するURLに公開の期限（既定1週間・2週間・30日・なし）。札にいつまで開けるか・期限切れを出す。資料タブの発行も既定を7日に ／ 2026-12-09kakeone 配るリストの条件をかけるリストの条件に統合（最終架電180日・検討時期の例外・採用目標・新卒をかけるリストの外す条件に。直すのは「条件を直す」だけ） ／ 2026-12-09allocedit配るリストの条件を1行の小さな札に・架けるリストで外している条件を折りたたみで全部見せる・配る条件（日数・未架電・検討時期・採用人数・従業員数・新卒）を管理者が画面で直せる ／ 2026-12-09ime検索：日本語の変換中は探さない・矢印や Enter を横取りしない（kinXs の会社を探す・kincall の選ぶ欄・コマンドパレット） ／ 2026-12-09alloc180 メンバーを選んで配るのは、最後にかけてから180日以上たった会社（未架電も）と検討時期が今月・来月の会社。配るリストの条件をリスト管理・自分のリストの上に大きく出す ／ 2026-12-09recread管理者用：その人・時間の架電記録ごとに Zoom の録音を探して文字にする（見つからなければ理由） ／ 2026-12-09ng メンバーを選んで配るとき新卒採用が無いと分かっている会社は配らない／2026-12-09redial MOCHICALL：架電結果に「再架電」（記録しても次の会社へ進まず、同じ会社にとどまる） ／ 2026-12-09blindlsリスト管理のメンバー別に「履歴を伏せる人」の一覧を足した ／ 2026-12-09blindmeMOCHICALL：人ごとに過去の架電履歴を伏せる（メンバー別で管理者が決める・kincall 準拠） ／ 2026-12-09lclog2確認コードの問い合わせをログインの確かめより前に記録（届いているか・どこで止まるか） ／ 2026-12-09cshare MOCHICALL のコネクタで案件共有の下書き・入力済みフォームURL（mochicall_case_share） ／ 2026-12-09lclog確認コードの問い合わせを記録（コードは残さない）・no-store に ／ 2026-12-09tel MOCHICALL：重大事故の修正（開いている会社と違う会社の番号に発信していた。会社を開く処理が重なったとき古い返事を捨て、発信の直前に会社と番号を確かめる） ／ 2026-12-09blk MOCHICALL：受付ブロックの会社を30日ごとに掛け直す（上限なし）・終わった会社は今日の分の枠を取らない ／ 2026-12-09sfprev MOCHICALL：SF のリードの前回の結果がアポ獲得の会社も今日かけるリストから外す｜2026-12-09sfapo MOCHICALL：SF でアポ獲得済み（商談が進行中・受注）の会社を、まだ MOCHICALL に入っていない BALES の行でも今日かけるリストから外す｜2026-12-09heatwhenMOCHICALL：架電画面の「アツい」「激アツ」は、検討開始・更新月が近い／時期が近いと聞いている、のどれかが無いと出さない／2026-12-09banok MOCHICALL：アプローチ禁止に当たるが禁止ではない会社を、架電画面から社員に確認を頼み、許可されたらかけられるようにする／2026-12-09mine管理者が開いた人（インターン生など）に、リスト管理で自分の担当の会社を全件見せる／2026-12-09alias BALES の所有者の名字だけの書き方（趙）とフルネーム（趙彩娟）を同じ人として扱う（今日の分の手持ち・かけるで外す見分け・探してかける）／2026-12-09oppct MOCHICALL：過去失注の左の「過去の商談」に、そのとき打ち合わせした先方の担当者名を出す（SF の商談の取引先責任者の役割。BALES・SF のどちらの過去の商談にも） ／ 2026-12-09lanaリスト管理に「リスト分析」タブ（直近90日・メンバー×リストの属性・担当接続率の差・お断り理由）／2026-12-09onenumbalメンバー別のカードの見出しを「今日かけられる」に・担当の印の食い違いを数える API ／ 2026-12-09listovリスト管理の「段で見る」を「全体像」にし、かけるリストを先頭に・流れ図・リサイクル0件を直した／2026-12-09nocapリスト管理の「インサイドに配る」に残っていた手持ち300件の上限を外した／2026-12-10apoc MOCHICALL：アポ予想の重みを、DB に記録した寄与率（BALES の日付つきスナップショット）からの出発点にし、MOCHICALL で学んだ重みはアポ100件に向けて少しずつまぜる（16件なら16%）。画面「効いている切り口」を寄与率の表（期間ごとの％）に差し替え／2026-12-09nophone MOCHICALL：アポの案内メールを、携帯（取った人・担当 FS）が未登録でも送れるように（署名の携帯の行・Zoom の下の携帯の行は無ければ出さない） ／ 2026-12-09recent MOCHICALL：商談も含めた直近7日の活動がある会社は今日かけるリストに入れない ／ 2026-12-09plwatch kinXs 掲載先ありに「要注意」の枠（手で入れる・外す・理由を書ける）。カードの旗のボタンで入れる ／ 2026-12-09plhas2 kinXs 掲載先ありの「今日やること」を出さない ／ 2026-12-09plhas kinXs 掲載先一覧の掲載先ありも未掲載の形に：今日やること・「接点が2か月以上ない」（赤・長い順）・「2か月以内に接点あり」に分け、カードに最終接点の行 ／ 2026-12-09mcaponote MOCHICALL：アポ予測寄与率の記録・参照 ／ 2026-12-10fkmodel MOCHICALL：電話・会社名・温度などの決まりを server/mcmodel_*.js に集約（今の結果は同じ。+81 形式の電話の照合と、同じ数字だけの番号の扱いが少し変わる）／2026-12-09sknolimitチャット用スキル（kinbot-skill.zip）の合言葉も期限なしに。いま入っている合言葉（チャット用・Claude Code 用）も期限なしに延ばす（1回だけ） ／ 2026-12-09ccnolimit Claude Code 用スキルの合言葉の期限をなくす（180日→期限なし。止めるときは無効にする・作り直し） ／ 2026-12-09ccread 設定→連携に「Claude チャットで読む（読み取り専用スキル）」：Claude のウェブを読む道具で /r/<その人専用の鍵>/<つなぎ先>/<道具> を読む（読む道具だけ・1人1つ・作り直しで止まる・読んだ記録を残す。組織の許可をもらって作成） ／ 2026-12-08nurho kincall：休み（休み・予定なし）のインサイドのナーチャリングで架電予定が今日までのものを、出勤しているインサイドの今日の箱へ均等に（その日だけ・担当はそのまま・セールスは対象外）。今日の箱を今日かけるリードに入れる ／ 2026-12-08many4f 4回以上の行を折り返さない ／ 2026-12-08many4e 4回以上架電の表示を大きく・色付きに（アポ率の行と同じ形） ／ 2026-12-08many4d メンバー別のカードに「4回以上架電 〇/〇（〇%）」（持っているかけるリードのうち、その人が4回以上かけたもの） ／ 2026-12-08many4c メンバーの種類のカード（新規リスト・過去リストなど）にも4回以上架電の割合 ／ 2026-12-08many4b 4回以上架電の数は裏で数える（リスト一覧を待たせない） ／ 2026-12-08many4 kincall リスト管理のリストのカードに「4回以上架電 〇/〇（〇%）」（アーカイブは除く・50%以上は赤） ／ 2026-12-08cc2 Claude Code にスキルを入れるコマンドの10分の期限をなくす（1回きり・1人1つ・作り直すと前のは使えない。DB に置いてサーバーが入れ替わっても使える） ／ 2026-12-08cmban MOCHICALL リスト管理の会社検索の枠で、管理者に当たっているアプ禁を見せ、確かめてアプ禁ではない会社は「アプ禁ではない（外す）」で MOCHICALL の禁止から外せる（mc_ban_ok・kincall は今までどおり） ／2026-12-08cmown MOCHICALL リスト管理の会社検索の枠（表に出ない MOCHICALL の会社）から、管理者がその場で担当を変えられる（/api/mccall/moves/direct・MOCHICALL の担当とリスト管理の持ち主を両方） ／2026-12-08cmfind2 MOCHICALL リスト管理の会社検索：MOCHICALL のリストにあるのに表に出ない会社を、商材を問わず表の上の枠に出す（キャリミキを MOCHICA に移したら枠から消えたのを直した） ／2026-12-08newhi2 MOCHICALL のアポ獲得で作るカレンダーの予定名を【新/ヒ】会社名/○○様 に変更（これまでは【初回】）・すでに作った予定も起動の2分後に書き換え ／ 2026-12-08lostowner MOCHICALL 過去失注の会社で、左の「過去の商談」に当時の担当者を出す（BALES 以外は SF の失注商談から読む） ／ 2026-12-08cmfindMOCHICALL リスト管理の会社検索で、キャリミキのリストにある会社も表の上の別の枠に出す（キャリミキは MOCHICALL にしか無く、探しても出てこなかった） ／ 2026-12-08tlpie MOCHICALL レポートの1日のタイムラインに、時間の使い方の円グラフ（％）を足した ／ 2026-12-08banok MOCHICALLリードを作るでアプローチ禁止に当たっても、当たった相手を確かめれば作れて、MOCHICALL でかけられる（kincall は今までどおり）／2026-12-08archkincall：アーカイブ（使われていない番号も）は割り振り直し・未割り当ての配り・リストの割り振りの対象から必ず外す。過去失注のリストのかける一覧にもアーカイブを出さない ／ 2026-12-08hcap MOCHICALL 手持ち300件の上限を撤回（かけるリストへの追加を断らない・超えた担当を外さない。補充の目標は300件のまま） ／ 2026-12-08lnewMOCHICALL リスト管理からリードを1社ずつ作り、選んだ人のかけるリストに入れる（MOCHICALL だけ・SF には作らない）／2026-12-08memaka MOCHICALL リスト管理のメンバーの画面：名前の書き方が2通りある人も、メンバー別のカードと同じく全部足して数える／MOCHICALL 従業員数の調べ：検索に断られたら15分は検索を当てず、その間も gBizINFO で調べ進める（検索が要る会社は6時間後に調べ直す印で残す） ／ 2026-12-08size2MOCHICALL 従業員数・採用人数の調べ：検索先に断られた日は保存せず休む・Bing だけで決めない・マイナビの企業ページは robots の2分に1社を守る別の列で読む・ページ読みは politeGet ／ 2026-12-08nodupMOCHICALL リスト管理のメンバー別で同じ人が2人（ドッペルゲンガー）出ないよう、名簿とカードを同じ人で1つにまとめた / 2026-12-08sizeMOCHICALL 従業員数・採用人数を出どころ付きで調べる夜の処理（mc_size・マイナビの募集人数と新卒採用実績・AIなし。ICP が読む research.employees と採用人数の推定に写す） ／ 2026-12-08ccskill設定→連携に「Claude Code でつなぐ（スキル）」：10分だけ使える1回きりのコマンドを Claude Code（ターミナル）で実行すると ~/.claude/skills/kinbot にスキルが入る（組織のコード実行の通信許可がなくても動く） ／ 2026-12-08ctc コール進捗のお知らせに一人ひとりの接触数（実績 26c / 接触2 / 0アポ） ／ 2026-12-08fast MOCHICALL 配る下見を速く（今の持ちを2分覚える・配った後は数え直さない・3人ずつ同時に数える。段ごとの時間をログに出す） / 2026-12-08rocr MOCHICALL メンバー（インターン名簿）で同じ人が増えて見えるのを1人1行にした ／2026-12-08cn MOCHICALL 配る画面の空きを300件の枠の数え方（今日かけられない会社・グループを除く）にそろえ、いっぱいでないのに配れないのを直した / 2026-12-08pick MOCHICALL 「シフトの人に配る」を「メンバーを選んで配る」に（シフトで選ばず、管理者が選んだメンバーに同じ件数ずつ） / 2026-12-08sweep MOCHICALL リスト管理に「全部抜く（全員）」（ナーチャリング・追いかけ以外を未割り振りへ・戻せる）と「シフトの人に配る」（今日のシフトの人に同じ件数ずつ・直近架電は除く・今日の分を作り直す） / 2026-12-07rkn kinXs：更新確度は更新の時期になった会社だけに出す（更新月まで90日以内・過ぎた・更新検討時期・解約予定。企業の画面の確度の札・更新確度の欄・いまどこの更新確度・「更新確度を決める」。更新管理の画面は今のまま） ／ 2026-12-07pssar kinXs ホームの PS：見積送付の下に内訳のようにサーカス送付の数（今月 Sarcus のお見積り提示が届いた PS の会社・押すと一覧） ／ 2026-12-07psopen kinXs ホームの PS：進行中の商談は今月できた商談だけ数える（SF の作った日・シートだけの行は見積送付日） ／ 2026-12-07fy kinXs 担当企業：来期（次の3月1日以降）に納品・利用予定の会社は、掲載前なら「利用スケジュール未確定」に入れ、箱に「うち来期予定 〇社」 ／ 2026-12-07plst2 kinXs 掲載先一覧の未掲載・オンボーディング中を前の決め方に戻す（田中さん「未掲載の22社が正しい」） ／ 2026-12-07plst kinXs 掲載先一覧の未掲載・オンボーディング中を担当企業の段にそろえる（掲載先が無い会社のうち 要確認＝未掲載・それ以外＝オンボーディング中。SF の札で絞っていて、札がオンボーディング中・更新検討時期の納品済みの会社が漏れていた。手で決めた段も効く） ／ 2026-12-07h4z kinXs ホーム：会社の一覧の窓（オンボーディング中など）の左が左のメニューの下に隠れていたのを直す ／ 2026-12-07onb2 kinXs：オンボーディング中の数を掲載先一覧にそろえる（ホームの未掲載の枠は掲載先一覧のタブと同じ数え方・担当企業の段は納品メールまで済んで掲載先が無い会社を納品から60日未満＝オンボーディング中／60日以上＝要確認） ／ 2026-12-07skshobo Claude のスキル（kinbot-skill.zip）で SHOBO（MOCHICA の商談・MOCHICALL の分析）も呼べるように（scripts/kinbot.py に shobo＝/shobo/mcp・SKILL.md に使い方。コネクタを使えない組織アカウントの人向け） ／ 2026-12-07nvc kincall：リストの割り振り直しに「一度もかけていない先だけ」（neverCalled）を足した（済みの印が付かないリストでも、まだかけていない先を選べるように） ／ 2026-12-07kfit2 kinXs ホーム：とても低い画面でも下の2つの枠が隠れないように（未掲載・PS も枠の中で動かす） ／ 2026-12-07kfit kinXs ホーム：スクロールせずに画面に収める（入りきらないときだけ段階的に詰める。下の2つの枠は最後に枠の中で動かす） ／ 2026-12-07pssf2 kinbot for PS：左メニューに「SF立ち上げ」のページ（会社名を入れて立ち上げ・DOC提案履歴の会社から選ぶ・PS から立ち上げた履歴） ／ 2026-12-07psq kinbot for PS：さがす欄で日本語を打つと文字が崩れていたのを直す（変換中は描き直さない・空白を消さない） ／ 2026-12-07psn4 PS の会社名：2字の名前（下園など）も外す ／ 2026-12-07psn3 PS の会社名：中村・山道のように村・道で終わる名前も外す ／ 2026-12-07pssf kinbot for PS：カードから SF 立ち上げ（主キャンペーンソース＝他部署案件共有に入れ直し、できた商談の営業種別＝社内代理店。確かめてから） ／ 2026-12-07psn2 PS の会社名：法人名が無い会社（「東海ソフト開発 深田」）・「お打ち合わせ|会社名」・「※確定」の前置きも、会社名だけにする ／ 2026-12-07psn kinbot for PS：予定名から会社名を取るとき、後ろに付いた先方の名前（「トランスコスモス株式会社 御厨」の御厨など）を外す。前に読んだメモの会社名も作り直す ／ 2026-12-07nad kinXs：次回アクションの日時に日付だけを渡したとき、期日まで消えていたのを直す（日付だけなら期日に入れる） ／ 2026-12-07onb kinXs 掲載先一覧：オンボーディング中も未掲載と同じ形（今日やること・抜けを見つける・A・B・C の段・薄いカード） ／ 2026-12-07kh4 kinXs ホーム：画面が低いと未掲載・PS の枠が「これからの更新・情報不足」と重なっていたのを直す（縮めずにスクロール） ／ 2026-12-07callui MOCHICALL 架電画面：トークスクリプトを真ん中へ・ヒアリング縦1列・アポ確率の表示を外す・不在の追いかけで高・禁止は社員に申請依頼。前の版：管理者の「かける」の状態に、今日の分のリードソース別の内訳の帯を追加。／MOCHICALL今日の分を200件にして、かけ進めて残りが60件を切ったら日中に手持ちから足す / 2026-12-07sfl MOCHICALL 架電画面の左の列の「SF のリード」をたためるように（閉じた状態で出し、開閉は覚える） / 2026-12-07usableMOCHICALL 「かける」が一度もかけていない会社を全部外していた不具合を直した（今日の分 残り115件なのに今かけられる7件の原因）・今日の分の残りと今かけられる数を「かける」と同じ式で1本化し、出ない理由別の内訳を出す・従業員99名以下／SF アーカイブの会社を今日の分に入れない ／ 2026-12-07shown MOCHICALL 今日の分に「かける」に出ない会社・アポ禁・今日もうかけた会社を入れない／作り直してもかけ済みは残す ／ 2026-12-07noabs MOCHICALL不在の自動の掛け直しを廃止・今日かけた会社と同じ会社名の別の行は「かける」に出さない ／ 2026-12-07holdMOCHICALL 手持ち300件の枠を「今日かけられる会社」で数える（断られて90日以内・飛ばした・次にかける日が先・検討時期待ちの会社は枠に数えず、その分を補充で配る）・リスト管理のメンバー別カードに今日かけられる数 ／ 2026-12-07s03 MOCHICALL 架電画面の間隔を5分・休憩を10分・時台を今日の％に ／ 2026-12-07jdg kincall：一度ジャッジ（営業フォロー）にしたリードに印（judged_at）。断り・不在・不通でもリサイクル・アーカイブにせず、リサイクル2週間・不在ランクC・コールド・未割り当ての配り直し・対象外の掃除・リストの重ね・割り振りで他の人へ移さない ／ 2026-12-07bal アポの割り振り：比べる期間に「先月と今月」（先月1日から数え、月が変わっても先月に残った差を埋める）を足した ／ 2026-12-07line 公式LINEの調査表（CSV）を切り口「公式 LINE の利用」に取り込む管理者API（/api/mccall/cuts/line-import）・調査表で「あり」の会社は自動読みで戻さない ／ 2026-12-07s16アポで聞いた担当者の電話（直通・携帯）も SF リードの担当者の項目に書く ／ 2026-12-07s20 MOCHICALL レポートを餌取・斎藤チームで分けて見られるように（人の欄にチームを追加・チーム別の表） ／ 2026-12-07fold MOCHICALL 切り口の「管理」にSF の3区画（リードを作る・紐づけを直す・レポートからリスト）もたたむ ／ 2026-12-07s17 MOCHICALL アポ禁の申請（架電画面から社員に出し、承認でアポ禁の名簿に入る） ／ 2026-12-07s14 MOCHICALL 架電画面の真ん中の列の上に「架電中に意識すること」の帯を常に出す（文言は管理者が決める） ／ 2026-12-07s13 MOCHICALL 架電画面のヒアリングの入力欄を縦長（ラベルを上・答えを下の1列）に ／ 2026-12-07s12 MOCHICALL アポ獲得の足もとに、足りない必須ヒアリング（担当者名・メール・採用目標・内定承諾など）を1行で出す ／ 2026-12-07s11 MOCHICALL 担当者の印象を文章（200字）でも書けるように ／ 2026-12-07s10 MOCHICALL ヒアリングの採用管理ツールで「利用している」を選ぶとツール名（HRMOS・ジョブカンなど／その他は20字）を選べる・左の利用ATSは聞いた値を優先 ／ 2026-12-07s09 MOCHICALL ヒアリングの課題に「その他」を足した（自由記入40字・「その他：〜」で記録） ／ 2026-12-07s08 MOCHICALL 架電画面の左の列で同じ値が2か所に出るのを1回にした ／ 2026-12-07s07 MOCHICALL 架電画面のアポ確率に、今日優先・後回しでよいの札を付けた ／ 2026-12-07s06 MOCHICALL 企業調査の出典を、項目の文言そのもののリンクにした ／2026-12-07s18 MOCHICALL 架電画面で営業時間外のときは掛け直しの時刻を手入力するまで記録できない ／ 2026-12-07s19 MOCHICALL 架電画面の真ん中の列から、操作の手引きの小さい文字を消してすっきりさせた ／ 2026-12-07s05MOCHICALL のレポート「不在でいる時間を聞けた」を、時刻を自分で選んだ記録も数えるように（0件のままだった） ／ 2026-12-07s04 MOCHICALL のレポートに日程打診の数（前の期間との比べ・1本ずつの印つき） ／ 2026-12-07s02 MOCHICALL の長い説明文を3つ消す（インターン生「説明文は削れる」）／ 2026-12-07s01 MOCHICALL の左の列の文言を直す（担当者名不明・最新のヒアリング情報・固定電話の札を出さない） ／ 2026-12-07eveMOCHICALL：平日の夕方（既定18:30）にチームの Chat へメンバー別の今日の実績と目標の比べを1通（mcgoal.js checkEvening・既定はオフ。今日の目標の画面でオンにする） ／ 2026-12-07fk MOCHICALL（福井さんのタスクまとめ）：不在の自動の掛け直しで時刻がまだの会社を今日の100件の枠に入れない・残りの数にも数えない、リスト管理のメンバー別などにも接続率・接続からのアポ率、レポートで前の期間と比べる（先週・先月）・担当者不在の箱、署名のローマ字・携帯は MOCHICALL を正に空ならメンバー管理、商談と架電の文字起こしの全文コピー、今日の100件の割合に「そのほか（段で見る）」、かけるリストと残りの架け先の数をそろえる、残りの架け先でない会社の没収（下見→確定・戻せる）、過去の商談に事業部の札、追いかけの「高」の印と回数・前回 ／ 2026-12-07neo12 kincall だけの人（インターン生）にも NEOEN の情報を（/api/neoen/ を通す・左メニューの NEOEN 連携も残す） ／ 2026-12-07mccm MOCHICALL コールモード：s を含むメールの人をオンにできなかったのを直す（メールの確かめの正規表現の \\s 抜け）／2026-12-07mcp kinXs コネクタに PS管理（list_ps・ps_add_quote・ps_hide_quote）、kincall コネクタに NEOEN 連携（neoen_overview・neoen_company・neoen_search。読むだけ） ／ 2026-12-06sched SHOBO インサイドの日程打診を、担当者と話せた電話の文字起こしから AI が判定（かけ直しの時間を聞いただけは含めない） ／2026-12-07prio MOCHICALL：今日かける100件の枠の割合を、リスト管理の「優先順位」の①にまとめた（グループごとの％。全員の既定とメンバーごとの上書き。合計が100％でないときは見て分かる。メンバーのカードの「選び方」の札と配分の別の窓は外した） ／ 2026-12-06sar2 PS管理：Sarcus のメールは見積送付の数には足さず、サーカスの列に重ねるだけ（直販の会社まで PS に数えてしまうため） ／ 2026-12-06sar kinXs PS管理：サーカス送付を Sarcus の「お見積り提示のお知らせ」メールから拾う（DOC サポートと田中さんの Gmail・件名と冒頭だけ・1時間ごと）。サーカスの列に「送付済み 日付」、見積送付にも数える。見積送付を手で足す（シートより優先） ／ 2026-12-06psh kinXs PS管理：見積送付を一覧から消す（×・会社＋送付日で覚える。数・受注率からも外す。元のシート・カレンダー・SF は消さない）・「消した見積送付」から戻す ／ 2026-12-06stg kinXs 担当企業の段：掲載先が1つでもあれば（URL が無くても）掲載・利用中に（掲載先一覧の「掲載先あり」と数をそろえる）。掲載先を足したら手で決めた段も外す ／ 2026-12-06sfrun2 SF にリードを作る：説明（Description）を送らない・SF の describe で作れない項目を外して試しと実行の結果に出す・同じ理由の失敗が10件続いたら止める ／2026-12-06psq9 PS の見積書：有効期限を赤・大きめに（今までのテンプレと同じ） ／ 2026-12-06psq8 PS の見積：直したときプラン名が消えていたのを直す（psq6 で入れたコメントがプラン名の行を飲み込んでいた） ／ 2026-12-06psq7 PS の見積書：字をゴシックで濃く・線と見出しの色を濃く（印刷でも灰色の見出しが出るように） ／ 2026-12-06psq6 PS の見積：担当者は苗字だけを初めから入れる（直した苗字はブラウザで覚える） ／ 2026-12-06psq5 PS の見積書：プラン名を大きく・枠の真ん中に ／ 2026-12-06psq4 PS の見積書：プラン名の枠を、有効期限・支払条件と同じ高さまで伸ばして1つの枠に ／ 2026-12-06psq3 kinbot for PS：見積作成のメニューを直接開くと止まっていたのを直す ／ 2026-12-06psq2 kinbot for PS の見積：スプレッドシートを使わず kinbot が見積書を作る（ps_quotes に保存・/ps/quote/<id> で今までのテンプレと同じ並びの A4 の見積書、印刷で PDF に保存・直す・ネオステ申請）。型はエントリープラン・自動更新／通常、支払条件と備考も書ける ／ 2026-12-06psq kinbot for PS：DOC提案履歴のカードと会社の画面に「見積を作る」（Salesforce の商品＋自分で足した品目から選び、見積書のスプレッドシートのテンプレを複製して宛名・日付・有効期限・担当者・品目・金額を書く）と「ネオステ申請」（NeoSTAGE の企業検索をこの会社で開く）。見積作成のメニューに作った見積の一覧 ／ 2026-12-06mt MiiTel の取り込みを別の拡張機能「kinbot MiiTel 連携」（kinbot-miitel-ext.zip・public/miitel-ext）に分けた。kinbot-ext 2.4.0 は MiiTel を読まない（20分ごとに MiiTel の会議を裏のタブで開くのが、MiiTel を使わない人の Chrome まで重くしていた）。設定の拡張機能 → MiiTel からダウンロード ／ 2026-12-06home4 kinXs ホーム：情報不足の項目を枠の下まで出す（84px で切れていた） ／ 2026-12-06home3 kinXs ホーム：これからの更新と情報不足の枠の高さをそろえる ／ 2026-12-06home2 kinXs ホーム：担当企業の枠を画面の下までいっぱいに（段の行を高さに合わせて広げる） ／ 2026-12-06home kinXs ホーム：担当企業を右に広く、これからの更新と情報不足は左の下（未掲載・PS の下）へ ／ 2026-12-06plb5 未掲載の B案：長いネクスト（46文字以上）は AI で1文に要約してカードに出す（全文は押して開いた欄に。同じ文は覚えておいて呼び直さない） ／ 2026-12-06plb4 未掲載の B案：販売区分・受注者・CS は1行で、下の段は緊急度とアイコンだけ（狭い画面でアイコンが折り返さない） ／ 2026-12-06plb3 未掲載の B案：受注日・納品日（予定日）を出す・受注者も・文字は省略しないで全部出す ／ 2026-12-06plb2 未掲載の B案：1枚を開いても横のカードは伸ばさない ／ 2026-12-06plb kinXs 掲載先一覧の未掲載を B案に：薄いカード（会社・最終接点・納品からの日数／ネクストと理由は1行、押すと書く欄が開く／掲載先を入れる・書く・外すはアイコン）・上に「今日やること」・「抜けを見つける」（最終接点が不明・理由が空・ネクストが空） ／ 2026-12-06sfrun SHOBO のコネクタから「SF にリードを作る」を管理者が下見・実行・止める（mochicall_sf_launch_run。実行の許可を DB に残し、MCCALL_SF_LAUNCH=0 なら止める） ／ 2026-12-06ext23 拡張機能を 2.3.0 に（NEOEN 連携・DOC の AI の毎朝の自動の読み取りが入った区切り。中身は 2.2.50 と同じ） ／ 2026-12-06dq6 拡張機能 2.2.50：DOC の AI の管理画面のパスワードをこのパソコンの拡張機能に保存し、Chrome を開き直しても毎朝自動でログインして読む（田中さんが選択。「保存したパスワードを消す」も） ／ 2026-12-06dq5 拡張機能 2.2.49：DOC の AI の取り込みで、ログインから8分は開き直さずに次の会社へ（前の会社にもどったときだけログインし直す）。前に読んだチャットで止めず、読めていないチャット・メッセージ数が増えたチャットを拾う（読んだときのメッセージ数を覚える） ／ 2026-12-06trim MOCHICALL：架電画面を 1440×900 で3列ともスクロールなしに（会社の項目と BALES の欄をたたむ・ひと目での行を詰める・担当者につながったあとの行を詰める）。使われないボタンを外す（メールシーケンス・トークの前後のページ・全部見る・レポートの前の日次の日・終わったアポの期間・メンバー追加）。拡張機能の様子は止まっているときだけ・切り口の管理者用の4つは「管理」にたたむ ／ 2026-12-06press MOCHICALL：結果を選んでも「記録して次へ」が見える（列の下に貼り付け）・押した手ごたえ・架電以外の画面の横スクロールを解消。／2026-12-06shobosf SHOBO のコネクタで SF の商談の立ち上げ（mochicall_sf_launch）とステージ移行の埋め作業（mochica_sf_stage_fill）・sf_query ／ 2026-12-06dq4拡張機能 2.2.48：DOC の AI の取り込みで、チャットの表が窓の外にあるときは表まで画面を動かしてから行を押す（小さい窓で「チャットの表が見つかりませんでした」になっていた） ／ 2026-12-06mix MOCHICALL：今日の100件の配分（リスト管理のメンバーごとに、どのグループから何件で作るかを管理者が決める。過去失注・ホット・ウォーム・コールド・ナーチャリング・リサイクル・熱い・激アツ・検討時期今月・リスケ・LINE 利用・イベント参加・ATS 利用・インテント・業界・職種・保存したグループ） ／ 2026-12-06dq3 拡張機能 2.2.47：DOC の AI の取り込みで、kinXs と管理画面で会社の呼び名がちがう（旧字の鑛／鉱・グループの有無など）会社をとばさない（前の会社の画面のままのときだけとばす） ／ 2026-12-06cm MOCHICALL：コールモード（結果を記録・飛ばすと、次の会社へ3秒後に自動で発信。オン・オフは管理者がリスト管理のメンバー別から人ごとに決める・既定はオフ） ／ 2026-12-06tout MOCHICALL：今日かけるリストに、今日かけても仕方のない会社を入れない（直近90日以内に断られた＝担当者のお断り・受付ブロック／次にかける日が明日以降／検討時期待ち。空いた枠はほかの会社が埋める） ／ 2026-12-06dq2 拡張機能 2.2.46：DOC の AI の取り込みを、はじめから「全社」に（10社ずつも選べる） ／ 2026-12-06dq kinXs 候補者の質問：最後に取り込んだ日と「毎日自動で読む」（人ごと・平日9時）。拡張機能 2.2.45 はこの設定でも毎朝読み、パスワードが消えているときは窓を前に出して聞く ／ 2026-12-06neo11 kincall のメニュー：NEOEN 連携を kinbot の kinXs のような別の道具の入口に（水色のネオン調） ／ 2026-12-06neo10 kincall かける：NEOEN で接点のあるリードを、同じ段（まだかけていない・かけ済み・今日の見込み順・新規）の中で接点の無いリードより上に。会社名の横に「接点」の印 ／ 2026-12-06neo9 kincall かけるの会社情報：Web検索のボタンをやめ、業種を NEOEN から出す ／ 2026-12-06neo8 NEOEN 連携：まとめ読み（NEOEN の「リストに接点を追加」に kincall の会社を1,000社ずつ渡す。毎朝5時にまだの会社・月曜は全社）。かけるの会社情報は数・事業部・一番会っている人・先方担当者・取引履歴・優先度をすぐ出し、開いた会社は人や履歴まで読む ／ 2026-12-06neo7b NEOEN の仕事を田中さんも足せるように ／ 2026-12-05neo7 NEOEN 連携：拡張機能 2.2.44 は kinbot が頼んだ NEOEN の関数を呼んで結果を返す形に（/api/neoen/jobs・job-result。まとめ読み・全社の一覧取りの土台）。1社ずつの自動の読み直しは止め、かけるで開いた会社だけ1社ずつ読む（費用を抑える） ／ 2026-12-05neo6 NEOEN 連携：kincall と NEOEN の照らし合わせ（両方にある・kincall だけ・NEOEN だけ・まだ確かめていない）。NEOEN の全社数は拡張機能 2.2.43 が条件なしの絞り込みで数える。読む対象を閉じていないリスト全部に ／ 2026-12-05neo5 NEOEN 連携：毎日自動で読む（拡張機能 2.2.42 が毎朝 NEOEN を裏で開き、新しいリスト・足した会社と1日たった会社を確かめる。数が同じなら中身は読まない。kincall のページで人ごとにオン） ／ 2026-12-05neo4 kincall のメニュー名を「NEOEN 連携」に ／ 2026-12-05neo3b 最近の接点は同じ日・同じ人を1つに ／ 2026-12-05neo3 kincall かけるの会社情報：NEOEN の接点を届いた中身どおりに（先方で会っていた人・会っている事業部・社内で聞ける人・最近の接点・初めて会った日） ／ 2026-12-05neo2 kincall に「NEOEN 接点」ページ（貯まった数・リストごとの進み・届いた会社・先に読む）／拡張機能 2.2.41：NEOEN の中の画面で関数を呼ぶたびに入れて呼ぶ形に（受け口が消えて0社だったのを直す）・読めなかった会社は1時間で読み直す ／ 2026-12-05neo NEOEN 連携の入口：拡張機能が NEOEN で読んだ接点を貯める（/api/neoen/*） ／ 2026-12-05junk MOCHICALL：SF にリードを作るとき、テスト・練習・確認用のリードと見出しの行（会社名が「会社名」など）は作らない（試しに件数と見本） ／ 2026-12-05ind MOCHICALL：SF にリードを作るときの業種を、SF に多い【0831】の値へ寄せる対応表を足し、表に無い言葉はそのまま書き、業種が空のリードは作らない（試しに決め方ごとの件数と見本） ／ 2026-12-04kx25 kinXs：MOCHICA の人（山田・山下・福井）を CS 担当の選択肢・人の一覧から外す ／ 2026-12-04kx24b kinXs オンボーディング中：受注から60日超え赤・45日超え黄・それ以下青、来期の納品予定に「来期」スタンプ ／ 2026-12-04kx23 kinXs 掲載先一覧・ホーム：未掲載は納品から60日以上の会社だけ、それより短い会社はオンボーディング中に ／ 2026-12-04ctc2 kincall：資料送付の記録はコール数にも数えない・問い合わせはコールに数えて接触には数えない ／ 2026-12-04ctc kincall：資料送付メールの自動の記録を接触に数えない（不在にしたのに接触が増えていた） ／ 2026-12-04find SHOBO リスト管理の一覧でも会社名・名前・電話で企業検索（統合リードの表を開く） ／ 2026-12-04kx22e kinXs 掲載先一覧：納品日は納品一覧の N列（納品確定日）を先に、無ければ M列 / 2026-12-04kx21 kinXs 掲載先一覧：納品一覧の M列は企業ごとにいちばん新しい行を毎時読み直す・手で直した日は M列が変わったら M列に戻る・「納品一覧を読み直す」ボタン / 2026-12-04kx20b kinXs 掲載先一覧：全カードに納品からの日数（M列→kinXs の納品日）、無ければ受注から。納品日（予定）をカードで直せる / 2026-12-04kx19 kinXs 企業詳細：SFの商談の商品に SF の最新の受注（追加商談の oVice など）も出す（表示だけ） / 2026-12-04kx17 kinXs ホーム：これからの更新に oVice の会社も（受注月の1年後）・oVice の数 / 2026-12-04kx16b kinXs 年間更新：会社ごとのカードにも oVice のタグ / 2026-12-03kx15 kinXs：すべて・DOC・SNS の隣に oVice の絞り込み / 2026-12-03kx14b kinXs oVice：SF の oVice の受注を読み、oVice タグを出す。更新管理に oVice の会社（受注月の1年後が更新月・1年を過ぎたら出さない） / 2026-12-03kx13 kinXs 未掲載のカード：最終接点は先方の担当者とつながった最後の日（不在・不通の電話は数えない）、無ければ「不明」 / 2026-12-03fmt MOCHICALL 案内メールは型どおりに作れるときだけ送る（姓・ローマ字・携帯が足りなければ送らない・管理者がメンバーごとに入れる）／2026-12-03kx12 kinXs 掲載先一覧・ホーム：納品一覧の M列がまだ先の会社は未掲載でなくオンボーディング中に / 2026-12-03rpl MOCHICALL アポの案内メールへの先方の返信をアポイントのタブに出し、日程変更（FS に知らせる）・リスケ失注をボタンで／2026-12-03fsr MOCHICALL 管理者が FS の会議室 URL を代わりに入れる（案内メールを送れるように）／2026-12-03kx11 kinXs 未掲載のカード：ネクストの種別をプルダウン（商談・メール・電話） / 2026-12-03amb MOCHICALL アポイントのカードから案内メールをあとで送る・手で対応済みにする／2026-12-03kx10 kinXs 未掲載のカード：掲載先を入れるボタンを小さく・ネクスト（中身・期日）と理由を広い入力欄に / 2026-12-03aps MOCHICALL アポの案内メールはいつも取った人の Gmail から送り、FS の Gmail に下書きを作らない／2026-12-03kx9b kinXs 未掲載：納品からの日数と並びを納品一覧の M列（納品予定日）で数える / 2026-12-03kx8 kinXs 掲載先一覧の未掲載：カードに最終接点日・接点の種類・ネクストアクション・長引いている理由（書ける） / 2026-12-03kx7 kinXs ホーム：未掲載と PS の行を押すと、その会社の一覧をモーダルで出す / 2026-12-03kx6 kinXs ホーム：担当企業を少し広く・要アクションを要確認と同じうすい赤に・今日のタスクは件数のボタン（押すと今日の分と全部の一覧） / 2026-12-03kx5c kinXs ホーム：移す先は DOC の CS だけ（MOCHICA を外す）・要アクションを赤く・タスクは今日の分を一覧で・余白をなくす / 2026-12-03kx4 kinXs ホーム：タスク・次回アクションを移す先は DOC の CS 担当だけ / 2026-12-03kx3 kinXs ホーム：石版をやめて白いカードに戻す（並びはホワイトボードの絵のまま） / 2026-12-03kx2b kinXs ホーム：緑の石（翡翠）に紋章を刻んだ石版・光沢（案1） / 2026-12-03kx1b kinXs ホーム：上に石版の4つ・左に要アクションとタスク（押すと一覧）・その下に未掲載と PS・右に担当企業・更新・情報不足 / 2026-12-02kx10 kinXs 掲載先一覧：オンボーディング中を別のタブに・未掲載は発生済みだけ / 2026-12-02kx9 kinXs 掲載先一覧：掲載先の「その他」はいちばん後ろ / 2026-12-02kx8 kinXs 掲載先一覧：「すべて」のタブをなくす / 2026-12-02kx7 kinXs 掲載先一覧：右の列の名前を「オンボーディング中」に / 2026-12-02kx6 kinXs 掲載先一覧：発生済み・未掲載の緊急度はカードのプルダウンで選ぶ / 2026-12-02kx5 kinXs 掲載先一覧：掲載済みで未記入を未掲載にまとめる・掲載先ごとの社数をタブに / 2026-12-02kx4 kinXs 掲載先一覧の未掲載：左に発生済み（A・B・C をドラッグで決める）、右に未発生 / 2026-12-02kx3 kinXs 掲載先一覧：未掲載に納品中（未発生）の会社も入れ、日数の長い順に / 2026-12-02kx2 kinXs 掲載先一覧：未掲載を発生済み／納品中（未発生）に分け、放っている日数で緑→赤 / 2026-12-02ml MOCHICALL アポイントのカードに先方への案内メールの送信有無（11/30 の ml を本番の案内メールの作りに合わせて出す） / 2026-12-02rest MOCHICALL 11/30 の残りを本番へ（fo 追いかけの超過を割り振りで優先・sort 顧客リストの CSV と SF の振り分けと SF で探す・prio 割り振りの優先順位を管理者が編集） / 2026-12-02badge MOCHICALL：架電画面の会社名の下でアポ確率・ホット度の札が2つずつ出ていたのを1つに / 2026-12-02hang MOCHICALL：発信後に「切る Ctrl+Shift+E」の案内（Zoom の設定のしかた） / 2026-12-02arcMOCHICALL かけるから従業員99名以下（11/30 の直しを本番へ）と、今日かけるリストの人の SF アーカイブを外す / 2026-12-02ps21 DOC提案履歴：新しい会議の順に並べる /2026-12-02ps20 DOC提案履歴：予定名に株式会社・様などがある会議はお客様との会議として数える / 2026-12-02rt3 MOCHICALL：リスト管理の段で見るの全部の段（生リード・統合リード・架けるリスト・SFリードソース・温度・ステージ・グループ・DOC）に、コール→アポ・コール→接続・接続→アポの3つの率（最終架電結果で数える。接続の決まりは切り口タブと同じ言葉を db.js の MC_CONN_YES・MC_CONN_NO で共有） / 2026-12-02ps19 DOC提案履歴：4社以上・4人以上のメンバーの会議に出てくる名前は社内の人とみなす / 2026-12-02skp MOCHICALL：飛ばした会社は、飛ばした本人の「かける」・今日の分・追いかけに二度と出さない（前はタブを閉じると戻っていた。飛ばしたあとに本人がかけて記録した会社は戻す。server/mccall.js queueBaseSql・db.js mcSkippedSql・mcTodayHold） / 2026-12-02ps18 DOC提案履歴：社外の人が参加した会議だけにする / 2026-12-02ps17 DOC提案履歴：「見積見込み」は見積と一緒に送ります・くださいなどが出たときだけ / 2026-12-02ps16 DOC提案履歴：kinXs の PS管理に載っている会社は必ず出す（PS管理の印・見積送付日） / 2026-12-02gpc MOCHICALL：グループを今日かけるリストに入れたあと、作り直しが途中で切れても、今日の分を読んだとき（本人が「かける」を開いたとき）にグループを入れた時刻より前の分なら作り直す・確定はすぐ返し、作り直しと Chat の知らせは裏で（server/db.js mcBalesToday・server/mcflow.js） / 2026-12-02ps15 DOC提案履歴：言葉を4つ（DOC・どこでもオープンカンパニー・AIカジュアル面談・AIチャットボット）にしぼる・出た回数と前後の会話・DOC導入企業は外す / 2026-12-02gpb MOCHICALL：グループ・切り口・選んだ会社で配る下見では、流れの段の数え（全件）を読まない（デプロイ直後にグループの下見が 502 になっていた。server/mcflow.js candidatesOf） / 2026-12-02cact SHOBO 顧客リスト：今の有効ユーザーの決め方を CSV に合わせて明確に（これからの更新の商談がある、または12か月以内に受注。キャンセル確定は更新の商談も無いときだけ解約。閉じ忘れの古い更新の商談では外さない）・状態の札にどの条件に当たったかを出す / 2026-12-02gpa MOCHICALL：グループを今日かけるリストに入れるとき、すべて配って上書きに（所有者が選んだ人にいない会社も付け替えて配る・持ちの300件の空きを見ない・今日の分はグループの会社を件数の上限なしで先に・100件に満たない人だけいつもの会社で埋める・同じグループは入れ直せる。server/mcflow.js・db.js mcTodayHold） / 2026-12-02ps14 kinbot for PS：DOC提案履歴（DOC・どこでもオープンカンパニー・AIカジュアル面談・AIチャットボットの話をした会社、見積・送付の言葉が出た会社が分かる） / 2026-12-02ps13 kinbot for PS：左のメニュー（商談履歴・DOC提案履歴・DOC情報〔導入事例・資料作成・見積作成〕・設定〔メンバー・外部連携〕） / 2026-12-02ai3 Google 検索つきの調べものに1日1,000円（約476回）の上限 / 2026-12-02ai2 未判定の商談の自動判定：2回失敗した商談は30分ごとに送り直さない / 2026-12-02ai1 Claude の使用量も機能ごとに数える・商談の読み取りのやり直しを5回→2回・Opus への引き上げをやめる / 2026-12-02kx1 kinXs ホームのタスク：全員の一覧でも済み・消す・期日変更ができる / 2026-12-02doc1 資料トラッキング：kinbot にログインしている社内の人が開いた・ダウンロードしたものは数えない・Chat に流さない / 2026-12-02keep MOCHICALL：SF にリードを作る試しの結果を DB に残し、再起動のあとも読めるように。作っている途中の再起動で消えたら自動で作り直す。かかった時間を段階ごとに出す / 2026-12-02ps12 kinbot for PS：読み取りの進み具合を画面に出す /2026-12-02ps11 kinbot for PS：今年3月からの全メンバーのGeminiメモと録画（ドライブの動画）を月ごとに読む（止まっても続きから） / 2026-12-02ps10 kinbot for PS：社外の人は、メモの参加者のうち会社のアドレス帳に無い名前で見分ける（社内の会議も読む） / 2026-12-02ps9 kinbot for PS：社外の人が参加した会議（メモの参加者に社外の人の名前が出てくる）だけを出す / 2026-12-02nw MOCHICALL：重い裏の処理を夜の窓（日本時間 21:00〜翌7:00）だけに（新卒媒体の掲載調べ・利用ATSの推定・インテント・企業調査とマイナビの先回り・リードの精査・SF の読み直し・アポ確率の学び直し。朝7時にきりのよい所で止まり、続きは次の夜。人が開いた1社の調べ・見張り・朝の通知・記録は今までどおり） / 2026-12-02ps8 kinbot for PS：「いま読む」は始めたらすぐ返し、終わるまで画面が待つ / 2026-12-02src MOCHICALL：SF にリードを作るとき、BALES のリードごとのリード元を SF の選択肢に寄せて使う（寄せられない・空は「アウトバウンド」）。BALES の業種のタグ【0831】も SF の値に寄せる。実行は夜21時〜朝7時だけ進む / 2026-12-02fct SHOBO：リスト管理とダッシュボードの表示を根本から軽く（件数は集計用の細い写し mochica_bales_facts で数える・前回の答えをこのブラウザの控えからすぐ出して裏で差し替える） / 2026-12-02ps7 kinbot for PS：予定名から会社名だけを取る・社内の会議を外す・同じ会議のメモと文字起こしを1つに / 2026-12-02ps6 kinbot for PS：メンバーを部署（RM東・RM西・RI東・RI西）とRM東のチーム（NEXT・FRONTIER・GROWTH・CORE）ごとに / 2026-12-02ps5 kinbot for PS：画面の色をアイコンに合わせてピンク・水色に（左上のロゴもピンク・水色のkinbot） / 2026-12-02ps4 kinbot for PS：タブのアイコンを背景ピンク・ロボット水色に / 2026-12-02ps3 kinbot for PS：タブのアイコンの背景をオレンジに / 2026-12-02ps2 kinbot for PS：ロゴを kinbot と同じに / 2026-12-02ps1 kinbot for PS（/ps）：メディアのメンバーを一括で入れ、DOCサポートでGeminiメモを読んで会社ごとのカードに議事録・文字起こし / 2026-12-02gm1 Gemini のメモを DOC サポートで読めるかの確認（gemini-probe）・予定に付いたファイルを取る / 2026-12-01ps12 kinXs PS管理：見積送付は DOC サポートが招待された予定だけ（勤務場所の予定を外す） / 2026-12-01ps11 kinXs PS管理：見積送付を読むカレンダーを決め打ちできるように（事業部が決められる） / 2026-12-01ps10 kinXs PS管理：12月からはDOCサポートのカレンダーの予定を見積送付として読む / 2026-12-01ps9 kinXs PS管理：27期・28期のプルダウンと3月〜2月の月タブ（見積・受注の数）・タブで見積送付した企業の一覧 / 2026-12-01ps8 kinXs PS管理：シートの見積送付（7月からの一覧・PS管理表のQ列）を取り込んで重ねる / 2026-12-01ps7 kinXs PS管理：今期を3月〜2月に / 2026-12-01ps6 kinXs PS管理：月を選べる・大きく当月、小さく今期累計（9月始まり） / 2026-12-01mv MOCHICALL：リスト管理の段で見るの架けるリスト・温度・グループにも「メンバーごとに見る」（ナーチャリングと同じ、全員・メンバー・未割り振りのカード。押すとその人の分の表） / 2026-12-01gp MOCHICALL：グループを今日かけるリストに入れる（グループのカードの「今日に入れる」。所有者がいる会社は所有者のまま、いない会社は選んだ人へ。今日の100件は約束と超ホットを3割まで・残りをグループで。かけ終わるまで毎朝・止められる。server/mcflow.js・db.js mcTodayHold） / 2026-12-01cr MOCHICALL：リスト管理の「切り口で見る」で、値ごとと上の合計にアポ率に加えて担当接続率（担当者と話せた÷架電）と接続からのアポ率（アポ÷担当者と話せた）を出す（前回の結果で数える。前回の結果の式を1行1回にして、足す前より軽く） / 2026-12-01ps5 kinXs PS管理：上に数字、その下に検索 / 2026-12-01ps4 kinXs PS管理：作成した月ごとの表を外す / 2026-12-01imp MOCHICALL：グループの条件に「リスト管理の行」（リスト＋列の値。すでに MOCHICALL にあった会社も、その行から入ったリード・取り込みで判定した重複・SF のリード ID・会社名＋電話などの鍵で同じ会社として数える。mc_import_link・切り口タブに札） / 2026-12-01amt MOCHICALL：アポの当日の案内メールを福井さんが渡したテンプレートどおりに（言い回し・空行・FS の社用携帯の行・9:00 の書き方） / 2026-12-07taMOCHICALL：かけ先分析で、今日かけるリストの外でかけた会社（リストが無い人・掛け直し・追いかけ・作り直しで外れた会社）も「リスト外」として、かけた・担当者接続・アポに入れる（11/30 はレポート 212社に対し 3社しか出ていなかった）。架電は元のリードごとにまとめ、かけた人を所有者の名前にそろえる。割り振り・かけた率・かけ残しはリストの中だけ / 2026-12-01amlMOCHICALL：アポの当日の案内メールをアポを取った人の Gmail から自動で送れるように（担当 FS を CC・本文に MOCHICA を書かない・署名は MOCHICA 事業部の型。送り方は管理者が切り替え・既定は今までの FS の下書き） / 2026-12-01tdMOCHICALL：かけ先分析の上の数字（割り振った・かけた・かけ残し・担当者につながった・アポ）を押すと、その会社だけのリード属性を下の切り口に出す（その数の多い順・割合と接続率／アポ率など。見出しの横でも切り替え。DB には聞き直さず控えた行を数え直す） / 2026-12-01lcutMOCHICALL：切り口に「取り込んだリスト」（リスト管理のリスト名・無ければ MOCHICALL のリスト名。取り込みごとにグループを作れるように。充足率・かけ先分析には出さない） / 2026-12-01col MOCHICALL：リスト管理の表の「表示項目」を SF のリストビューのように（チェックで選ぶ・表示する順をつまんで動かす／矢印・アポ確率・SF・最終架電結果・次回アクション・ホット度も項目に。リスト管理の全部の表で同じ並び・ログインした人ごとに保存＝GET/PUT /api/mccall/ui-prefs/bales-cols） / 2026-12-01ta MOCHICALL：リスト管理に「かけ先分析」タブ（日ごとに、今日かけるリストに割り振った会社と、その中でかけた会社を切り口・メンバーごとに。server/mctodayana.js） / 2026-12-01teamMOCHICALL：レポートを管理者が「チーム全体」でも見られるように（人の選択に「チーム全体」・上の数は全件で数える・1本ずつにかけた人の名前） / 2026-12-01lnm MOCHICALL：SF の立ち上げで、ヒアリングの採用担当者が SF の名前と違えば直してから立ち上げる（メールのせいで名前まで書けなかったら名前だけ書き直す・立ち上げでできた取引先責任者の名前も確かめて直す・SF に前からある別の人の責任者は書き換えず FS に知らせる・姓だけ聞けて姓が同じなら SF の下の名前を残す） / 2026-12-01saik MOCHICALL：チームの札を「斎藤チーム」から「齊藤チーム」の字に（アポイント・担当 FS の選択・予定・割り振り・週のまとめ。前に保存したアポの札も見せるときに直す） / 2026-12-01apoc MOCHICALL：アポの必須確認が、受付で聞いた名前・かけた番号・直した会社のメールで補われていなかったのを直す（同じ名前の apoContact が2つあり、あとの版だけが効いていた。1つにまとめて server/mchearing.js へ） / 2026-12-01aac MOCHICALL：アポのあとの流れが FS への知らせで落ちていたのを直す・止まったアポを起動時に1回やり直す（予定の本文をヒアリング入りに書き直し・案内メールの確かめ・FS への知らせ・SF の立ち上げ） / 2026-12-01ar kinXs 自動更新：納品一覧の M列を契約開始月に（1時間ごとに合わせる）・テストで入れた会社と申請を消す道 / 2026-12-01kxrel kinXs の開発の報告：皆葉さんのユーザーフォローの要約の直しを kinXs のチャットへ / 2026-12-01cs3 商談履歴の要約：ユーザーフォローは CS 用の指示で・設定に「ユーザーフォローの要約の指示」・出力枠を広げ、ルール点検の文を切る / 2026-12-01ps3 kinXs PS管理：DOC の担当ごとの表を外す / 2026-12-01ps2 kinXs PS管理：期間を隠して全部・上の数字を見積送付・受注・受注率・受注金額・進行中に / 2026-12-01cs2 CS の要約を「話した内容・ご依頼事項・弊社対応事項・NA」の4つに・JSON の抜き出しは温度0で毎回同じに / 2026-12-01kor kinXs：キックオフの日に kinbot の記録があれば実施済み（予定の時刻ではなく記録で決める） / 2026-12-01stf MOCHICALL リードの状況が SF の入力規則で断られたら空の項目を埋めて動かす ／ 2026-12-01ins2インサイトを止めて画面から外す / 2026-12-01ins 受注パターン分析（インサイト）の平日18:30の自動をやめる（手で押せば今までどおり） / 2026-12-01na kinXs：ネクストアクションの読み取りは、メール・議事録が変わったときだけ・flash-lite で（課金を抑える） / 2026-12-01absq MOCHICALL：担当者不在で日時を指定するとき「日時を指定した相手の言葉」の欄を出さない（相手が指定を選んでも入れずに記録できる） / 2026-12-01slot MOCHICALL：担当者につながったら結果を選んだあとも空き日程を出し続け、空きを2週間×時刻の一覧表（空いている FS の人数・おすすめの印・大きく見る）に / 2026-12-01out kincall：メンバーのリストの対象外・アーカイブを未割り当てへ（ジャッジは残す・1時間ごと） / 2026-12-01saki kincall：﨑山さんをインサイドの自動の割り振り・メンバー別に入れる / 2026-12-01give kincall：新しいメンバーに、ほかの人のかけるリードを同じくらいになるまで分ける（ジャッジは残す・先に数だけ確かめる） / 2026-12-01kp 勤怠の PDF：2枚目にまとめ（時間の合計）をはじめから出す / 2026-12-01q kincall 実績：インセンティブ・インサイドの累計（目標・実績）・遅刻を3か月ごと（9・12・3・6月）に0から / 2026-12-01perf MOCHICALL：顧客一覧の返事を控え・着信の確認を軽く（現場の量で重くならないように） / 2026-12-01cs2MOCHICALL：顧客リスト（CS）の会社は、新規営業向けの「SF商談あり」の禁止で止めない（更新の商談があるお客様が全部止まっていた。SF の禁止の種類・手で入れた禁止は今までどおり止める） / 2026-12-01aud2MOCHICALL：配った会社の条件の確かめ（/api/mccall/cuts/alloc-audit）を裏で数えて30分覚える形に（その場で数えると5分で切れたため） / 2026-12-01hfmt MOCHICALL：ヒアリングをカレンダーの型（■基本情報・■検討時期・■27卒採用状況（Must）・■28卒・■LINEやATSの利用・■アポの経緯・■担当者情報）にそろえ、アポの予定の本文と SF の顧客の現状をこの型で書く。アポに必須は基本情報と27卒の4項目だけに / 2026-12-01audMOCHICALL：配った会社のうち採用人数6人以上・従業員数100人以上に当てはまらない数を人ごとに出す（管理者・読むだけ /api/mccall/cuts/alloc-audit） / 2026-12-01own kincall：自分で作った自分だけのリスト（江田のリストなど）を、かける画面の新規リストのタブに出す / 2026-12-01db23 起動時の列足し・索引作りで鍵を待たない（有れば飛ばす・作るときも5秒まで） / 2026-12-01heavy MOCHICALL：重い自動の処理を止める（切り口の自動の Web 調べは MCCALL_CUTWEB=1 のときだけ・Bales のホット度の10分ごとの見直しをやめる・流れの数え直しは60分ごと・切り口の集計の同時実行を約18本→3本に） / 2026-12-01db22 /healthz/db で DB のつなぎの様子を見る / 2026-12-01db21 DB がふさがったら、借りた場所と DB 側の待ちをログに / 2026-12-01fmt MOCHICALL：SF の自動の立ち上げで「顧客の現状」を決まった形（■基本情報・■検討時期・■現卒採用状況（Must）・■次卒・■LINEやATSの利用・■アポの経緯・■担当者情報）で書く /2026-12-01db20 DB のつなぎを 20 本に・待ちが出たらログに / 2026-12-01ko4 kinXs：読めたキックオフの予定の確認を kinXs の人に / 2026-12-01ko3 kinXs：キックオフの予定を CS 担当とセールスのカレンダーから読む（30日前から） / 2026-12-01hear MOCHICALL：SF の自動の立ち上げで商談の「顧客の現状」に入れるものを、申請文（連絡先・日程・不明）から電話で聞けたヒアリングの項目だけに / 2026-12-01cs MOCHICALL：顧客リストを CS のかけ先に（顧客リストの画面で SF と CSV の両方・SF だけ・CSV だけに分けて1社ずつ選び、リスト「CS：顧客リスト」へ。かける人はメンバー管理で役割 CS の人・SF にリードは作らず活動は取引先へ・アポは山田・山下のカレンダーの空いているほうへ）／アポの後に担当 FS が決まっても「決められませんでした」と出ていたのを直す / 2026-12-01ko2kinXs：キックオフの日が入っていれば設定済み / 2026-12-01ko kinXs：キックオフの日が今日だけでは実施済みにしない（予定の時間を過ぎたら） / 2026-12-01st56 MOCHICALL 第5段・第6段：会社の項目のまとめ（従業員数・業種・所在地・採用人数・採用区分・電話の種類を、元のデータ・架電・マイナビの企業ページ・Web 調べ・企業調査から重ねて出どころつきで架電画面に。Web 調べが会社概要の表から従業員数・設立・資本金も読む）／営業時間（聞いた値・公式サイト・Google を1つにまとめ、自動の掛け直しを営業時間の中へ寄せる。欄に入れた営業時間が保存されていなかったのを直す。Google でまとめて取るのは既定で止めている）／担当者の印象をワンタップで残し、次にかける人と FS に見せる／過去の履歴を見せないリスト（管理者には見える・インターンだけに伏せる・担当 FS は録音を聞ける・切り替えを施策タブへ）／アポイントに録音の一覧（人・チーム・日付・リストで絞る） / 2026-12-01calf3 MOCHICALL カレンダーからリードを埋める：題名の会社名を姓と読まない・「/」で並んだ複数人を読まない・英字だけの短い会社名で当てない / 2026-12-01calf2 MOCHICALL カレンダーからリードを埋める処理の読み違いを直す（自社名のリードに当てない・姓 名様を2語で読む・2人以上の題名と面接・説明会の予定とフリーメールを使わない・別の人の予定のメールを混ぜない） / 2026-12-01qa MOCHICALL：リードの精度と鮮度を保つ自動の精査（ASUMO の自動精査・精度担保・項目別の鮮度を移植。5分ごとに2000件ずつ全リードを見直し、欠けている項目・おかしな電話番号に印と点数・電話／担当者名／採用ニーズ／サイト／事前調査をいつ確かめたかで採点・かけられる番号が無い／会社名が無いリードは要確認として「かける」から外し、直れば自動で戻す・管理者は切り口タブで見る・止める・このままかける。AI なし・外につながらない・リードの値は書き換えない） / 2026-12-01callbackui MOCHICALL 指定再架電の画面更新 ／ 2026-12-01fix MOCHICALL 第4段：架電の記録を後から直せる（本人は自分の記録・管理者は全員分。15分を過ぎても。だれがいつ何を直したかを残し、SF の活動・リードの項目・アポの予定・レポートの数にそろえる）／リードの項目（リードソース・担当・ステージ・採用区分・検討時期など）を CSV でまとめて直す（下見→確定は1回→取り消しも1回。人が入れた値はチェックを入れたときだけ直す）／リストの整理（空・全部終わった・60日使っていない・重複を見つけ、管理者が1件ずつ閉じる・まとめる。担当は変えず、前後で件数が合うことを確かめる） / 2026-12-01ngm4 MOCHICALL 新卒媒体の掲載を2列で読む（マイナビなど時間のかかる媒体は別の列）・再起動で止まった読み取りをすぐ続ける・断られた媒体は理由を残す ／ 2026-12-01sfj MOCHICALL：SF 立ち上げの試しを裏で1つだけ作る（コネクタの道具はすぐ「作成中（進み具合）」か前回の結果を返す・止められる・メモリと時間の上限で止まる・SF は 2000 件ずつ読み、何百件ごとに手を離してほかの返事を止めない） / 2026-12-01st3 MOCHICALL 第3段：デイリー目標と朝の通知（シフト×1時間17本・担当者・アポ・今日の100件、平日9:30に本人とチームへ Chat・前日の比べ）／SF の紐づけの修復（切れた・ずれた・重複を見つけて自動で直す・迷うものは管理者が選ぶ・回ごとに戻せる）／SF のレポートから生リードと保管のリストを作る（リード元の名前・重複は今の鍵で防ぐ） / 2026-12-01ngm3 MOCHICALL 新卒媒体の掲載を長い読み取りの最中も30分ごとの見回りで全リードへ書く ／ 2026-12-01sfl MOCHICALL SF とつなぐだけ（既存の SF リード・取引先・コンバート先に結びつける。SF には書かない）・リード元の大文字小文字をそろえる / 2026-12-01rcy MOCHICALL 第2段：リサイクル（89）は入った日から14日「かける」に出さず、14日・インテントの新しい動き・検討時期が今月か来月で復活（7日の間「リサイクルから復活」と出す）／担当者不在の回し（聞いた「いる時間」に2回不在なら別の時間帯へ・相手指定の時刻に不在なら次の平日の同じ時刻へ）／SF の過去失注（失注日〜2026-02-28）を保管のリストへ取り込み（FS の持ち物は入れない・デプロイ後1回自動） / 2026-12-01ngm2 MOCHICALL 新卒媒体の掲載を読み取りの途中でも30分ごとに全リードへ書く ／ 2026-12-01ngm MOCHICALL 新卒媒体の掲載（106媒体の掲載企業を読み、全リードの新卒採用の有無を埋める） ／ 2026-12-01mclr MOCHICALL：管理者がその人の担当を全部外して未割り振りへ戻し、メンバー別からも外す（/api/mccall/member-clear・下見・戻せる・補充と引き継ぎを止める）。／2026-12-01heat MOCHICALL：熱いリードを架電画面のいちばん上に「激アツ・アツい」の帯で出す（検討時期・更新月・日程調整メールの開封・インテント・アポ確率などの点の合計。理由と話し方つき） / 2026-11-30ats MOCHICALL 利用ATSの推定（ASUMO の判定を移植・AI なし）：SF の利用中ATS が空の会社の公式サイト→採用ページ→応募画面を1社4ページまで読み、新卒の証拠がある ATS だけ名前を出す・応募の受け方から無し／媒体で管理・切り口「競合 ATS の利用」と架電画面のひと目でに出す・管理者パネルで止める／試す / 2026-12-01seq MOCHICALL：シーケンス準備とDocRoom資料送付。／2026-12-01corp MOCHICALL：旧社名・企業統合・倒産候補の検知。／2026-11-30calf MOCHICALL 全社員のカレンダーの商談の予定から MOCHICA の SF リードの空欄（担当者・メール・電話・役職・部門）を埋める管理者の処理（/mccalfill.html・下見してから書く・AI なし） / 2026-12-01internreport MOCHICALL：インターン全員のコール数と追いかけ約束完遂率 / 2026-11-30mcp MOCHICALL：kinbot のコネクタに管理者だけの道具（充足率・MQL・SF 立ち上げの試し・使われ方・名簿の登録・流れ7段とアポ確率の当たり具合）。画面の API をそのまま呼ぶ・電話とメールは伏せる・監査ログに残す / 2026-11-30kk MOCHICALL：MQL・かけられる・ICP 該当をまとめて「架けるリスト」に（流れは5段・外す条件は切り口の「条件を直す」で3つを混ぜて選ぶ・アプローチ禁止は外せない）・段で見るの総数も架けるリストに / 2026-11-30sffx MOCHICALL「SF に書けていません」の知らせの文を押すと、書けなかった記録を1件ずつ直す画面を開く（会社・理由・直し方・SF で開く・この会社を開く・まとめて書き直す・管理者に知らせる文を写す） / 2026-11-30mc商談予定の説明を「MOCHICALL のアポ獲得から」に / 2026-11-30intm MOCHICALL インテントの材料にマイナビの企業ページを足す（ASUMO の媒体インテントを移植：前年の計画未達・定着・採用減・卒年面の募集人数・初任給。AI なし・Crawl-delay を守る）・今日の100件→手持ちの順に読む / 2026-11-30csvfu MOCHICALL BALES の次回アクションの CSV を1人の追いかけに入れる管理者の処理（/mccsvfu.html）・期限切れの追いかけは手持ちの上限で担当を外さない / 2026-11-30cap2MOCHICALL：担当は総数で1人300件まで（超えた分は未割り振りへ。戻せる） / 2026-11-30ps3 PS管理：控えをすぐ返し、SF は後ろで読み直す / 2026-11-30ps2 PS管理：見積送付→受注・一覧の項目（提案プラン・見積送付・ネオステ・サーカス・SFステージ・ネクストアクション） / 2026-11-30lv13 MOCHICALL アポ施策①③：「担当者が不在」で受付から聞けた「いる時間」（午前・昼・午後・夕方）を押すだけで記録して次へ・その時間に掛け直し（聞けずは今までの1）、レポートに「不在でいる時間を聞けた」割合。担当者と話せて時刻を選ばないときの既定（また話す・資料＝2営業日後の話せた時間帯／「時期が合わない」「今は必要ない」＝検討時期の前月か90日後に休ませて再開）。受付ブロックは終わりのまま / 2026-11-30d9 自動の割り振りを 9:00 に /2026-11-30kocs kinXs：キックオフの予定を受注者ではなく CS 担当のカレンダーから読む（予定があるのに「キックオフ未設定」に出ていた） / 2026-11-30rd kinXs：いまどこ？の道のりの色をホームの担当企業の箱にそろえる / 2026-11-30sk スキルの表に kinXs のタスクの完了・期日・会社の議事録を足す / 2026-11-30tk kinXs：タスクを軽く（控えをすぐ出す・期日や状態は先に画面を変える） / 2026-11-30ins SHOBO ダッシュボードのインサイドの数を記録ベースに（コール数＝MOCHICALL・Bales の記録・割合は記録どうしで・Zoom の発信は記録率だけ） / 2026-11-30cs ユーザーフォローの要約に CS 用の型（要件整理・進捗・質問・回答・スケジュール・依頼・弊社対応・NA） / 2026-11-30vh kinXs：会社の詳しい画面の要望・問い合わせを一旦隠す / 2026-11-30ev kinXs：追加商談の商品（オリジナルイベントなど）も SFの商談の商品に出す / 2026-11-30lerr MOCHICALL SF のリードの項目に書けなかったとき、理由を知らせに出し「SF に書き直す」で書き直せるように（SF の断りの文を読める形に） / 2026-11-30cut3MOCHICALL 使われていない3つを削除（キー操作ボタン・いる時間のボタン・部署をまたいだ記録タブ） /2026-11-30fucm MOCHICALL 追いかけ（期限切れ・まだ追いかけていない）にキャリミキの架電を出さない / 2026-11-30slim MOCHICALL の見た目を引き算（次回は中央1か所・SF の ID を出さない・SF の活動を1行に・BALES と SF の同じ架電を1件に） / 2026-11-30dup MOCHICALL SF の立ち上げが重複ルールで止められたら、MOCHICA の取引先・責任者を決めて（無ければ先に作って）そこへコンバート・止められた理由を日本語で／2026-11-30pskinXs に PS 管理（SF の DOC 商談のうち社内代理店_ のもの：段・担当・PS 担当・月ごと・一覧） / 2026-11-30rep MOCHICALL レポートに担当者接続率・接続からのアポ率（％）、架電の一覧に飛ばした会社／2026-11-30fs45 MOCHICALL 担当 FS が齊藤さんのアポは45分（予定・知らせ・空きの判定）／2026-11-30csv SHOBO 顧客リストに CSV の取り込み（SF の取引先ID か会社名で SF の一覧と突き合わせ・CSV にあって SF に無い／有効なのに CSV に無い会社を出す）／2026-11-30tr MOCHICALL 過去の架電履歴で同じ架電が kinbot と Zoom の2行に出ていたのを1行に・別のリストの記録にも録音・文字起こし・文字起こしを Zoom の API からも読む（空の JSON を文字で出さない・同じ人の続きを1行に）／2026-11-30bm リスト管理の表示を軽く（件数・表の答えをサーバーに控えてすぐ返し、古ければ裏で数え直す・割り振りや取り込みで控えを捨てる・画面の読み込みを同時に）／2026-11-30fu MOCHICALL 追いかけ（期限切れは緊急で音と赤・1週間以内は赤字で知らせ、上の「追いかけ」から先に開ける）・履歴に MO 事業部／DOC 事業部の札・SF の立ち上げでリードの姓名をアポの採用担当者に直して取引先責任者にし、商談の顧客の現状の前にアポの申請文を足す／2026-11-30c30MOCHICALL ヒアリングの接触人数を30人以下でも警告なしで入れられるように / 2026-11-30sh4 出勤管理：出勤にして時間が空なら保存しない / 2026-11-30sh3 シフト提出：時間の読み取りを広げ、読めない日があれば提出させない / 2026-11-30gl MOCHICA の設定から Google 連携を押すと枠の中で Google の画面が開けずエラーになっていたのを、別のタブで開くように（インターン生がつなげなかった）／2026-11-30sh2出勤管理：時間を入れ直したら欠席のチェックを外す / 2026-11-30sh 出勤管理：保存の失敗を知らせる・入ったか確かめる・時間を変えたら出勤のチェックを付ける / 2026-11-30lfill MOCHICALL SF の立ち上げ前に、リードの会社名・電話・Webサイト・都道府県の空欄を MOCHICALL にある値で自動で埋める／2026-11-30apointMOCHICALL だけの人（インターン）にもサイドバーの「アポイント」を出す（自分が取ったアポだけ）／2026-11-30fscMOCHICALL アポのヒアリングの担当者・メールを SF のリードに書き戻す（SF と違えば知らせる）・アポイント画面で担当 FS を変える／2026-11-30am MOCHICALL アポ後の先方への確定メール（DOC 準拠の文面・当日の Zoom URL 入り）を担当 FS の Gmail に下書きで作る／2026-11-30tpl MOCHICALL：CSV から足すに取り込みテンプレート（CSV）のダウンロード ／2026-11-30hold300 MOCHICALL：手持ちを1人300件までに（今日かけるリストを作るとき、超えた分は担当そのままで手持ちの外）／2026-11-30fill MOCHICALL リードのデータ充足率（切り口ごと・未確認を0に）・架電画面で足りない情報を最大2問・埋める作業の一覧 /2026-11-30h3 MOCHICALL 個人の保有リストを300件までに（ナーチャリングの引き継ぎに上限・超えた分を外す） /2026-11-30cv SHOBO 顧客リストに今の有効ユーザー（過去利用ユーザー − 解約・更新を過ぎた会社）のカードと状態の列 / 2026-11-30cu SHOBO サイドバーに顧客リスト（MOCHICA を使っている会社＝SF の取引先が「ユーザー」の一覧・次の更新日・直近の受注） / 2026-11-30mq MOCHICALL MQL を8つの定義に・段3「かけられる」の外す条件を切り口タブで選べる・流れの段1〜3を1枚ずつ・段で見るの温度とステージを MQL 適合リストで分ける / 2026-11-30na MOCHICALL BALES のナーチャリングを全件 SHOBO のリストへ（/mcnurture.html）・手持ち上限300 /2026-11-30ci MOCHICALL かけられるリストのうち MOCHICALL に無い行を保管のリストへ入れる（段で見る・管理者だけ） / 2026-11-30cw MOCHICALL 切り口に足りない情報（都道府県・業種・業界・競合 ATS・公式 LINE・採用の情報）を AI なしの Web 検索と公式サイトの読み取りで埋める（すべてのかけるリスト・管理者が始める） ／ 2026-11-30int MOCHICALL インテントを SHOBO の中で作る（ASUMO の実装を移植・ASUMO の URL は使わない。採用ページを1社月1回読んで前回比で点を付ける） / 2026-11-30tm SHOBOダッシュボード 事業に THE MODEL タブ（部門別 KPI 実績・レベニューモデルの図・売上の内訳の推移） / 2026-11-30cl MOCHICALL 段で見るに「かけられるリスト」（MQL を満たしアプローチの条件にも当てはまる統合リード）・温度とステージをそれで分ける / 2026-11-30gr MOCHICALL 切り口で作ったリードのまとまりをグループにし、段で見るに出してグループごとに割り振る / 2026-11-30spd SHOBOダッシュボード・インサイドの数を控えから即表示（期限切れは裏で作り直して差しかえ・圧縮・DB に控え）・レポートの読み込みを並列に / 2026-11-30rpt MOCHICALL レポートを個人の架電の事実の一覧に・数字タブを消す・架電分析をインサイドにまとめる / 2026-11-30fzMOCHICALL 流れの帯を総合リード→かけられるリスト起点に ／ 2026-11-30ind MOCHICALL 切り口で見るに業界・業種 ／2026-11-30fy MOCHICALL 切り口タブの共有メモリ不足を直す（集計は並列なし・一覧は先に絞る） ／ 2026-11-30fx MOCHICALL 流れの「ここで落ちた」・段の定義・リード一覧の列を選ぶ ／2026-11-29rec MOCHICALL 過去の架電の録音と文字起こし/ 2026-11-29zm 実績の枠別アポ率タブを消す / 2026-11-29zl 実績グラフの率の見出しを数字にそろえる / 2026-11-29zk 実績のグラフを日付の期間で選べるように（既定は今日〜今日） / 2026-11-29zj 実績のグラフを1つの表の横棒に / 2026-11-29zi 実績の上にグラフ（各メンバー コール・接触・アポの棒と3つの率） / 2026-11-29zh 実績のリスト別・リードソース別タブを消す / 2026-11-29zg かける画面の新規・過去失注タブをリスト管理と同じ種類でまとめる / 2026-11-29zf かける画面のタブを 全てのリード・今日かける・新規リスト・過去失注リスト に / 2026-11-29ze リサイクル2週間の移動は対象外を除く・入れる / 2026-11-29zd リサイクル2週間はメンバーに残し、たったら未割り当てへ・復活でSFもNEW / 2026-11-29zc セールスのカードに出勤の表示を出さない / 2026-11-29zb インサイドへ10:00自動割り振り・18:30自動で戻す・途中で抜けたら分け直し / 2026-11-29za 戻すリストの設定を種類（未分類リストなど）で選ぶ / 2026-11-29z 未割り当てに戻すリストを設定で固定 / 2026-11-29y 未割り当てに戻すリストを選ぶ画面 / 2026-11-29x 未割り当てに戻すボタンを分けるボタンの隣へ（カードのボタンは外す） / 2026-11-29w メンバー別カードに未割り当てにするボタン / 2026-11-29rel MOCHICALL リリース：リードの流れ7段（段4 ICP 該当・段5 ICP スコア・段6 アポ獲得条件を管理者が直せる・今日の100件の枠に組み込み・絞った集合をインサイドに配る）。／2026-11-29xd MOCHICALL 足りないデータの取り込み（失注の次回アクション日・採用イベント・リスケ・公式 LINE・ASUMO のインテント・予算検討時期・SF の採用人数／前回の結果）と、切り口で見るタブの SF 一括立ち上げ（試し・要確認の業種・実行・止める）。／2026-11-29v kincall メンバー別に当日の勤怠、未割り当てを出勤メンバーに均等に分ける・未割り当てに戻す（ジャッジは残す）。／2026-11-29u kincall メンバーのページに今日かける・ナーチャリング・リサイクルのカード。／2026-11-29t kincall メンバー別のカードにナーチャリングの数（今週かける予定も）。／2026-11-29s メンバー別のアポ率を実績から（前の版で反映されていなかった分）。／2026-11-29r メンバー別のアポ率を、その人がかけた実績から。／2026-11-29q 記録：田中さんのリスト51本を未割り当てに。／2026-11-29p kincall メンバー別に「未割り当て」。今週復活のリストの持ち主は既定で未割り当て。／2026-11-29o リスト別・メンバー別の分母を「かける＋リサイクル」に（アーカイブ・対象外・Qualified を入れない）。中の箱もかける・リサイクルだけ。／2026-11-29n kincall メンバー別のカードを押すと、その人のリスト別（新規リスト・過去失注リスト）が出る。／2026-11-29m メンバー別：メールと名前の両方の持ち主をまとめて数える。／2026-11-29l kincall リスト管理に「メンバー別」（セールス・インサイド）。／2026-11-29k リスト管理：すべてのリストの隣に内訳（かける・リサイクル・アーカイブ・Qualified・対象外）を並べる。／2026-11-29j リスト別：インターン向け・ベールズ・激熱・コールドは新卒、ディーラー・販売・接客・ホテル・観光・不動産は検証。／2026-11-29i リスト別：MO失注・MO解約・MOユーザーもクロスの失注ありは過去失注へ、MO失注リストは新規リスト扱い。／2026-11-29h リスト別を「新規リスト」と「過去失注リスト」の2つに分ける。／2026-11-29g リスト別のカードを「残 かける / 全件」に。／2026-11-29f kincall リスト別：未分類リストのうちクロスの失注が1回でもあるリードは過去失注リストへ。／2026-11-29e リスト別のカードに注釈の文字が出ていたのを直す。／2026-11-29d リスト別のカードはアポ率だけを少し大きく。／2026-11-29c kincall リスト別のカードに、リスト数のかわりにコール数・アポ率（直近3か月）。／2026-11-29b kinbot のコネクタ（/mcp）にも MOCHICALL の分析の道具（mochicall_）を足す。／2026-11-29a SHOBO のコネクタ（/shobo/mcp）：MOCHICA の商談・Bales・MOCHICALL のレポートと記録。設定の外部連携に URL。／2026-11-28q kincall 「リスト管理」「リスト登録」のタブ。リスト登録で、リストを作る・種類に分ける・新規か過去失注かを分ける。／2026-11-28p kincall リスト管理のメンバー別／グループ別の切り替えを出さない。／2026-11-28o kincall リスト別のカードを押すと、その種類のページで内訳（ステージ別）が並ぶ。／2026-11-28n kincall リスト別のカードの中にステージ別件数を表示。／2026-11-28m kincall リスト別のカードを押すと、その種類のリストのステージ別件数（かける・リサイクル・アーカイブ・Qualified・対象外）が開く。／2026-11-28l 記録のみ（空の未分類リスト26本を削除）。／2026-11-28k kincall 「その他リスト」「【ナーチャリング】」のリストを自動で作らない。／2026-11-28j リスト別：半角カナ・全角英字の名前も同じ種類に。／2026-11-28i kincall リスト管理：ステージ別を「内訳」に、「リスト別」（新卒・フロッグ・LINE・クロス・メルマガ・検証・MO失注・MOユーザー・MO解約・過去失注・未分類）を追加。／2026-11-28h kincall リスト管理のリサイクル・ナーチャリング・ソース・過去リストの切り替えをいったん非表示。／2026-11-28g kincall ステージ別から「未割り当て」の箱をはずす（未割り当てのリードはそれぞれのステージの箱に入っている）。／2026-11-28f ステージ別：アプローチ禁止を先に対象外へ（Qualified・アーカイブの数と一覧を合わせる）。／2026-11-28e kincall ステージ別：その他をやめて Qualified の箱（Qualified・コンバート）、残りは対象外・アーカイブ・かける・リサイクルのどれかに。箱の数と一覧を同じ id で合わせる。／2026-11-28d kincall リスト管理は「全体」と「ステージ別」だけにする（ほかはいったん非表示）。／2026-11-28c kincall すべてのリストに共有のアーカイブ・リサイクルのリストも足す（ステージ別の合計と一致）。／2026-11-28b kincall ステージ別の合計が「すべてのリスト」と合うように（同じ母数・1件1箱・その他の箱）。／2026-11-28a kincall リスト管理のナーチャリング・過去リスト・過去の失注の段をいったん非表示。／2026-11-27ze kinXs 企業の窓の「段階を手で決める」も〇〇済み表記に。／2026-11-27zd kinXs 会社カードの段階の札を「入る条件の〇〇済み」表記に。／2026-11-27zc 資料トラッキングに zip・画像・テキスト・動画・音声も登録できるように（25MBまで・中身も確認・動画は少しずつ配信）。／2026-11-27zb kinXs 対応ステータスの箱を「まだ終わっていないこと」で区分（8つ・入る条件と次のアクション・要確認のうち〇社・掲載利用中は緑）。／2026-11-27kcday kincall: hide same-day follow-up and excluded organizations / 2026-11-27fw MOCHICALL：福井さんが取ったアポだけ、担当 FS を餌取チーム・齊藤チームからランダムに（その時間に FS が空いているチームだけでくじ。日程の候補は両チームの空きを出す）／2026-11-27za kincall リスト編集に「履歴を白紙にする」（記録は残す）。／2026-11-27z 今週復活：SFの履歴だけのリードも履歴数を0に。／2026-11-27y kincall 今週復活は A も含めて最終架電日・最終ステータス・最終フェーズ・履歴を白紙に。／2026-11-27x kincall 今週復活は田中さん所有の「今週復活」リストにまとめる。／2026-11-27w kincall リスト編集に「SFと紐づける」ボタン。／2026-11-27v SFレポートの分割取得：1日で2000行を超える日は、その日の中をIDの列で半分ずつに分ける。／2026-11-27u SFレポートの分割取得を「作成日の範囲」で分ける方式に（抜けが出ないように）。／2026-11-27t SFレポートの分割取得で、元のレポートの設定（クロス条件など）を引き継ぎ、合計件数と照らし合わせる。／2026-11-27book MOCHICALL：架電画面に「日程調整を送る」。FS のカレンダーの空き（明日から2週間・平日10〜18時・お昼を除く・1時間）を出す URL を本人の Gmail で送り（URL だけ作ってコピーも）、お客様が時間を選ぶと送った人のアポとして記録して、電話のアポと同じく担当 FS・予定・知らせ・SF の立ち上げまで。開かれた・予約されたを Chat で知らせる／2026-11-27move MOCHICALL：会社の検索をその商材のリードすべて（かけ終わった会社も）から。ほかの人のリードは移行申請→持ち主が許可で移る、自分のリードは渡す→受け取る人が許可で移る／2026-11-27fv MOCHICALL：メンバー管理のチームに「ランダム」と入れた人は、どのチームにも属さない扱いに（IS はチームを問わず空いている FS から、FS はどのチームのアポも代わりとして受ける）／2026-11-27fu MOCHICALL：リスト管理のメンバーの画面に「追いかけリスト」（BALES の次回アクション・MOCHICALL で決めた掛け直しが残っている会社）。BALES の次回アクションは本人の手持ちに入れ、予定日が来たら今日かけるリストに必ず入れて、その時刻から「かける」に出す（明日の朝から）／2026-11-27s レポートから kincall のリストを作るとき、何千行でも送れるように。／2026-11-27r SFレポートの分割取得：まとめ形式も明細の表として実行、ID18のテキスト列でも区切る。／2026-11-27q SFレポートの2000行の上限を、何回かに分けて取って全部つなげる。／2026-11-27p kincall 今週復活を実際に復活（架電状態を空白・ステージNEW、B・Cは前の履歴を隠す、復活後にまたリサイクルならアーカイブ）。／2026-11-27o kincall ステージ別の件数に内訳（どのカードにも入らないステージ・アプローチ禁止）を足す。／2026-11-27n kincall 協同組合・病院・市役所を対象外に。今週復活をすぐ判定する口（管理者）。／2026-11-27m kincall リサイクル・新規に「今週復活」のカード（AIが週1回判定）。／2026-11-27l kincall リサイクル・新規をA/B/Cのカードに分ける。／2026-11-27k kincall リサイクルのリードにA/B/Cのランク（列と絞り込み）。／2026-11-27j kincall リスト編集の表に「最終活動コメント」の列（絞り込みつき）。／2026-11-27i kincall ステージ別のリサイクル・未割り当てを1枚にまとめ、押すと新規／過去失注の内訳が開く。／2026-11-27h kincall リスト編集の表に「最終架電日」の列。／2026-11-27g kincall 未割り当ての失注4回以上を、ステージ別の「対象外」に入れた。／2026-11-27f kincall リスト管理：全体の段の種類のカード（全リスト・新規・過去・その他・リサイクル・アーカイブ・コールド・対象外）をいったん隠し、未割り当ての3枚をステージ別へ。／2026-11-27e kincall 未割り当て（100〜500名）を失注の回数で「新規・過去失注・対象外」に分けた。／2026-11-27d kincall リスト管理の「その他」に「未割り当て（100〜500名）」（未割り当てのリストの、かけるステージ・従業員数100〜500）。／2026-11-27ban2 MOCHICALL：架電結果に「アプローチ禁止」「窓口一本化」（お断りと同じく終わり）。「禁止申請」ボタンを会社名の横から、この2つを選んだときの架電結果の下へ（窓口一本化はフォームの種類を合わせて開く）／2026-11-27c kinXs 企業の請求・納品に「請求書の着日指定（必要／不要）」とメモ。／2026-11-27b 拡張機能 2.2.35：DOC の AI のデモ画面（bv-interview-agent-dev）でも2段階認証の確認コードを自動で入れる。／2026-11-27rel MOCHICALL 本番リリース（MQL・アポ確率と優先度の廃止・リスト管理の5段と切り口タブ・かけるの状態を SHOWIN へ）／2026-11-27rdy MOCHICALL：インサイドの「かける」の状態と名簿とメールを SHOWIN のリスト管理（メンバー別の右上「かけるの状態」）から開けるように。状態の数え方を「かける」と同じに（今日かけるリストの残り・手持ち300件・検討時期待ち・BALES の所有者がほかの人の会社を外す）。／2026-11-27tier MOCHICALL：リスト管理を5段に（生リード＝取り込み1回1枚・リードソース名を画面で変えられる／統合リード＝会社名・電話の末尾10けたで1件に／温度とステージは合計を統合リードとそろえる／メンバー別はそのまま）。タブ「切り口で見る」：18の切り口の件数とアポ率（押すと含む・除く、AND/OR）、今かける理由（検討時期の当月）、管理者どうしで共有する保存した絞り込み（まだデータの無い切り口は「まだ無い／一部だけ」）／2026-11-27apo MOCHICALL：アポ確率の予測（架電の記録と SF のコンバートの数から毎晩3時台に学び直し、リード1件ずつに「次にかけたときにアポになる確率」と「何で上がった・下がったか」の上位3つ。予測の帯ごとの実際のアポ率で当たり具合を確かめ、管理者が /api/mccall/apo/model で見られる）。「優先度」をやめ、「かける」の並び・今日の100件の各枠の中の並び・リスト管理の表（列と並べ替え）をアポ確率に／2026-11-27mql MOCHICALL：「かける」に出す条件（MQL）を手持ち300件・今日の100件の選び方にも効かせる（外れた会社は消さず担当もそのまま・理由は /api/mccall/mql/out）。SF 立ち上げの試しを架電画面の「SF にリードを作る」と同じ作りに（業種必須・コンバート済みには結びつけない）／2026-11-27callback MOCHICALL：相手指定の再架電をシフトに合わせて引き継ぎ、期限内発信率を表示。／2026-11-27watch MOCHICALL：止まる前の見張り（「かける」が空になった人・SF に書けていない記録・代理アカウントと運用者の SF のつなぎ・1時間17コールを大きく割った時台を管理者に Chat で。同じ知らせは1時間に1回）と、毎週月曜8:30の先週のまとめ（人別・チーム別、レポートと同じ数え方）。使われない機能を数える仕組み（API・画面のボタン）と管理者の一覧 /api/mccall/usage（何も消さない）／2026-11-27a kincall 従業員数の取得：Gemini の Web 検索に進む前に確かめる（Brave が枠切れのときは知らせる）。／2026-11-26zf Brave検索を1秒に1回ずつ順番に（同時に投げて断られ、従業員数で Brave が0件になっていた）。／2026-11-26ze kincall 従業員数の自動取得：Web（Gemini検索）は最後の1周だけ（まずSF・gBiz・公式サイト・Braveで回す）。／2026-11-26zd kincall ステージ別に「対象外」（かける・リサイクルのうち従業員数が空白・-・99以下・501以上）をアーカイブの隣に。／2026-11-26zc kincall すべてのリストのカードは、入っているリードの全件数（残りではなく）。／2026-11-26zb kincall ステージ別の件数を、開いたときの一覧と同じ数え方に（アプローチ禁止を除く）。／2026-11-26za kincall リスト管理に「ステージ別」（かける・リサイクル・アーカイブ、すべてのリストから）。／2026-11-26z kinXs DOC受注社数をNBの管理表とそろえる（札なしはDOCにしない・受注日なしも数える・グループ会社は親の受注日）。／2026-11-26y kinXs グループ会社（親の会社）：商品・札・企業ID・SFの取引先は親のものを使い、社数は1社として数える。／2026-11-26x kinXs エントリー・スタンダード・ライトのプランは【DOC】付きの商品だけ空間（DOC）に。／2026-11-26w kinXs 解約の数をホームとフェーズ別でそろえる（解約済みのDOCの会社・アーカイブしていても）。／2026-11-26v 重さの見張り（/api/debug/slow）：決まった時間に動く処理の長さとサーバーの止まりを測る。／2026-11-26u kinXs oVice だけの会社はDOCに数えない。ホームの解約は「DOC解約社数（積み上げ）」と表示。／2026-11-26t kinXs 企業モーダルの上にも会社の札（直販・掲載先・初期あり／なし・納品前）。／2026-11-26sfl MOCHICALL：アポを記録した30分後に SF の商談を自動で立ち上げる（所有者は担当 FS、主キャンペーンソースはインターン生ならインターンアルバイト＋インターン生、社員なら BDRアウトバウンド）。アポイントの画面に立ち上げの様子と「立ち上げる」ボタン ／ 2026-11-26rpwho MOCHICALL：レポート（全員）で管理者が「人：全員／1人」を切り替えて、全員の数字と個人の数字を見られる（1人のときは日ごと・時間ごとはその人の日ごと） ／ 2026-11-26cxpin MOCHICALL：本人が持っているコネクト情報獲得のリードは、ナーチャリングとして今日かけるリストに必ず入れ、毎日の選び直しで入れ替えない ／ 2026-11-26skinXs 担当企業の会社カードの札を段階の選択に（選ぶとその段階に・自動に戻せる）。／2026-11-26r kinXs 掲載・利用中は掲載先一覧にURLがある会社だけ。URLなしは2か月以内に接点があればオンボーディング中、なければ要確認。／2026-11-26q kinXs 企業モーダルで段階を変えたら、うしろの担当企業の画面・ホーム・一覧もすぐ読み直す。／2026-11-26p kinXs 道のりの段を押すと「この段階にする」で段階を戻せる。／2026-11-26o kinXs 掲載一覧で掲載先のURLを入れたら掲載・利用中へ（URLなしの掲載先があっても・手で決めた段階があっても）。／2026-11-26n kinXs 段階を手で決める（下げられる・自動に戻せる）。活動記録の「これまでのサマリ」を外した。／2026-11-26m kinXs 担当企業の大きな画面：段階のカードに定義を出さない（カーソルで出す）。／2026-11-26l kinXs 段階「掲載スケジュール確定」を「オンボーディング中」に（掲載予定日あり＋2か月以内に接点）。予定日を過ぎて未掲載は要確認。／2026-11-26k kinXs 動きを軽く：一覧（users）も1分の覚えを使う・保存後の読み直しを1回にまとめる。検索は変換中に描き直さない。／2026-11-26j kinXs 段階：キックオフ実施済のあとに「利用スケジュール確定」（納品の予定月が決まった）、前の利用スケジュール確定は「掲載スケジュール確定」に名前を変えた。／2026-11-26blk MOCHICALL：受付ブロックにした会社を、お断りと同じく終わりにする（今日の分に残って「かける」にまた出ていた・BALES で受付ブロックになった会社に自動の掛け直しが入っていた。人が掛け直しの時刻を選んだときだけ残す） ／ 2026-11-26ikinXs 企業モーダルで保存したら、ホームの段階の数もすぐ数え直す（ページを更新しなくてよい）。／2026-11-26h kinXs 道のりのキックオフ設定は「この日で設定する」（先の日なら設定済・今日までなら実施済）。保存したらホームの段階もすぐ描き直す。／2026-11-26tl MOCHICALL：レポートに「1日のタイムライン」（PC時間分析レポートと同じ見方。「かける→記録」「間隔 2分以内・超え」「休憩」「飛ばした」を時刻の帯で並べ、担当者と話せた▼・アポ★の印。管理者は全員を1人1行、名前を押すとその人の中身ごとの行） ／ 2026-11-26junk MOCHICALL：「テスト山田」「ロープレ練習」など会社名ではないリードを、リスト管理の一覧で確かめて消せるように（取り込み直しても入らない。架電の記録・SF・BALES は残す） ／ 2026-11-26apol MOCHICALL：サイドバーの「アポイント」に、MOCHICALL で取ったアポの一覧（これから・終わった、獲得者・担当 FS・リスト、予定を直す）を出す（準備中を外した） ／ 2026-11-26rr MOCHICALL：企業調査で「調べられませんでした」になった会社を、1日たったら調べ直す（11/20 より前の Gemini の残高切れのまま残っていた。いまの調べは AI なしの無料の検索） ／ 2026-11-26sfopp MOCHICALL：コンバート済みのリードの架電の記録を SF に書くとき、コンバート先の商談の入力規則（SS02 なのに初回商談対応者が空など）で断られたら、取引先に付け替えて残す ／ 2026-11-26apoev MOCHICALL：アポの予定をあとから直せる（これまでのアポの記録の「予定を直す」で、予定名・日時・本文を直すと、アポ獲得者と担当 FS の両方のカレンダーを書き換え、日時を変えたら FS に知らせる） ／ 2026-11-26ban MOCHICALL：会社名の横に「禁止申請」。全社のアプローチ禁止企業/メール配信停止登録フォームに、会社・担当者・電話・自分の名前などを入れて、その場で送信できる（案件共有と同じく本人の Google のログインで送る） ／ 2026-11-26g 設定画面の崩れを直す（ロゴボタンと一緒に消えた header の閉じタグを戻す）。／2026-11-26f 設定画面の「ロゴのダウンロード」ボタンを外した。／2026-11-26own2 MOCHICALL：「かける」に出す直前に、BALES の所有者（管理者が割り振った担当があればそちら）がほかの人の会社を外す（掛け直し・リストを選んだときの担当なしのリードも） ／ 2026-11-26ownMOCHICALL：今日かけるリストの300件の補充で、BALES の所有者がほかの人の会社（未割り振りにした過去失注を含む）を配らない。すでに配った分は戻して今日の分を作り直す ／ 2026-11-26calMOCHICALL：掛け直しの時刻の候補（明日の午前・来週など）を出すところでも、カレンダーから好きな日時を選べるように（欄を押すとカレンダーが開く） ／2026-11-26tv MOCHICALL：今日かけるリストの作り方の版を上げ、朝に前の作り方（過去失注の枠＋アポ率の高い順）で作った分を、選び方（コールド育成など）に合わせて作り直す ／ 2026-11-26e kinXs 次回アクションの自動読み取りを、起動しなおしても1時間に1回だけに（AIの呼びすぎを止める）。／2026-11-26d kinXs 初期費用なしの会社は検収書不要（検収書回収待ちにしない・催促を出さない）、納品メールを送ったら納品済みへ自動で進む。／2026-11-26wh MOCHICALL：ひと目での検討時期の根拠を、商談メモの項目ごとに読む（商談日程・連絡先・担当者名の項目は拾わない。長い文は当たった言葉のまわりを出す） ／ 2026-11-26c kinXs メール・議事録から利用スケジュール（利用開始の予定日）を読み取る。／2026-11-26b kinXs 段階に「利用スケジュール確定」（利用開始の予定日を入れた会社。要確認にしない）。／2026-11-26help MOCHICALL：「困った」ボタンを MOCHICALL だけのインターン生も送れるように（送り先を /api/mccall/help に。前は /api/dev-notes で 403） ／ 2026-11-26talk MOCHICALL：トークの段階を「受付／採用担当者（ヒヤリング）／採用担当者（アポ取り）」に改名（前の見出しのトークもそのまま読める） ／ 2026-11-26bw MOCHICALL：ヒアリングに ㉖予算検討時期（任意・1月〜12月／未定）を足した ／ 2026-11-26need MOCHICALL：ひと目での採用ニーズを失注理由と採用の数字だけに ／ 2026-11-26pace MOCHICALL：1時間17コール・間隔2分以内の見張りとレポート ／ 2026-11-26freq MOCHICALL：架電画面に架電回数と頻度 ／ 2026-11-26hold MOCHICALL：今日かけるリストを「手持ち300件（未割り振り・SF リードから補充）から、全力でアポ／バランス／コールド育成の割合で100件」に。選び方は管理者がリスト管理のメンバーのカードで決める ／ 2026-11-26mw MOCHICALL：今週は移行期間。昨日の引き継ぎのうちコネクト情報獲得・ジャッジ以外を元に戻せるように（/api/mccall/nurture-handover/revert）、週末の引き継ぎはコネクト情報獲得・ジャッジだけ ／ 2026-11-26akincall 担当者（相手の人）にこちらの社員名が入っていた行を、SFのリードの氏名に直す（取り込みのたびにも直す）。／2026-11-25zn kincall リスト編集：表は最初の500件だけ描いて「さらに表示」（数万件で固まっていた）。／2026-11-25zm kincall リスト編集：たくさんのリストを開くとき、6本ずつ同時に読み込む（何本目まで読めたかも出す）。／2026-11-25zl kincall リスト管理：「すべてのリスト」カード（非表示・アーカイブ・リサイクルも入れたkincallのリストの全部）。／2026-11-25zk kinXs アチコチバース（年間）の更新月＝納品メールを送った月の1年後（手で決めた更新月はそのまま）。／2026-11-25zj kinXs 担当企業の大きな画面：段階7つを横一列に並べ直し（崩れを直した）。／2026-11-25zi kincall リスト管理のメンバーごとの「箱」を取りやめ（元の表示に戻した）。／2026-11-25zg 要確認の行の高さ（指定の強さを直す）。／2026-11-25zf 要確認の行は定義が入る高さを保つ。／2026-11-25ze 担当企業の流れの要確認に定義を書く。／2026-11-25left MOCHICALL：今日かけるリストの「残り」を、今日まだかけていない会社の数にした（かけたらすぐ減る。掛け直し待ちは別に数える）／2026-11-25zd ホームの担当企業：流れの行を枠の高さいっぱいに広げて余白をなくす。／2026-11-25zc kinXs ステージの名前を「済」の形に（キックオフ未設定・設定済・実施済・検収書回収済・納品メール回収済・要確認・掲載・利用中）。オンボーディング中はなくした。／2026-11-25sk MOCHICALL：レポートに「飛ばした」会社の数を出す（飛ばすを押した記録をサーバーに残す。同じ会社は1社） ／ 2026-11-25nh3 MOCHICALL：BALES のジャッジ・コネクト情報・営業フォロー・次回アクションのあるリードを、所有者の担当で MOCHICALL へ引き継ぐ（全部すぐ「かける」に出す）。過ぎた予定は最近過ぎた順、90日より前は予定なし扱い ／ 2026-11-25kc MOCHICALL：ヒアリングの ⑥採用対象で「高卒」を選べるように ／ 2026-11-25zbkinXs：予定名の頭の「Zoom」などを外して会社に議事録をつなぐ（Zoom【ユ/フォ】暁飯島工業 など）。／2026-11-25za kinXs ステージ：キックオフの実施日が入っていれば（今日以前）実施済みとしてすぐ次の段へ。／2026-11-25z ホームの担当企業の下の会社の一覧をなくす。／2026-11-25y kinXs ホームの担当企業：段・納品待ちを押すと会社の一覧をモーダルで。／2026-11-25x kinXs ホームの担当企業：上の3つの数字をやめ、今月・来月の納品待ちを見出しのとなりに。／2026-11-25w kinXs ホームのタスク：期日の札を押すとカレンダーで期日を変えられる。／2026-11-25v 担当企業の流れのキックオフ未設定・要確認を大きく・点滅。／2026-11-25u 要アクションが0社のときは1行だけにする。／2026-11-25t kinXs ホームを作りかえ（案C）：左にタスク（ぜんぶ・期限切れ・今日の数、要アクションを赤い枠で上に固定、タスクの一覧）、右に担当企業・これからの更新（月ごとに縦）・情報不足。／2026-11-25s kinXs 担当企業の流れの先頭を「受注」から「キックオフ未設定」に。／2026-11-25r kinXs：初期費用なしの会社は検収書回収を飛ばす（道のりは「不要（初期なし）」と薄く出す）。／2026-11-25q ステージの判定：10月より前の納品済みは納品メール済み、受注日が無くても先が済めば受注済み、送った日が分からないときは納品日から数える。／2026-11-25p kinXs ステージをそろえる：受注→キックオフ設定→キックオフ実施→検収書回収→納品メール回収→オンボーディング中→要確認（納品メールから2か月・掲載/利用が未確認）→掲載・利用中。担当企業の流れと企業モーダルの道のりの両方で同じ判定。／2026-11-25o kinXs 企業モーダル：議事録のタブをやめ、活動記録の「いまどこ？」の下に議事録・接触の記録・要望をまとめる。／2026-11-25fs MOCHICALL：問い合わせフォームの「送る」が止まったままになるのを直した（1回の上限2分・相手のページを読む処理に待ち時間の上限・送っている間は秒数を出す・確認画面の「検索」「再入力する」を押さない・所在国は「日本」を選ぶ） ／ 2026-11-25n 担当企業の枠の虫めがねのカーソルをやめる。／2026-11-25m kinXs ホームの担当企業から「担当企業へ ›」をなくす（余白で大きく開けるため）。／2026-11-25l 担当企業の大きなモーダルは、ホームの自分／全員と選んでいた数字から始める。／2026-11-25k kinXs ホーム：担当企業の枠の余白を押すと、担当企業の画面を大きくモーダルで出す。／2026-11-25j kinXs：VR だけの会社の企業IDは VR の URL の .aticoti の前（polus.aticoti.com → polus）。／2026-11-25sg MOCHICALL：メール・問い合わせフォームの名乗りを「株式会社ネオキャリアの福井です」の形に／送る人ごとの署名（自分の署名・名乗り）／問い合わせフォームは署名から会社名・電話を入れ、自動で決められない必須の欄（クイズなど）は画面で答えて送れる ／ 2026-11-25i MOCHICALL 検討時期待ち：SF の検討開始時期・架電で聞いた検討時期が2か月より先の会社は「かける」に出さない（情報が1年以上前ならかける。人と約束した掛け直しは出す）。リスト管理に「検討時期待ち」の絞り込み。／2026-11-25talkmap MOCHICALL：リスト管理に「リストとトークの対応」を足し、リストごとのトーク A/B/C に、ほかのリストのトークを写して差し替え・外しができるように／2026-11-25i 拡張機能 2.2.34：DOC の AI の管理画面「ユーザー管理」を開くと、一覧のメール・企業ID・権限を kinXs に送る。kinXs の企業情報「AIの管理者のログイン情報」に、その会社のユーザーのメールを出す（押すとコピー）。パスワードは管理画面にも出ないので出さない。／2026-11-25talkmap MOCHICALL：リスト管理に「リストとトークの対応」を足し、リストごとのトーク A/B/C に、ほかのリストのトークを写して差し替え・外しができるように";const BUILD_FEATURES = [
+const BUILD_TAG = "2026-12-25ind2 SHOBO：業種の見立て（mochica_industry_infer）を SHOBO の人ならだれでも使えるように（SHOBO_INFER_USERS をやめた。予算は残りで止まる・1本だけ。run の結果は reset で消せないようにした） / 2026-12-25bulk SHOBO メール一斉配信・フォーム営業（ASUMOから移植。送信は既定OFF） / 2026-12-25fill4MOCHICALL 充足4項目：同名の会社の見分け・マイナビを読む順番・夜の Web 調べ / 2026-12-25lt1 架電画面：取り込んだリストの印を会社名の右（直すの右）に【12/22東京会場 出展企業】の形で出す（餌取さん）／2026-12-25own MOCHICALL：持ち主を決めきれない番号を、かけたあとに架電画面で候補の社名を1タップして決める・法人番号の表をうちに要る法人だけにしぼる・手で組み立てるときは SF の取引先も根拠に・EDINET の親子会社（キーがあるときだけ・手で動かす） / 2026-12-24msonekinXs 情報不足：FSに頼む・CSが入力を1つの一覧に / 2026-12-24arwait kinXs 自動更新：受注したばかりの自動更新の会社を開始待ちに並べる / 2026-12-24kincsmenu kincs：メニューのDOC連携とPS管理を出さない / 2026-12-24arplantag kinXs：受注したばかりの会社にも「自動」「年間」の札を出す / 2026-12-24kincsrec kincs：メニューのレコーディングを出さない / 2026-12-24bookme2 MOCHICALL：自分の日程調整 URL に1か月先まで出す / 2026-12-24bookmeMOCHICALL：自分専用の日程調整 URL を作れるように /2026-12-24intro3 空間エディタ：「ようこそ」の画像を替えたときに「入室」のボタンも出せる / 2026-12-24intro2 空間エディタ：歯車から「ようこそ」の画面の画像・大きさ・文字を変えられる / 2026-12-24cssffix3 MOCHICA CS管理：更新商談を解約で閉じるときに、SF が新しいリードを自動で作らないようにする・できたリードをしまう・ダッシュボードの解約に重複を数えない / 2026-12-24cssffix2MOCHICA CS管理：SF の更新商談を閉じる前に、主担当（取引先責任者の役割）を付ける / 2026-12-24cssffix MOCHICA CS管理：SF の取引先・更新商談をまとめて直す入口（本人の名前で書く・値が変わっていたら飛ばす・回ごとに戻せる・管理者だけ） / 2026-12-24apomin MOCHICALL：アポ獲得のときに商談の長さ（30・45・60・90・120分）を選べるようにし、空き・予定・案内メールをその長さにそろえる / 2026-12-24cspeople CS管理：採用担当の交代（外れた・変わった・後任未確認）を記録、更新管理の表に印と絞り込み、CS担当を表から変更（福井さん） / 2026-12-24grppickMOCHICALL：架電画面のリストの欄で施策（グループ）を1つ選んでかけられる・リスト分析をグループごとに見る（福井さん） / 2026-12-24measaddsMOCHICALL 施策分析：追加・割り振りごとの数字をグループごとに / 2026-12-24renameplaceMOCHICALL：社名変更の書き換えで、病院名・店名（法人格なし）は変えない / 2026-12-24psrep2kinXs：PS管理の営業担当は、名前に付いた勤務のメモを外して入れる / 2026-12-24psrep kinXs：PS管理に営業担当の列（会社の Google のアドレス帳から名前で探して選ぶ・所属も出る） / 2026-12-24busyacct MOCHICALL：失注した会社が、SF の取引先の状態「商談進行中」のせいでかけるリストから外れ続けるのを直した / 2026-12-24renamefix MOCHICALL：裏付けの取れた社名変更だけを今の社名に直す（旧社名は残す・丸ごと戻せる） / 2026-12-24renameMOCHICALL：電話・メールが同じで社名の違う会社の社名変更を、国税庁の変更履歴で調べる（調べるだけ） / 2026-12-23docplan kinXs：【DOC】エントリー・スタンダード・ライトプランだけの計上の会社も、ユーザー一覧に取り込む / 2026-12-23apooff MOCHICALL：かけるリストの条件から「アポ獲得済み」「お断り」を外し、「商談の予定がある（今日以降の日付）」で外すように（福井さん） / 2026-12-23cshourCS管理：架電画面の日時（決まった日時・かけ直す日時・あとから直す欄）を、日付と時（1時間きざみ）だけで選ぶ形に（福井さん） / 2026-12-23cseditCS管理：架電の記録（日程確定・かけ直しの日時とメモ）をあとから直せる。SF の活動・かけ直しの予定も一緒に直る（福井さん） / 2026-12-23csgcal CS管理：架電の「かけ直す日時」を、記録した本人の Google カレンダーに入れる（記録し直すと置きかえ・取り消すと消す・福井さん） / 2026-12-23measfirst3MOCHICALL：前の日までに時刻を過ぎた約束は、施策の後ろに回す（福井さん） / 2026-12-23measfirst2 MOCHICALL：企業調査の済んでいない施策の会社も「かける」に出す（福井さん） / 2026-12-23measfirst MOCHICALL：施策（今日に入れたグループ）の会社を「かける」で先に出す（福井さん） / 2026-12-23waitdue kinXs：タスクに、待ちの期日（素材・お客さま確認・ブレインバース）をお客さまへの期日と分けて持てる（鶴川さん） / 2026-12-23tbhead kinXs：タスクの表の見出しの行を、下へ送っても上に残す（企業ごとのときは会社名も・鶴川さん） / 2026-12-23kxnote kinXs の開発メモ（要望・不具合）が入ったら、kinXs立ち上げチャットにも知らせる / 2026-12-23stpop kinXs：タスクの画面の下のほうの行でも、ステータスを選べるように（選ぶ窓が画面の外に出ていた・鶴川さん） / 2026-12-23kind1 kinXs：制作タスクの種別に SNS と 動画 を追加（鶴川さん） / 2026-12-23pln3 kincall：かける画面でメルマガリストを選ぶと、取り込んだリストごと（261216_DOCメルマガなど）に選べる・リスト管理のメルマガリストにも取り込んだリストごとのカード・追加予定を振り分け終えたらその種類のページへ / 2026-12-23pln2 kincall：追加予定のリストへ、ほかのリストにあるリードを引っ張れる（会社名・メール・電話・CSVで探す。次からは取り込みで入らなかった分も一覧に出る）・リサイクルも一緒に振り分けられる・従業員数は無料の情報で分からない分を、聞いてからネット検索で調べる / 2026-12-22memo5 MOCHICALL：架電メモの読み方・その3（LINE WORKS・「聞けていない」・「内定承諾人数:60%」・「問題はないが」を読まない）／2026-12-22recent30 MOCHICALL：かけるリストの「最近かけた」を90日から30日に（お断り・受付ブロック・使われていない番号は90日のまま） / 2026-12-22lfs1MOCHICALL：リスト管理の表で、どの列でも見出しから並べ替え・絞り込みができるように（文字・値・日付・数・空欄。所有者は今の担当で絞る。CSV と割り振るにも同じ条件が効く） / 2026-12-22memo4MOCHICALL：架電メモの読み方をさらに直した（困りごとの打ち消し・比べている言い方は読まない・移行率は歩留まり・「新卒に力を入れてなく」はほしい人にしない・「12月検討2月更新」は12月・型の「接触人数:80」を読み「面接接触」は読まない・「LINEを使っているか:」は答えにしない）／2026-12-22isd2 SHOBO ダッシュボードのインサイド：記録が少ない人に大きすぎる見込みを出さない・期間と人の選択を1つに・コール→接続→話の中身→アポの流れを上に1本・くわしい中身は5つのタブに1回ずつ（同じ数字の重なりをなくした） / 2026-12-22memo3MOCHICALL：架電メモの読み方を直した（公式LINEという言葉だけでは「LINEを使っている」にしない・「検討時期夏ごろ6月」も読む）・変えた値の一覧と項目ごとに戻す／2026-12-22why MOCHICALL：施策分析で、かけ終わり・入れ直しの前の架電とアポ、まとめた先でかけた分も数える・グループを入れる下見に、条件から外れた理由を出す / 2026-12-22own1MOCHICALL：会社の所有者を1つにする仕組み（正本 mc_owner・どこから書いてもそろえるトリガー・/api/mccall/owner-one で下見してから切り替え・undo で戻す） / 2026-12-22fairnoneMOCHICALL：担当を外して未割り振りに戻した会社が、毎朝の自動補充で配られるように（BALES の元の所有者で止めない） / 2026-12-22force14bMOCHICALL：管理者の例外に登録した会社すべてを直近14日で見る（もともと条件に合っていた会社も） / 2026-12-22lite0 SHOBO・MOCHICALL の AI を元のモデルに戻した（flash-lite で録音の要約が失敗したため） / 2026-12-22force14MOCHICALL：管理者の例外で入れた会社は、お断りでも今日のかけるリストに載せる（直近14日に動きがあった会社・受付での断り・禁止・アポ済みは外す） / 2026-12-22lite SHOBO・MOCHICALL の AI を、新しくて安い gemini-3.5-flash-lite に（DOC は変わらない） / 2026-12-22judgeMOCHICALL：リードを取り込まずに、かけるリストの条件のどれで落ちるかを1社ずつ調べる（読むだけ） / 2026-12-22sfgemMOCHICA：商談から SF の項目を埋める AI を、Claude から MOCHICA の契約の Gemini へ / 2026-12-22aiuse SHOBO：左の並びに「AI利用状況」（MOCHICA のキーの Gemini を、今月の額・機能ごと・日ごと・動いた記録で全部見る。管理者だけ） / 2026-12-22shkey SHOBO・MOCHICALL と、MOCHICA の担当の商談・通話の AI は、DOC のキーを使わない（MOCHICA の契約のキーだけ） / 2026-12-22relink1 MOCHICALL：11月初期に取り込んだ古いリードをリスト管理のいまの行につなぎ直せるようにした（管理者のコネクタ・下見つき・戻せる）・取り込んだリストへ会社を足せるようにした / 2026-12-22cap1 AI（Gemini）の月の上限 20,000円（来年1月から止める・節約は今日から・検索は無料の枠まで）。AI の使用量の画面で見る・変える / 2026-12-22dm MOCHICALL：1人あての Chat が 403 で届かない不具合（メールでなく番号・名前で1対1を探す）と、取引先が空のコンバート済みリードで SF の活動が書けない不具合を直す / 2026-12-22gt2 kinXs：Google ToDo で消したら kinXs のタスクも消す（元に戻せば戻る） / 2026-12-22smpl MOCHICALL：リスト管理のカードを件数だけにし、コール→アポ・コール→接続・接続→アポはカーソルを乗せると出す / 2026-12-22find1 MOCHICALL：会社の検索をリスト管理とそろえる（取り込んだだけの会社も探せて、開くとかけるリストに入る。全角・空白入りの会社名にも当たる） / 2026-12-22memoMOCHICALL：架電メモから会社の情報（検討時期・採用目標人数・採用ニーズ など）を最新に更新・左の最新のヒアリング情報をかける前でも直せる・過去のメモは17:00以降に1回だけまとめて更新／2026-12-22cb1 MOCHICALL：指定再架電を指定日に出勤している人へ割り振る（その時刻に勤務中→あとで勤務→その日の出勤者）・一覧から開かずにかけても約束を閉じる・時刻が来たら音と知らせ / 2026-12-22onb MOCHICALL：リスト管理・架電画面に BALES の所有者を出さない。所有者の列は MOCHICALL の担当→kinbot の割り振り（探してかけると同じ順）。BALES の所有者だけの会社を kinbot の担当へ書き写してから、判定でも BALES の所有者を見なくする道具（/api/mccall/owner-nobales・既定は下見） / 2026-12-22gt1kinXs：タスクを Google ToDo と両方向でそろえる（つなぐのは人ごと。次回アクション・自分のタスク・自分が対応者の制作タスク） / 2026-12-22pln1 kincall：リスト管理に「追加予定」の枠。取り込んだリストはまずそこに入り、だれに何件振り分けるかをそこで決めて追加する / 2026-12-22mr2 kincall：メルマガの返信で、グループの会社が同じアドレスを使っているところは外さず「確認が必要」に出す / 2026-12-22mr1 kincall：メルマガ（contact_doc）に返信があったところを、メールアドレス・会社のアドレス・会社名で見つけてメルマガのリストから外す。理由の一覧と「戻す」つき / 2026-12-22csph CS管理：更新管理から開く架電画面で、SF に無い電話番号（番号・だれの番号か・メモ）を足せる。足した番号は採用担当者のカードと「話した相手」に出て、押すとかけられる（全角・ハイフン・+81 の揺れをそろえ、同じ番号は二重に足さない） / 2026-12-22kc8 kincloud：フォルダのリンクは、あとからフォルダに入れた資料も同じリンクで見られる（出した資料はリンクからも消える） / 2026-12-22kc7 kincloud：プレビューの後ろの文字が透けないように背景を濃く / 2026-12-22kc6 kincloud：プレビューで、同じフォルダ・同じリンクの資料を全部切り替えて見られる・画像は画面に収める・閉じるボタンが上の帯に隠れないように / 2026-12-22kc5 kincall：かけるのリードを、決めた人たちに混ぜて均等に配り直す（ナーチャリング・ジャッジ・営業フォロー・コネクト情報は残す。控えから戻せる） / 2026-12-21se80 空間エディタ：上下の向きを、空間に「入室」してカメラができてから傾けるようにした / 2026-12-21se79 空間エディタ：場面を開いたときの上下の向き（見上げる・見下ろす）も決められる（ギア。本番は仕掛けでカメラを傾ける） / 2026-12-21se78 空間エディタ：ギアの「サイトマップの一覧に出さない」だけのチェックを外した（場面ごと非表示にまとめる） / 2026-12-21se77 空間エディタ：間取り図を PDF でダウンロード（階ごとに1ページ。画面の間取り図をそのまま写す） / 2026-12-21se76 空間エディタ：ギアから場面そのものを非表示にできる（移動ボタンを隠す・サイトマップから外す・ページを非公開に。戻せる） / 2026-12-21se75 空間エディタ：場面の名前の差し替えの仕掛けが、> の文字で WordPress に壊されて効かなくなっていたのを直した / 2026-12-21se74 空間エディタ：ギアから、場面をサイトマップの一覧に出さないようにできる（本番の仕掛けに書く。すぐ入る）・仕掛けを名前で絞って探す / 2026-12-21kc4 kincall：毎日20:00に、明日シフトが入っているインサイドへ未割り当てのかけるリードを自動で分ける（9:00 の割り振りは残す） / 2026-12-21hreuse MOCHICALL：採用人数・従業員数を、ほかの処理がもう読んだページ（掲載調べのマイナビ会社概要・ワンキャリア募集コース・インテントの記録）から埋め、マイナビを読み直さない・検索なしの道はワンキャリアを開かず（サイトポリシーで自動取得を禁止）、当たる地域の就職サイト・paiza を先に読む / 2026-12-21kx6 kinXs：主担当の印の名前（kx-main）が画面全体の枠と同じで、画面が緑一色・横のメニューが消えていたのを直した（kx-mainb に） / 2026-12-21kx5 kinXs：「主担当」の印が横いっぱいに伸びていたのを直した / 2026-12-21kx4 kinXs：先方の担当者に「主担当」を必ず1人選び、いちばん上に出す（シートの担当者も主担当） / 2026-12-21sfl MOCHICALL：コンバート済みの SF リードに結びついた会社の活動を、終わった商談ではなく同じ会社のコンバートしていないリードへ（無ければ作る）／MOCHICA CS管理：更新管理の検索欄で日本語を打つと文字が消えたり二重になったりしたのを直した（変換中は描き直さず、確定してから描き直す） / 2026-12-21face2 CS管理：採用担当者の顔の元になる録画を、題名の会社名に加えて SF の取引先 ID（会議に結びつけた取引先）でも当てる。／ 2026-12-21kc3 kincloud：zip のプレビューで中のファイルの一覧を出し、押すとその場で中身を見せる（CSV は表・PDF・画像・文字） / 2026-12-21face CS管理：会社の画面の「先方の人」を「採用担当者」にし、MiiTel の録画（Zoom）から切り抜いた先方の顔を並べる（AI は既定オフ・MCCS_FACE_AI=1）。同じ画面にその会社の MOCHICA のアカウント一覧。／ 2026-12-21kc2 kincloud：種類の印が空の資料を PDF と決めつけず、中身を見て表示（CSV は表・文字はそのまま・PDF はページ） / 2026-12-21neo MOCHICALL：架電画面の左の列に「ネオキャリアとの接点」（NEOEN の接点の回数・事業部・先方の人・社内で聞ける人・最近の接点・取引履歴）を出す / 2026-12-21kx3 kinXs：スプレッドシート・CSVの書き出しで、担当者を「苗字」「名前」の2列に分けた / 2026-12-21kx2 kinXs：先方の担当者の編集で、苗字と名前の欄を分けた（保存は「苗字 名前」。SF の姓・名にも分かれて入る） / 2026-12-21se73 空間エディタ：場面の名前の差し替えを全社の空間に置いた。あとから増えた空間も、名前を変えたときに自動で置く / 2026-12-21se72 空間エディタ：場面の名前の差し替えを、サイトマップの一覧にも効かせる / 2026-12-21se71 空間エディタ：場面の名前を変えたら、左上の名前の差し替え（仕掛け）の中の名前もそろえる / 2026-12-21se70 空間エディタ：空間の左上の場面の名前を、ページのタイトルに差し替える仕掛け（POST /api/space/scene-labels。ふだんは下書き） / 2026-12-21se69 空間エディタ：下書きで確かめる一時的な入口（probe-html）を消した / 2026-12-21se68 空間エディタ：場面の名前の差し替えができるかを下書きで確かめる一時的な入口（確かめたら消す） / 2026-12-21sk1 MOCHICALL：記録できない会社（アーカイブなど）にかけてしまったとき、知らせの帯と S キーから飛ばして次へ進める / 2026-12-21kx1kinXs：企業カードの札に、自動更新プランは「自動」、年間は「年間」と出す / 2026-12-21csrn MOCHICA CS管理：更新管理を中心に（開いたら更新管理・会社を押すと架電画面へ・更新架電・フォローのタブはやめた）・納品管理は月ごとの受注の一覧だけに / 2026-12-21se67空間エディタ：ギアから場面の名前（ページのタイトル）を変えられるようにした（ID・URLはそのまま。前の名前に戻せる） / 2026-12-21limp1 MOCHICALL：コネクタから元リード（生リード）を取り込み、かけるリストの判定→グループ→配るまで（mochicall_leads_import）／2026-12-21deal1MOCHICALL：姜さんを架電の管理者に・コネクタから配る／今日に入れる・止める／担当の付け替え／グループを足す／グループの会社の実績を読む・直す・足す（mochicall_groups・mochicall_deal・mochicall_log_write）／2026-12-21meas2 MOCHICALL 施策分析：前の期間とも比べる・グループを今日の分に入れる／止める／2026-12-21measgMOCHICALL 施策分析をグループ単位でも（配った記録の会社・配った日以降の架電）／2026-12-21meas MOCHICALL リスト管理：施策分析タブ（今かけさせている／いないリストを、そのほかのリストと比べる）／2026-12-21kc1 kincall：やめた人の「かける」リードを、割合を決めて残る人へ引きつぐ（/api/calls/hand-over。dry で数だけ）・インサイドの並びから菅原さんを外した / 2026-12-21mu1 外部連携に Musu（kinbot・kincall・kinXs の MCP の URL と、その人専用のベアラーキー（180日）を作る・無効にする） / 2026-12-21se65 空間エディタ：間取り図で選んだ線の両はしに丸いつまみ。ほかの場面のピンへドラッグするとつなぎ直す（そのはしへ向かうボタンの行き先が変わる） / 2026-12-21se64 空間エディタ：間取り図のピンは押しても3Dへ行かずプレビューだけ（3Dはボタンから）・移動のボタンを押すと行き先の場面までオレンジの線で結び、右で行き先を変えられる / 2026-12-21se63 空間エディタ：間取り図の線を押すと、そのつながりの移動のボタンの行き先を変えられる（一覧から・地図でピンを押して）・コンテンツの丸を押すと右に中身のプレビュー（2回で3D）・場面のカードに360°写真 / 2026-12-21se62 空間エディタ：間取り図にピンのタグ（すべて・画・モ・動・リ・移・3D。押すとその種類だけ）・丸の文字を 画/動/移/リ/モ に・移動のボタンも丸で出す / 2026-12-21se61 空間エディタ：間取り図のコンテンツの丸が重ならないように、同じ向きのものを少しずつずらす / 2026-12-21se60 空間エディタ：間取り図のブロックを同じ大きさのマス目に（場面はマスの真ん中・ドラッグでマスを入れかえ）・それぞれのコンテンツを向きどおりにピンで置く（押すと3Dで開いて選ぶ） / 2026-12-21se59 空間エディタ：部屋のブロックの名前で「ー」を消していた（リハビリコーナ）のを直した / 2026-12-21se58 空間エディタ：間取り図を自動で四角い部屋のブロックに分ける（ピンのすき間で縦横に切る・同じ名前のとなりはまとめる・ピンを動かすと作り直す・出す/出さないを選べる） / 2026-12-21se57 空間エディタ：間取り図を自動で作る（移動のボタンの向きから場面の位置と向きを出す。ピンが無いときは開いたときに自動・「間取りを自動で作り直す」）・通り道を薄い線で / 2026-12-21se56 空間エディタ：左下に「3D／間取り図」の切り替え。間取り図は、場面のピンを画像（なければ方眼）の上に置き、選んだ場面の移動先を点線・向きを扇で出す。階・画像・まだ置いていない場面・気づいたこと。kinbot の中だけに保存（space_maps） / 2026-12-21se55 空間エディタ：上のボタンの並びを変えた（左上＝会社・場面・本番で開く・設定・ヘルプ・使い方／右上＝保存・メニュー・足す・←・→・戻す・全画面） / 2026-12-21se54 空間エディタ：「使い方を出す」を上の帯に並べた・歯車（場面の設定）で、場面の最初に向く方向を変えられるように（いま見ている向きにする・保存ですぐ本番・前の向きに戻す） / 2026-12-21line1 kinbot の公式LINE：社内メンバーが LINE で送った報告を、だれの報告かわかる形で残す（連携コード・/line.html・/api/line/*） / 2026-12-21se53 空間エディタ：使い方の案内に×（しまう）を付け、しまったら小さな「使い方を出す」で出せるように（このブラウザで覚える） / 2026-12-20se52 空間エディタ：保存している間に直したものを、保存のあとで消さない（直したのに保存が押せない形になっていた）・読み直しの間も保存を押せる / 2026-12-20se51 空間エディタ：＋の隣に？（使い方をロボに聞ける。いまの空間・場面・選んでいるものを伝えて答える）・上の使い方は同じ説明を5分見たら出さない（？でまた出る） / 2026-12-20se50 空間エディタ：移動のボタンの移動先の場面と、着いたときに向く角度をメニューから変えられるように / 2026-12-20se49 空間エディタ：使い方を上の真ん中に出し、選んだもの（なし・種類ごと・いくつも）に合わせて操作のしかたを変える / 2026-12-20se48 空間エディタ：全画面でも上の帯（会社・場面・保存・メニュー・＋）を出す。全画面のときも確かめる窓・メディアの窓・お知らせが見えるように / 2026-12-20se47 空間エディタ：モーダルの中身をワードのように直せる紙に（文を打つ・太字/斜め/下線/色/フォント/文字の大きさ/寄せ/箇条書き/リンク、カーソルの場所に画像・動画を入れる、画像は四隅を引っ張って大きさを変える・寄せ・リンク・差し替え・消す） / 2026-12-20se46 空間エディタ：最初の画面の画像を調べるための窓口を外した（テーマのファイルに書いてあり、編集者のアカウントでは替えられないと分かったため） / 2026-12-20se45 空間エディタ：最初の画面（ようこそ）の画像の設定を探す・替える窓口（/api/space/intro） / 2026-12-20se44 空間エディタ：右上の回るボタンを「読み直す」から「保存したものを1つ前に戻す」に（保存ごとに積んで、押すたび1回分ずつ戻す・30回分） / 2026-12-20se43 空間エディタ：モーダルの中身をメニューの中で直せるように（文の打ちかえ・画像/動画の差し替え・大きさ25〜200%・リンク・段の足す/並べ替え/消す。全部の大きさも）・「窓いっぱい」の表記をやめて％に / 2026-12-20se42 空間エディタ：モーダルの中の画像・動画の大きさを、メニューからまとめて変える（窓いっぱい・75・50・33%） / 2026-12-20se41 空間エディタ：選んだものを大きく見せる形に作り替え（画像・動画はプレビュー→差し替え→リンク、モーダルは帯と窓の中身のプレビュー）・画像の枠⇔動画の枠に変える（同じ場所・同じ横幅。控えから元に戻せる） / 2026-12-20se40 空間エディタ：Shift＋←→を「平面のまま、その場で360度回す」に / 2026-12-20se39 空間エディタ：キーボードで動かす（矢印＝上下左右にずらす／Shift＋←→＝まわりを回る・Shift＋↑↓＝前後／Shift＋Z＋矢印＝向きを変える） / 2026-12-20se38 空間エディタ：メニューを「中身を直す」に（位置・角度のボタンを外し、画像は差し替え・リンク、モーダルは文字・中身（大きさ・文字の大きさ・リンクの段）、動画・3Dは差し替え）・「パネル」を「画像」に / 2026-12-20sp4 空間の道具（space_*）を kinXs のコネクタにも入れた・スキル（皆葉さんたち）にも空間の道具の使い方と、手元のファイルを上げる upload を足した / 2026-12-20sp3 空間のコネクタ：space_upload_media が Google ドライブのファイル（ID・アドレス）から上げられるように（kinbot に Google をつないだ本人だけ。共有しなくてよい） / 2026-12-20sp2 空間のコネクタ：空間の中身・メディアを中継ごしに読むように直した（/api/space/data が wpGetE 未定義で必ず失敗していた・メディアは /api/space/media-list） / 2026-12-20sp1 空間エディタをClaudeのコネクタ（kinbot）から動かす道具：space_list_sites・space_get_scene・space_list_media・space_upload_media・space_upload_link・space_add_hotspot・space_update_hotspot・space_set_visible・space_history・space_restore（位置は正面から右へ何度・上へ何度・何m）＋人がファイルを上げるページ spacedrop.html / 2026-12-20se37 空間エディタ：シーンの並びを本番と同じ「並び順→作った順」に・複数選んだときの四角を画面の内側におさめ、回す丸などがいつも押せるように / 2026-12-20sweep MOCHICALL：架電画面の口コミをテーマ別の要点にまとめて表示（デプロイ待ちの出し直し）／2026-12-18ps1 kinXs PS管理：サーカスの案件番号がある会社は、送付のメールが無くても「サーカス送付済み」に数える（日付は番号の頭8けた） / 2026-12-18cq2 コール分析の定性面：Gemini をやめ、管理者の Claude が kinbot のコネクタ（mochicall_callqual）で Zoom Phone の文字起こしを読んで書く形に／2026-12-18se36 空間エディタ：ボタンの文字は本番と同じく「btn-text、空なら本文の data-text」で出す・ボタンの文字を保存したら data-text も同じにする（消しても本番に残っていた） / 2026-12-18se35 空間エディタ：窓の中身は WordPress に入っているそのままの形を読んで直す（表示用に整えた形を書き戻さない）・何もさわらなければ直しにしない / 2026-12-18se34 空間エディタ：モーダル（押すと開く窓）の中身を直せるようにした（文・画像・YouTube・動画・HTMLの段で直す・足す・並べ替える・消す。見え方を横に出す） / 2026-12-18cq1 コール分析：日付の下に「定量面・定性面」のタブ。定性面は Zoom Phone の文字起こしを MOCHICA の Gemini が読み、アポにならない行動を人ごとに文章で（①担当者につながるまで・②つながったあと）／2026-12-18cu1 コール分析：右上のボタンを「数え直す」から「更新」に／2026-12-18ca2 リスト管理：コール分析をリスト分析の下から、リスト分析の右の「コール分析」タブへ移した／2026-12-18ca1 リスト管理：リスト分析タブの下に「コール分析」（月で選ぶ・組織／週／個人／個人×週のコール・接続・アポと3つの率）／2026-12-18fl1 架電画面：取り込んだリスト（マイナビ 12/22東京会場など）から来た会社に、そのリストの名前の印を出す／2026-12-18ff1管理者の例外：取り込んだリストの会社を、禁止・アポ済み・商談中以外は架けるリストに入れる（/api/mccall/flow/force）／2026-12-18fw1かけるリストの精査：取り込んだリストの1社ずつ、当たった条件を全部返す（flow/why?list=&rows=1）／2026-12-18ai1 お金の節約：SF立ち上げの会社調べ（Google検索つきAI）を会社ごとに控えて調べ直さない（見つかった30日・見つからない7日）・立ち上げられなかったメルマガのアポのやり直しを1日1回に / 2026-12-18se33 空間エディタ：選んだ画像（パネル・リンク・3D）に「押したときに開くリンク」の欄（開いて確かめる・外す）を足した / 2026-12-17se32 空間エディタ：動画の板を本番と同じ「動画の画素数÷1000」の大きさにした（1920×1080 の動画が小さく見えていた） / 2026-12-17se31 空間エディタ：確かめの窓をページ内の小窓に（ブラウザの「これ以上ダイアログを表示しない」で保存が効かなくなるのを防ぐ）・保存中の二度押し防止と保存後に必ずボタンを戻す / 2026-12-17se30 空間エディタ：丸いボタン・移動の丸の文字の帯を本番と同じくボタンの子（0 0 -0.35・90 0 0）に置き、傾けたときの見え方を本番とそろえた / 2026-12-17se29 空間エディタ：シーン横のボタンを「シーンIDのコピー」から「そのシーンを本番の空間で別タブに開く」に変更 / 2026-12-17se28 Editor：こちらに向けるで丸いボタンの文字が逆さまになったのを直す / 2026-12-17se27 Editor：「こちらに向ける」で丸いボタン・画像を自分の方に向ける / 2026-12-17se26 Editor：Ctrl+C / Ctrl+V が効かなかったのを直す（上の欄に入力が残っていた） / 2026-12-17ap1 その日に取ったアポをスラッグつきで見る入口（通知の送り直し用） / 2026-12-17se25 Editor：Ctrl+C でコピー・Ctrl+V でほかの場面（ほかの空間でも）に貼り付け / 2026-12-17se24 Editor：選んだ枠の辺の真ん中で、横幅・高さだけを変える / 2026-12-17se23 Editor：足すの欄にファイルを落とすと上げて選ぶ・3D（glb）も上げられる / 2026-12-17se22 Editor：選んだだけで「保存（1件）」になっていたのを直す / 2026-12-17se21 Editor：つかんだままになってクリックできなくなるのを防ぐ / 2026-12-17se20 Editor：足す→3D で、ほかの空間の 3D をそのまま写せる（3D の素材は #ent-model-ファイル名・file-glb に入れる） / 2026-12-17se19 Editor：画像を替えて保存したあと、古い画像に見えていたのを直す / 2026-12-17se18 Editor：＋の「足す」を右のメニューの「足す」の中へ（ほかの空間から写すは下にそのまま） / 2026-12-17se17 Editor：保存・元に戻すで ACF の必須（type・hotspot-id・put-scene-id）を添える / 2026-12-17se16 Editor：保存しても画像の替えが入らなかったのを直す（REST で入らない ACF は管理画面の形で）・保存の結果を画面に出す / 2026-12-17se15 Editor：一覧から非表示・表示に戻す・削除（非表示のものも一覧に出す） / 2026-12-17se14 Editor：3D の動きもエディタで再生（本番と同じ向きで合わせられるように） / 2026-12-17se13 Editor：＋で足す 3D に動きの再生（animation-mixer）を付ける / 2026-12-17se12 Editor：上の帯が右上の ← → にかぶって押せなかったのを直す / 2026-12-17se11 Editor：一覧を窓いっぱいに・足したばかりの 3D も出す / 2026-12-17se10 Editor：上の ← → をエディタの中の戻る・進むに（保存していない直しだけ・Ctrl+Z） / 2026-12-17se9 Editor：＋ボタンでホットスポットを足す（パネル・モーダル・動画・3D・移動、メディアから選ぶ・その場で上げる） / 2026-12-17se8 Editor：メディアの画像・動画をつかんで空間に落とすと置ける（パネルの上なら画像を替える） / 2026-12-17se7 Editor：ホットスポットの公開・非公開を切りかえる入口 / 2026-12-17se6 Editor：ACF を管理画面の形で入れ直す道（空の欄も入れる） / 2026-12-17se5 Editor：ほかの空間から足すホットスポットの本文を「カスタム HTML」ブロックで包む（<p> に入って本番に出なかった） / 2026-12-17se4 Editor：3Dモデル（.glb）を中継で通す（種類名に関係なく） / 2026-12-17se3 Editor：url(…) で指す3Dモデルも中継で読み込む（足したロボットが出なかった） / 2026-12-17se2 Editor：ほかの空間から足すとき、場面の素材（#名前）も写して直接指す・ACF が入ったか読み直して確かめ、だめなら1つずつ入れる・空の ACF を直す入口 / 2026-12-17se1 Editor：選んだものを縦に倒す丸（右）・横に向きを変える丸（下）を足す（360度） / 2026-12-17kx19 制作タスク：表の依頼内容をその場で直せる（鉛筆・ダブルクリック） / 2026-12-17kx18 制作タスク：対応者の絞り込みをいくつでも選べるように / 2026-12-17kx17 制作タスク：依頼日・期日の列を広げて日付が切れないように / 2026-12-17kx16 制作タスクに CS 担当の列（対応者の前・kinXs の CS 担当） / 2026-12-17kx15 制作タスク：上は止めてタスクだけ中で送る・「一覧｜企業ごと」の順に / 2026-12-17kx14 CS 担当の名前を名字にそろえる（空き無しの名前も） / 2026-12-17kx13 制作タスクの対応者を、その会社の CS 担当に（いまあるものはまとめて・自動で作るものもまず CS 担当） / 2026-12-17kx12 制作タスクを monday のように：企業ごとのまとまり（たたむ・会社ごとにタスクを足す）、タスクを開くと右に「更新（@で呼ぶ・ファイル）／詳細／ファイル／アクティビティログ」 / 2026-12-17kx11 制作タスク：種別「DOC空間」→「空間」。依頼内容はタイトルにして、押すとシーン名・作業・置く場所の詳細が開く。企業名とタイトルは折り返して全部見える / 2026-12-17kx10 制作タスクの対応者を「ブレインバース・北島・皆葉・鶴川・田中」に（鉛筆で足す・外す）。自動で作ったものの対応者は名字で / 2026-12-17kx9 kinXs の左メニューを画面の高さに合わせて詰め、巻き取らずに収める / 2026-12-17kx8 制作タスク：いまある議事録・メール・メールワイズ（60日）からまとめて取り込む / 2026-12-17kx7 制作タスクの表を画面いっぱいに（横の送りなし） / 2026-12-17kx6 制作タスクを議事録・メール・メールワイズから自動で作る（いまの自動タスクと同じ読み取りで「制作の依頼か」も見分け、制作は制作タスクの表へ） / 2026-12-17kx5 制作タスク：シーン名・作業（設置/入れ替え/削除/移動/遷移先の変更）・置く場所の指定（あり/なし＋どの辺）・対応者にブレインバース・ステータスにブレインバース待ち / 2026-12-17kx4 kinXs に「タスク」（制作タスク：企業番号・依頼内容・種別 AI/DOC空間・期日・対応者・6つのステータス・ボール・依頼日・次にやること。monday のような表） / 2026-12-17space44 Editor：メニューのボタンを左上（保存のとなり）に / 2026-12-17space43 Editor：写して足す・複製で ACF が空になるのを直す（作ってから ACF を入れる・type は必須）／同じファイルは使い回す / 2026-12-17space42 Editor：WordPress に断られたとき、どの欄がなぜかも出す / 2026-12-17space41 Editor：選んだものを囲む四角の4つのかどで大きさ、上の丸で360度回す（Shift で15度ずつ） / 2026-12-17space40 Editor：ほかの空間からホットスポットを写して足す（メニューの「足す」・ファイルはこの空間の WordPress に入れ直す・← で消せる） / 2026-12-17space39 Editor：動画の板が大きすぎて画面をふさいだのを直す（部品の中で 0.64×0.36） / 2026-12-17space38 Editor：3D モデル（glb）を出す（3D の表示は本物、軽い表示は「3Dモデル」の札） / 2026-12-17space37 Editor：ボタンの文字の青い帯・動画のサムネと印を本番のように出す／ボタンの文字をメニューで直せる / 2026-12-17space36 Editor：複数選びやすく（Shift で重なりの奥を順に足す・メニューにチェックの一覧）・保存は左上 / 2026-12-17space35 Editor：ホットスポットをつかんで動かすときの上下が逆だったのを直す（メニューの↑↓も） / 2026-12-17space34 Editor：3D の画面の中に矢印（動かす）と輪（回す）。A-Frame の編集画面と同じ色・W/E キー / 2026-12-17space33 Editor：選んだホットスポットを上下左右・手前奥に動かし、左右・上下・回すの角度を付けられる（グループはまとまりのまま） / 2026-12-17space32 Editor：メニューの窓を上の帯で動かせる・4つのかどで大きさを変えられる（位置と大きさを覚える） / 2026-12-17space31 Editor：左下のメニュー（大きさを変えられる窓・選んだものの大きさ・グループ・保存・メディア）／ホットスポットのグループ化で一緒に動かす / 2026-12-17space30 Editor：右上をブラウザと同じ ← → 回転（戻す・やり直す・読み直す）＋全画面に / 2026-12-17space29 Editor：右上は読み直すと全画面だけ（保存・元に戻すはしまい、いまは見るだけ） / 2026-12-17space28 Editor：シーンIDは頭に「/」を付けてコピー / 2026-12-17space27 Editor：「コピーしました」をコピーのボタンのとなりに出す / 2026-12-17space26 Editor：コピーは表示しているシーンのシーンIDだけ・「コピーしました」を出す / 2026-12-17space25 Editor：読み直しても見ていた会社と場面をそのまま出す / 2026-12-17space24 Editor：左上は検索・場面・場面の一覧をコピー／ホットスポットの一覧はいったんしまう / 2026-12-17space23 Editor：元に戻すが「無効なパラメータ: acf」で断られるのを直す（ACF は変わった欄だけ・だめなら位置と名前だけ戻す） / 2026-12-17space22 Editor を kinbot のアカウント全員が使えるように（見る・直す・保存・元に戻す） / 2026-12-17space21 Editor：保存したあとでも「元に戻す」「やり直す」（直前の保存をまとめて） / 2026-12-17kx3 kinXs：kinbot・kincall のボタンを kincloud・Editor と別の枠に離す / 2026-12-17kx2 kinXs の Editor：準備中の印・押すと別タブで画面いっぱいに空間（管理者・オーナーだけ開ける） / 2026-12-17kx1 kinXs：kincloud と Editor をアプリのボタンに（Editor は虹色ネオン・kincloud は緑ネオン）・kinbot のメニューから Editor を外す / 2026-12-17space20 「エディタ」の表示名を「Editor」に / 2026-12-17space19 エディタ：パネルの画像は、お客様の空間と同じく各ホットスポット自身の画像（hotspot-id_src）を出す / 2026-12-17space18 エディタ：ホットスポットの画像（#名前）を空間のページの表から引いて出す / 2026-12-17space17 エディタ：WebGL が使えないパソコン用の「軽い表示」（2D で 360 写真とホットスポットを描く・つかむ・保存も同じ）・3D が暗かったのを直す / 2026-12-17space16 エディタ：WebGL が作れても壊れている（すぐ失われる）ときは、使い捨ての画面で試して作り方を変える・だめなら WebGL1 / 2026-12-17space15 エディタ：3D を大きく・一覧は 3D の上に重ねる（たたむ・全画面）・WebGL を高性能モードで作れないときはふつうのモードで作り直す / 2026-12-17space14 エディタ：A-Frame を kinbot に置く（Safari の失敗の中身を見えるように・読み込みも速く） / 2026-12-17space13 エディタ：Safari で 3D が立ち上がらないのを直す・3D の画面を1つだけ作って場面は入れかえ・写真の先読みと控えで速く / 2026-12-17space12 エディタ：読み込みが遅いとき、止まっている場所を画面に出す / 2026-12-17space11 エディタ：WebGL はじかに確かめ、読み込みが遅いときは待ち続ける / 2026-12-17space10 エディタの会社を文字で探せるように / 2026-12-17space9 kinXs のメニューに「エディタ」（空間エディタを埋め込み） / 2026-12-17space8 エディタの書きかえ・確認をオーナー（田中さん）でも使えるように / 2026-12-17space7 空間エディタ：保存は国内の中継（relay-jp）を通し、空間の一覧シートの ID・パスワード（I・J列）でログインして書く／2026-12-17space6 空間エディタ：断られたときに相手の名乗りを出す（調べる用）／2026-12-17space5 空間エディタ：「直す前に戻す」をいつも出す／2026-12-17space4 空間エディタ：中身（名前・ボタンの文字・移動先・リンク・画像）をフォームで直す・複製して足す・ゴミ箱・最近の変更から戻す／2026-12-16kbusage kinbot 本体（商談・Salesforce・MOCHICA）の使われ方：MCP のツール・API ごとの回数と使った人数を数え、管理者が読む（/api/kb-usage・コネクタの kinbot_usage）／2026-12-16sarcusno PS管理：サーカスの案件番号を送付のメールから読む（SF に無いとき）／2026-12-16space3 空間エディタ：3D が使えないブラウザでは理由を出す・一覧は先に出す／2026-12-16space2 空間エディタ：空間の中身はブラウザから直接読む（サーバーからは 403 で断られる）・画面いっぱいに／2026-12-16space1 空間エディタ（kinbot のメニュー「エディタ」）：aticoti の空間を見ながら、ホットスポットをつかんで動かす・大きさを変える・保存（鍵が入ってから）・元に戻す／2026-12-16ps1page kinXs PS管理を1画面に（期を月の並びの左に・数字を低く・件数を検索の行に・一覧の中だけスクロール）／2026-12-16psneo PS管理のネオステを「済・未」のプルダウンに／2026-12-16csnext CS管理の更新管理：来期以降は確度が空なら△・来期の打ち合わせ予定（CS のカレンダー・架電の日程確定）がある会社は「日程調整済み」へ進める（管理者の下見は /api/mochica/cs/renew/book-next）／2026-12-16mnid MOCHICALL：マイナビの社名＋問合せ先のメールで同じ名前の別の会社を見分ける／2026-12-16gatefill4 古いリードの一覧の引数を文字でも受ける ／ 2026-12-16gatefill3古いリードの一覧を SHOBO から短い形で読む（alloc_check gateNone・noneTsv） ／ 2026-12-16gatefill2古いリードの一覧の API（/api/mccall/gate/none-audit・管理者・読むだけ） ／ 2026-12-16gatefill MOCHICALL：「かける」で関所に止まる会社が候補の上に固まっても次の300件を読み足して止めない・古いリード（none）の調べ（alloc_check gateNone）・外さない会社の条件外の理由（keepDrop） ／ 2026-12-16names2MOCHICALL：充足率の理由に出すマイナビの社名読みの1晩の社数を、決定3の見込み（およそ250〜290社）に直す／2026-12-16names1 MOCHICALL：マイナビの社名読みを優先する（社名読みの回が動いている間は、従業員数の調べのマイナビの列とインテントのマイナビ読みを控える。社名の分からない会社が一覧の0.5％以下になったら元の分け合いに自動で戻す。MCCALL_MYNAVI_NAMES_FIRST=0 で優先を外す）／2026-12-16kclink kincloud：送ったリンクはフォルダに入れたらフォルダの中に出す／2026-12-16kcup kincloud：資料を入れるときの進み具合・入れられない理由を画面の下に必ず出す（Google スライドのまま・中身が空・拡張子なしにも対応）／2026-12-16kcfolder kincloud：フォルダを押すとフォルダの画面（中の資料ごとにプレビュー・リンクをコピー、フォルダ全体を1つのリンクに）／2026-12-15fill4s MOCHICALL：Gemini の Google 検索をオーナーの決定で止める（本番の MCCALL_SIZE_AI_SEARCH が 1 でも探さない。戻すのは MCCALL_SIZE_AI_SEARCH_RESUME=1）・払い済みの答えの URL を検索し直さずにページの社名で確かめて使う・マイナビで開いて分かった社名を1分ごとに DB に書く（夜中のデプロイで消えない）／2026-12-15kincloud5 kincloud：資料・送ったリンクをつかんでフォルダに入れる（スマホは長押し）／2026-12-15kincloud4 kincloud：前に送ったリンクの資料をカード・フォルダに入れる（会社×資料の kc_items 表）・空の箱が出ていたのを直す／2026-12-15kincloud3 kincloud のプレビューをスマホで見やすく（PDF は画面の幅に合わせてページを描く）／2026-12-15kincloud2 kincloud：雲のアイコン・フォルダ（作る・名前・消す・移す・まとめて1つのリンク）・25MB超（1GBまで）・PowerPoint・送ったリンクのプレビュー／2026-12-15kincloud1 kincloud：CS の会社カードを打ち合わせの新しい順に・カードに資料を入れてトラッキングのリンクを発行／2026-12-15kincloud kinXs の資料トラッキングを「kincloud」に（上の名前も）・スマホで検索の欄が大きな箱になるのを直す／2026-12-15kxmobile スマホで kinXs だけ使える（ログインのあと kinXs に戻る・ログイン画面からホーム画面に足しても kinXs のアイコンと開き先になる）／2026-12-15hfree MOCHICALL：採用人数を検索なしで読む道（新卒媒体の企業ページ・公式サイトの採用ページ。Brave の有料検索の代わり）／2026-12-15histwrap MOCHICALL の架電履歴・過去の商談：長いメモと失注理由を「…全文を読む」で全部読めるように（履歴は600字→3000字、失注理由の詳細は改行を残して200字→2000字）、1行に詰まったメモは「。」や【】・※・箇条書きの前で改行して読みやすく／2026-12-15mailfail MOCHICALL のメールが送れなかったら、送った人のチームの FS（資料送付のチーム CC と同じ）にメールで知らせる（Gmail のエラーは全種類・Gmail の前で止まった案内メールと前日リマインドも。同じ宛先と件名は30分に1回）／2026-12-15remind MOCHICALL の前日リマインド：商談の前の日の朝8時（平日・金曜は土日月の分）に、案内メールを送れたアポへ、取った人の Gmail から案内メールの返信として送る（FS を CC）。送れなければ取った人に知らせ、アポイントのカードから送り直せる（server/mcaporemind.js・止めるのは MC_APO_REMIND_OFF=1）／2026-12-15kxrecdocs kinXs のメニューにレコーディング・資料トラッキング（kinXs の中に埋め込んで開く・from=kinxs の印つき）／2026-12-15shoboon SHOBO の Gemini を MOCHICA のキー（MOCHCA_GEMINI_API_KEY）で動かし直す（止めるのは SHOBO_GEMINI_ENABLED=0 のときだけ）／2026-12-15bymail アポを取るときに「ヒアリングできなかった（メールで聞く）」を選べば必須のヒアリングが空でも記録できる・メールの答えで予定の型の行を書きかえる／2026-12-15hrep2ヒアリングの返信：予定には先方の文をそのまま出す・場所ごとの人数は足す・管理者のやり直し（redo）／2026-12-15gateundoMOCHICALL：関所で外した会社を、時刻と追いかけ・ナーチャリングで絞って戻せるように（alloc_check gateUndo の undoSince・undoUntil・undoKeep）／2026-12-15hrep ヒアリングのメールへの返信をヒアリング欄とアポの予定に書く（10分ごとの自動は既定オフ・管理者は手で回せる）／2026-12-15csdeliver3CS管理の納品管理：SF で見える項目だけを読み、直せない項目は押せなくする（本番で「No such column」で開けなかった）・段階が09クローズのものも完了に数える／2026-12-15csdeliver CS管理：更新進捗シートで今期の更新を埋める（リスト外の会社も出す・前の更新で✕の会社は次の期に出さない）＋納品管理（SF の新規受注とオンボーディング・SF に書き戻す）／2026-12-15shobooff SHOBO の Gemini を全部止める（SHOBO_GEMINI_ENABLED=1 で戻す・MOCHICA の契約でつなぎ直すまで）＋kinbot のコネクタ（mcp.js）を SHOBO と取り違えないように／2026-12-15gatehard MOCHICALL：関所の外しで追いかけ・ナーチャリングも抜けるように・架電中でも外せる指定（alloc_check gateHard・gateAnytime）／2026-12-15hiresMOCHICALL：かけるリストの採用人数を画面と同じ出どころすべてで見る（夜の調べ・SF・Web 調べで1〜2名と分かる会社が「分からない」で通っていた）＋かけるリストの関所（かけてよい会社の判定を1か所に。担当を渡す・今日の分・リードへ移す・「かける」の次の1件で条件外を止める）／2026-12-15trfill 通話の文字起こしから SF のリードを埋める（SHOBO の Claude が夕方に読む・mochicall_transcript_fill）";const BUILD_FEATURES = [
+  "MOCHICALL 架電画面：取り込んだリストの印を会社名の右（直すの右）へ（2026-12-18 餌取さん「企業名の右側（直すの右側）に【12 22東京会場 出展企業】というタブを付けて」・12/25 福井さんの了承で取り込み）。リストの名前から先頭の媒体名と末尾の「リスト」を外して【】で囲み、元の名前は吹き出し。会社名の下の印の列からは外した（同じ印を2つ出さない）。サーバーは変えていない。試験 dev/mcfromlist_test.mjs ④",
+  "MOCHICALL：持ち主を決めきれない番号を、かけたあとに会社名の下の候補から1タップで決める（2026-12-24 オーナー。元に戻せる・組み立て直しても残る。mc_phone_pick）。あわせて会社データの正規化：法人番号の表をうちに要る法人だけにしぼる・手で組み立てるときは SF の取引先も根拠に・EDINET の親子会社（EDINET_API_KEY があるときだけ、管理者が手で動かす。server/mcedinet.js）。読み先は切り替えていない。試験 dev/mcentity_flow_test.mjs・dev/mcslim_test.mjs",
+  "MOCHICALL：充足4項目の打ち手（2026-12-25 福井さん「おすすめで」）。①同名の会社の見分け：本社が2つ以上の県の会社は、どれかと一致すれば同じ県とみなす。2文字以下の社名は電話か Web が一致したときだけ「有」。どの媒体の同名かを残し（newgrad.amb）、マイナビに同名が無ければマイナビは「掲載なし」。所在地の空の同名のマイナビのページは夜の社名読みの前に開いて埋める（1回90社まで）。②マイナビの企業ページを読む順番を 今日の分 → 担当あり → かけるリスト → ほか に（1時間に1回だけ作る）。③確かめ直しの残りは、いま選べる件数で数える。④足りない情報の Web 調べを夜の窓だけ既定で動かす（止めるのは MCCALL_CUTWEB=0 か切り口の画面）。止まっているときは理由に「止まっている」と出す。⑤日ごとの検索の数と額（sizeAi.search.days）。server/mcmedia.js・mcmediaads.js・mccuts.js・mcsize.js・mcintent.js・mcsizeai.js・mccutweb.js",
+  "MOCHICALL：施策をグループ別に（2026-12-24 福井さん「かけるリストに入ると混ざって見れないから、施策のグループ別にリスト選択で別に出したい」「リスト分析の画面でグループごとに出せるように」）。架電画面のリストの欄に「施策だけをかける」。選ぶとその施策の会社だけが出る（/api/mccall/queue?grp=番号・終わった施策なら「かけるリスト」に戻す）。リスト分析は上の欄でグループを選ぶと全部の図がその分になり、同じ場所から架電画面に出す・止める（/api/mccall/listana?group=番号）。試験 dev/mcgrppush_test.mjs・dev/mclistana_test.mjs",
+  "MOCHICALL 施策分析：「追加・割り振りごと」（管理者だけ。2026-12-24 福井さん「追加 or 割り振ったリスト別のパフォーマンスを、グループごとに見れるように」）。今日に入れた・割り振った1回ごとの配った会社・かけた会社・コール・アポ・率をグループの下に並べ、開くと渡した人ごと・元のリストごと。server/mcmeasana.js measAdds・試験 dev/mcmeasana_test.mjs",
+  "MOCHICALL：失注した会社をかけるリストに戻す（2026-12-24 福井さん「失注から誰も架電してない」）。取引先の状態が「商談進行中」でも、進行中か受注の商談が無い会社は外さない。「ユーザー」は今までどおり外す。毎晩の読み直しから効く。server/mcsfsync.js refreshBusyAccts・試験 dev/mcmql_flow_test.mjs",
+  "MOCHICALL：かけるリストの条件（2026-12-23 福井さん「アポ獲得かどうかは条件に含まない・未来日で商談予定があるか・お断りも条件から外す」）。「アポ獲得済み」「お断り」の印では外さず、今日以降の商談の予定（BALES の商談日・架電の記録のアポの日時・SF の初回商談日）がある会社だけ外す。断られてから30日・90日あける条件と「最近かけた30日」は別の決まりとして残す。終わったリードは日数がたてば戻す（mccall.js reviveEnded）。試験 dev/mcflow_test.mjs・dev/mcgate_test.mjs",
+  "CS管理：架電の記録をあとから直す（2026-12-23 福井さん「アポとった後に修正できるように」）。これまでのやり取りの「直す」で日時とメモを直すと、SF の同じ活動（増やさない）と、かけ直しのカレンダーの予定も直る。直せるのは記録した本人か管理者・日を過ぎても可。server/mccscall.js cleanEdit・試験 dev/mccscall_test.mjs",
+  "CS管理：かけ直しを Google カレンダーに（2026-12-23 福井さん）。架電で「かけ直す日時」を入れて記録すると、本人のカレンダーに15分の予定【CS架電】を作る。次の記録で置きかえ・取り消しで消す・入れられなければ「カレンダーに入れる」で入れ直し。打ち合わせの予定とは数えない。server/mccscall.js calSync・試験 dev/mccscall_test.mjs",
+  "MOCHICALL：施策を先に出す（2026-12-23 福井さん「施策が優先的に回るようにして」。姜さんの問い合わせ）。「今日に入れる」で入れたグループの会社を、人が約束した掛け直しのすぐ後ろ・時刻が来た自動の掛け直しより前に出す（mccadence.js rankQueue）。入れたあとに1回かけた会社はいつもの順に戻る。リストの欄に施策の名前と件数、「なぜこの順か」に「施策：名前」。管理者の例外（mc_flow_force）の会社は、従業員数の証拠が無くても今日の分から外さない（db.js mcTodayHold）。試験 dev/mcapo_test.mjs・dev/mcgrppush_test.mjs・dev/mcmust_db_test.mjs",
+  "MOCHICALL：架電メモの読み方の直し・その3（2026-12-22 福井さん。入れ直した115項目を本番のメモと全部照らし、誤り LINE 2・内定承諾 1・採用ニーズ 1（言い切れないもの））。LINE WORKS（社内チャット）は採用の LINE にしない・「LINEを使ってるは聞けていない」は読まない・型の「内定承諾人数:60%」の％は人数にしない・「問題はないが、〜」と「が」で続くときは「特に困っていない」にしない。試験 dev/mcmemofacts_test.mjs",
+  "MOCHICALL のかけるリストの「最近かけた」を90日→30日（2026-12-22 福井さん「断り以外は30日に」）。担当者のお断り・受付ブロック・使われていない番号は90日のまま。流れ・今日の分・配るで同じ日数（server/mccallable.js の RECENT_DAYS・OUT_DAYS）。試験 dev/mckakeone_test.mjs・dev/mcmust_db_test.mjs",
+  "MOCHICALL：リスト管理の表の列ごとの並べ替え・絞り込み（2026-12-22 福井さん）。見出しの文字で並べ替え、じょうごの印で絞り込み。効いている条件は表の上に札で出し、×で外せる。空欄はいつも後ろ。所有者は表に出している今の担当で絞る・並べる。おかしな条件は全件にせず止める（server/mcrowsfs.js）。試験 dev/mcrowsfs_test.mjs",
+  "MOCHICALL：架電メモの読み方の直し・その2（2026-12-22 福井さん「進めて」。17:03 の一括更新の135項目を全部、本番のメモと照らした。誤りは採用ニーズ約15・LINE 3・接触人数 1・検討時期 1）。server/mcmemofacts.js：困りごとは言葉ごとにすぐ後ろ（区切りまで）の打ち消し（ない・なく・じゃない・ではなく・なかった）を見て読まない。「歩留りよりも母集団」の比べている側は読まない。「移行率」は選考の歩留まり。ほしい人は「新卒に力を入れてなく・おらず・わけでもない」を読まず、第二新卒は新卒にしない。検討時期は「12月検討2月更新」なら検討の前の月。型の「・接触人数:80」「・採用目標人数:5」「・内定承諾人数:1」（単位なし）を読み、「面接接触は2人」は読まない。型の見出し「LINEを使っているか:」は答えにしない。試験 dev/mcmemofacts_test.mjs",
+  "MOCHICALL：架電メモの読み方の直し（2026-12-22 福井さん。17:03 の一括更新を本番のメモと照らしたら、LINE を「使っている」にした2件がどちらも誤り＝「公式ライン効果見込めない」「公式LINEなどで内定辞退改善」）。server/mcmemofacts.js：LINE は「運用している・配信している・使っている」などと書いてあるときだけ「利用している」（効果・見定め・検討・〜したい・〜ていない は読まない）。「検討時期夏ごろ6月」のように時期と月のあいだに短い言葉が入る書き方も読む（未定・、をはさむときは読まない）。GET /api/mccall/memo-facts/status?rows=1&run=&k= で変えた値の一覧（会社名・前の値・もとの言葉）、POST /api/mccall/memo-facts/undo に k を付けるとその項目だけ戻す。試験 dev/mcmemofacts_test.mjs・dev/mcmemofacts_db_test.mjs",
+  "MOCHICALL の自動補充の持ち主の判定（2026-12-22 福井さん）。担当を外して未割り振りに戻した会社は、BALES の元の所有者が残っていても持ち主なしとして配る（重複で隠した行も、まとめ先が外されていれば同じ）。外したあとに配り直した会社は、いまの担当が持ち主。外していない人の会社は今までどおり配らない。server/db.js の mcRefillOwnSql。試験 dev/mcownidx_none_test.mjs・dev/mcfair_db_test.mjs",
+  "MOCHICALL の1人あての Chat（アポの知らせ・アポ禁の申請など）が届くように・取引先が空のコンバート済みリードでも SF に架電の活動を書けるように（2026-12-22 困ったボタン：森さん・岩浪さん）。届く人の確かめは GET /api/mccall/chat-check（管理者・送らない）",
+  "SHOBO：左の並びに「AI利用状況」（2026-12-22 福井さん「SHOBO・MOCHICALL の福井聖側の Gemini API の利用状況を全件把握するタブを」）。server/mcaiuse.js・public/mcaiuse.js。今月の請求の目安と自動で止める上限・機能ごと（使っていない機能とスイッチも）・日ごと・モデルごと・動いた記録（1分ごと・表 mc_ai_log・CSV）。DOC のキーで動いた MOCHICA の処理は別に出す。管理者だけ。AI は呼ばない。GET /api/mccall/ai-use・/ai-use/log・/ai-use/log.csv。試験 dev/mcaiuse_test.mjs",
+  "SHOBO：左の並びに「メール一斉配信」「フォーム営業」（2026-12-24 福井さん「ASUMOで実装していた内容を参考にして、メール一斉配信とフォーム営業を実装」。12-25 オーナーが送信は止めたまま本番へ）。server/mcbulkcore.js（特定電子メール法の表示・署名つき配信停止リンク・営業お断りの検出・送ってよい相手の判定）・server/mcbulk.js（配信・送り先・記録・API・実行）・public/mcbulk.js。送り先は保存した絞り込み・リスト・会社名から。送った記録は架電画面の履歴に出る。実際に送るのは MC_BULK_MAIL_SEND・MC_FORMSALES_SEND が 1 のときだけ（既定 OFF。OFF の間は「送ったことにする」記録のみ）。1日の上限 MC_BULK_MAIL_DAILY（100）・MC_FORMSALES_DAILY（20）。フォームの本物の送信は夜の窓だけ。AI・有料 API は使わない。配信停止ページ /api/mccall/bulk/unsub は認証なし（署名つき）。試験 dev/mcbulk_test.mjs",
+  "MOCHICALL：会社の所有者を1つにする（2026-12-22 福井さん「MOCHICALL所有者とか kinbot 所有者とかいらない。所有者概念は一つだけに」→「統合して」）。所有者の印が、MOCHICALL の担当・リスト管理の割り振り・追加した印・BALES の所有者に分かれ、画面ごとに見る順が違っていた。正本を mc_owner（会社の番号ごとに1人）にし、前からの列は写しにした。書く場所が約40か所あるので、DB のトリガーが受けて、最後に決めた人に会社の印を全部そろえる（失敗しても元の書き込みは止めず、明け方の点検で直す）。読む側（かける・探してかける・リスト管理の表・補充・配る）は mcBalesOwnerIndex から正本を見る。切り替えは管理者が GET /api/mccall/owner-one で下見→POST confirm＋expect（それまでは前の動きのまま）。食い違いは、追いかけの約束がある人→最後に決めた操作の人→BALES の所有者の順。/undo で戻す・MC_OWNER_ONE_OFF=1 で前の動き。下の項目の「書き写しの道具」（owner-nobales）はこれに置きかえて消した（同じ会社をほかの人が持っているかの判定が、補充で効かなくなる穴があった。本番では一度も実行していない）。試験 dev/mcowner_test.mjs",
+  "MOCHICALL：BALES の所有者を出さない・数えない（2026-12-22 福井さん「リスト管理で検索したときの所有者表示と MOCHICALL 画面で検索したときのリードの持ち主が違う。BALES 所有者の表記を一切しない。表示されるのは常に今の所有者情報のみ」）。違いの原因：MOCHICALL の「探してかける」は MOCHICALL の担当→手で割り振った人→BALES の所有者、リスト管理の表は kinbot の割り振り（毎朝の自動配りを含む）→BALES の所有者の順で見ていた。表示：リスト管理の所有者の列と会社シートは「今の担当」（MOCHICALL の担当→kinbot の割り振り）だけ、架電画面の BALES の「所有者」の項目は外した。判定：server/mcownnb.js で、BALES の所有者しかいない主のリストの行を kinbot の割り振り（assign_name）へ名前のまま書き写し（下見 GET /api/mccall/owner-nobales → POST confirm＋expect・控え mc_ownnb_log・undo で戻す）、済んだらスイッチ（設定 mcOwnNoBales）が入り、colX・持ち主の索引・補充と配るの「ほかの人の会社」・役割の配り直しが BALES の所有者の列を読まなくなる（server/mcmodel_owner.js balesOwnSql の1か所）。だれの持ちも変わらない。MC_OWN_BALES=1 で今までどおりに戻す。試験 dev/mcownnb_test.mjs",
+  "MOCHICALL：架電メモから会社の情報を最新に（2026-12-22 福井さん「架電メモから企業情報を最新に更新する仕組み・架電時に採用目標人数や検討時期などを編集して更新」）。server/mcmemofacts.js：メモをふつうの文のまま読み（「6月から検討」「27卒は5名採用予定」「母集団形成に困っている」「内定承諾3名」「LINEは使っていない」など。AI なし）、記録したときに mc_call_leads.hearing を上書きする（福井さん決定：メモで上書き・その通話で手で直した欄はメモより先）。受付・不在の記録でも会社の情報には入れる（記録の hearing には付けない＝SF に二重に書かない）。困りごとは「困って・課題・悩み」の文だけ読む（「担当者不在」を困りごとにしない）。メモの下に「記録すると会社の情報を更新：検討時期 4月→6月」の下書き（POST /api/mccall/leads/:id/memo-facts/preview）。変えた値は mc_memo_facts_log に前の値と残し、記録の取り消しで元に戻る。左の「最新のヒアリング情報」に「直す」（検討時期・28卒の選考開始・採用目標人数・内定承諾・接触人数・困りごと・ほしい人。かける前・受付中でも直せる）。過去の MOCHICALL の記録のメモは 17:00 以降に1回だけまとめて更新（福井さん決定。会社の情報が最後に更新された時刻より新しいメモか空欄だけ・人が直している最中の会社は触らない・下見 POST /api/mccall/memo-facts/backfill?dry=1・結果 GET /api/mccall/memo-facts/status・戻す POST /api/mccall/memo-facts/undo・止める MC_MEMO_FACTS_BACKFILL_OFF=1）。試験 dev/mcmemofacts_test.mjs",
+  "MOCHICALL：採用人数・従業員数を、ほかの処理がもう読んだページから埋める（2026-12-16 オーナー「お金を使わず100%に」・出したのは 12/21）。マイナビは robots の2分に1回を4つの処理が1つの予約表で分け合い（夜の10時間で約300ページ）、従業員数の調べのマイナビの列には1晩約107社しか回らず、社名読みの優先中は止まる。そこで新卒媒体の掲載調べが社名を知るために開いたマイナビの会社概要・毎週読むワンキャリアの募集コースから採用人数・従業員数を表 mc_hires_page に控え（通信は増えない）、インテントが mc_intent_media に残した卒年面の募集人数・採用実績と合わせて、夜の窓のあいだ1時間に1回 mc_size の空いた値を埋める（reuseDrain）。マイナビの列も読む前に控えを見て、足りていれば読まない。検索なしの採用人数の道も、控えのある媒体ページは読みに行かない。検索なしの道はワンキャリアを開かない（サイトポリシーの禁止事項でクローリング・スクレイピングを断っているため。控えだけ使う）・当たる paiza・りゅうナビ・ふくい就職ナビを先に読み、人数欄の無いスカウト型の媒体は読まない。充足率の道具に sizeIcp（ICP の内・外・不明・使い回しの数）を足した。試験 dev/mchiresfree_test.mjs・dev/mcsize_db_test.mjs B13",
+  "MOCHICALL：取り込まずに判定（2026-12-22 福井さん「読むだけの判定機能を足して、1社ごとの落ちた理由を出して」）。POST /api/mccall/flow/judge { leads:[{ id, company }] }（管理者だけ・5,000件まで・何も書かない）と、SHOBO のコネクタ mochicall_flow の where（SF のリードの条件）。何社かけられるか・条件ごとの落ちた会社数・その条件だけで落ちた数・1件ごとの理由を返す。控えが無いときは裏で数え直して準備中と返す。試験 dev/mcflowwhy_test.mjs・dev/mcflow_test.mjs。AI・有料 API なし",
+  "MOCHICALL：SF のリードにだけ結びつける（2026-12-21 福井さん「生活協同組合くまもとが SF のリードではなく商談に紐づいていた。全件、SF のリードにのみ紐づくように・エラーハンドリングを充実」）。原因：MOCHICALL のリードが5月に失注で終わった商談のコンバート済みリードに結びつき、SF に断られると活動をコンバート先の商談に付けていた。server/mcsfconv.js：コンバート先の商談が終わっている（受注・失注）か無いときは、会社名が同じ・コンバートしていない・禁止でない Mochica（リード）へ付け替え（電話も同じ→新しい順）、無ければコンバート済みのリードの会社名・担当・電話・業種で作って結びつける。商談が進行中なら今までどおり商談に付ける（重複リードを増やさない）。禁止・業種なし・SF に断られたは作らずに理由と次の手を記録の sf_err と画面に出す。架電の記録・資料送付・ヒアリング・フォーム・日程調整メールの活動とリードの状況の変更で効く。付け替えは「SF の紐づけを直す」の控え（how=call）に残り、元に戻せる。全件：「SF の紐づけを直す」に「コンバート済みの SF のリードに結びついている」を足した（商談が終わったものだけ・自動で直すと SF で探して無ければ作る・1回200件まで・架電が終わったリードは要確認）。試験 dev/mcsfconv_test.mjs・dev/mclinkfix_test.mjs。AI・有料 API なし",
+  "MOCHICALL：架電画面に NEOEN の接点（2026-12-21 福井さん「MOCHICALLの架電画面にNEOENの弊社接触情報を表示」）。kincall のために拡張機能が貯めている neoen_contacts を読むだけ（server/mcneoen.js・GET /api/mccall/leads/:id/neoen・インターン生は /api/neoen/ を開けないので /api/mccall/ の下に置いた）。左の列の過去の商談の下に、口コミと同じたたむ欄「ネオキャリアとの接点」：接点の回数・事業部の数・最後に会った日・優先度・先方で会っていた人・会っている事業部・社内で聞ける人・最近の接点・取引履歴。まだ読めていない会社は kincall と同じ読み込み待ちに回し、15秒おきに6回まで見直す。AI・有料 API なし",
+  "MOCHICALL：SHOBO のコネクタに mochicall_leads_import（2026-12-21 福井さん「Claude から元リード追加、及びリード条件でグループ追加からのグループの分配ができるように」。server/mcleadimpmcp.js・管理者だけ・既定は下見）。add＝会社の行（2,000行まで）をリスト管理の新しいリスト（生リード・担当なし・SF には作らない）として取り込む（行の確かめはリードを作ると同じ・練習の名前と同じ会社の重なりは外す・禁止は取り込み後の照合で印）／prepare＝かけるリストの判定の数え直し→かけられる行を MOCHICALL のリードへ（裏で）／status＝リストの何社がかけるリストに入るか・入らない理由／force＝管理者の例外（flow/force）。そのあと mochicall_groups add（filters に imp か inc.list）→ mochicall_deal で配る。試験 dev/mcleadimp_test.mjs。AI・有料 API なし",
+  "MOCHICALL：姜さんを架電の管理者に足した（2026-12-21 福井さん「リスト管理を姜さんが閲覧できるように」→ 管理者と同じに、を選択。server/mcpeople.js の苗字に「姜」）。SHOBO のコネクタに3つの道具（server/mcdealmcp.js・管理者だけ・どれも既定は下見で confirm=true のときだけ動かす・中身は画面と同じ API を呼ぶ）：mochicall_groups（グループの一覧・足す（下見で件数）・だれに何件・グループから配った会社と配った後の記録・施策分析のグループの実績）／mochicall_deal（グループを人に配る・いちばん新しい割り振りの取り消し・今日の分に入れる／止める・担当の付け替え＝ナーチャリング・追いかけ・資料送付・閉じたリストの会社は付け替えない）／mochicall_log_write（記録を読む・直す・足す。ほかの人の記録として足すときはその人の記録にし via='proxy' とメモに代理と残す。アポは管理者の代理アポと同じ流れ）。人はメールか名前で指定でき、2人に当たる名前は止める。試験 dev/mcdealmcp_test.mjs。AI・有料 API なし",
+  "MOCHICALL 施策分析：前の期間とも比べる・施策を動かす（2026-12-21 福井さん「前の期間とも比べられるようにして」「施策を動かすこと（特定のグループを今日かける企業に入れる）もできるように」）。比べる相手の切り替え（そのほかの施策／前の期間）。前の期間＝選んだ期間のすぐ前の同じ日数（直近30日ならその前の30日）で、同じ1回の集計で数える（グループは配った日以降の分だけ）。前の期間が30本未満なら差は参考。前の期間にかけていて今は止まっているものは「この期間にかけていない」の先頭。グループで見るときは各行に「今日に入れる／入れ直す」「止める」と、配ったことのないグループも選べる欄。入れる画面は全体像タブのグループのカードと同じ（mcFlow.push：下見→確定・上書き・かけ終わるまで毎朝）、止めるは /api/mccall/flow/push/stop。施策分析の API は保存したグループの一覧（allGroups）と止めていない push（pushes）も返す",
+  "MOCHICALL 施策分析をグループ単位でも（2026-12-21 福井さん「グループ単位でも比べられるようにして」）。「リストで見る／グループで見る」の切り替え。グループの会社は、そのグループから配った会社（割り振り mc_flow_batches の items・push mc_grp_push_rows。取り消し・止めた分は除く。福井さんの選択）で、配った最初の日時より後の架電だけを数える（保存した絞り込みは中身が入れ替わり、かけた会社が抜けていくため）。今かけさせている＝配った会社のうち今日の分に1社でも入っている。そのほか＝このグループ以外の架電全部。消したグループは「グループ N（消したグループ）」。配ったことのないグループは出ない。試験 dev/mcmeasana_test.mjs に3件",
+  "MOCHICALL リスト管理に「施策分析」タブ（管理者だけ。2026-12-21 福井さん「今かけさせていないリスト・今かけさせているリストを整理して表示。架電結果がこれまでと比べてどう数字が変わったか見えるように」）。単位は取り込んだリスト（切り口「取り込んだリスト」と同じ式）。今かけさせている＝だれかの今日の分（today_day＝今日・担当あり）に1社でも入っている。比べる相手は同じ期間の『そのほかのリスト全部』（福井さんの選択）。リストごとにコール・接続率・接続→アポ率・コール→アポ率・お断り率と差（ポイント）・今日の分（残り）・かけている人・残りの会社数。30本未満は参考。期間にかけていないリストは残りの多い順に畳んで出す。数え方はリスト分析と同じ（取り消し以外・biz=MOCHICA）。裏で1回数えて10分覚える（日をまたいだら数え直す）。server/mcmeasana.js・GET /api/mccall/measana・public/mcmeasana.js。試験 dev/mcmeasana_test.mjs。AI・有料 API なし",
+  "kinbot の公式LINE（2026-12-21 田中さん「kinbotという公式ラインを作ってそこで読み取るようにしたい」「社内メンバーの報告」）：server/kbline.js。メンバーは /line.html で6けたの連携コードを出して公式LINEに送り、LINE と kinbot のアカウントをひもづける。ひもづいた人が1対1で送った文字は kb_line_reports に残し（写真などは届いたことだけ）、本人は自分の分・管理者は全員の分を /line.html で読む。受け口 /api/line/webhook は LINE の署名で守る（KINBOT_LINE_CHANNEL_SECRET・KINBOT_LINE_ACCESS_TOKEN・友だち追加のリンクは KINBOT_LINE_ADD_URL）。返信は replyToken だけ（無料）・プッシュはしない・AI は呼ばない。グループのメッセージは受けない",
+  "MOCHICALL 架電画面の口コミをテーマ別の要点に（2026-12-15 福井さん「口コミがめちゃくちゃ見にくい。テレアポで活用できそうなものに絞り、一目でわかるように」・12/20 デプロイ待ちの出し直し）。server/mcreview.js の digestReviews が、定着・離職／教育・育成／人手不足／残業・休み／給与・評価／選考の進め方／良い点に言葉の決まりで分け（AI は呼ばない）、テーマごとに代表の1件を返す。画面は困りごとの札を先に並べ、札を押すとそのテーマの口コミだけ開く。全部の口コミは下にたたむ。試験 dev/mcreview_test.mjs",
+  "MOCHICALL コール分析の定性面を Claude で（2026-12-18 餌取さん「定性面の分析は自分の Claude で、Zoom Phone の分析内容のクオリティで出したい」）。サーバーから Gemini を呼ぶのをやめ（POST /api/mccall/callqual/run は削除）、kinbot のコネクタに道具 mochicall_callqual（管理者だけ・監査に残す）を足した：一覧（期間にかけた人・段ごとの録音のある通話の数）→ 1人・1段の、アポにならなかった通話の Zoom Phone の文字起こし（新しい順・既定15本・最大30本・1本2,500字）と見るところ（guide）→ confirm=true で分析を書く（GET /api/mccall/callqual/source・PUT /api/mccall/callqual/member）。人は名前でもメールでも。書いた分析は mc_call_qual に入り、その人・その段だけ上書き。画面の定性面は読むだけで、Claude に頼む文（期間入り）をコピーできる。kinbot のサーバーは AI を呼ばない",
+  "MOCHICALL コール分析：日付の下に「定量面」「定性面」のタブ（2026-12-18 餌取さん「定性面のタブには各人のトークの文字起こしを元にアポに繋がっていない行動を分析して文章で。①担当者につながるまで ②担当者に繋がったあと」「Zoom Phone の文字起こしから直接」「MOCHICALL の Gemini API から（田中さんの許可済み）」）。定量面は①〜④の数字。定性面は、人ごとにアポにならなかった通話の文字起こし（mcrec.js transcriptLinesOf・控えがあれば Zoom を呼ばない）を1人・1段あたり新しい順に最大30本（1本1,500字まで）読み、Gemini に1人・1段1回だけ頼んで「まとめ」と「行動・なぜ・次は」を最大5つ。Gemini は server/mccallqual.js から呼ぶので gemini_failover が MOCHICA 専用キー・月の上限に差し替える。開くだけでは AI を呼ばず、管理者が「分析する／作り直す」を押したときだけ作って表 mc_call_qual（月の範囲ごと）に残す。作り直しは10分あける。GET /api/mccall/callqual・POST /api/mccall/callqual/run（管理者だけ）。試験 dev/mccallqual_test.mjs",
+  "MOCHICALL コール分析：右上のボタンの名前を「数え直す」から「更新」に（2026-12-18 餌取さん「更新としてください」）。動きは同じ（いまの記録で表を新しくする）。リスト分析の「数え直す」はそのまま",
+  "MOCHICALL リスト管理：コール分析を「コール分析」タブへ（2026-12-18 餌取さん「コール分析というタブを新たにつくって、そのタブの中に情報を移して」）。リスト分析の下に出していた①〜④と月の選択を、リスト分析の右のタブ（cana）の中へ移した。数え方・API（/api/mccall/callstats）は変えていない",
+  "MOCHICALL リスト管理：「リスト分析」タブの下に「コール分析」（管理者だけ。2026-12-18 餌取さん「①〜④を見れるように」「期間は月単位で選べるように」「新しくタブを作らず、リスト分析のタブで見れるように」）。①組織全体 ②組織全体（週ごと・月曜はじまり・見出しは実際にかけた最初〜最後の日）③個人ごと（アポの多い順・名簿のかける人は0本でも並ぶ）④個人ごと週ごと（実績のある人のみ）を、コール・接続（reach=person）・アポ・コール→接続率・接続→アポ率・コール→アポ率で出す。数え方はリスト分析と同じ（取り消し以外・biz=MOCHICA）。月は開始月〜終了月（今月・先月・直近3か月のボタン・12か月まで）。人×日の集計1回を5分覚える（server/mccallstats.js・GET /api/mccall/callstats・public/mccallstats.js）。試験 dev/mccallstats_test.mjs。AI・有料 API なし",
+  "MOCHICALL 架電画面：取り込んだリストの印（2026-12-18 福井さん「小賀坂さんが架電画面でマイナビ 12/22東京会場ということを認識できるように」）。CSV で取り込んだリストから来た会社は、会社名の下の印の先頭に、そのリストの名前を濃い緑で出す。元の行がそのリストにある・グループの結びつけ（mc_import_link）・管理者の例外（mc_flow_force）のどれかで見る（同じ会社がもう MOCHICALL にあって別のリードでかけても出る）。GET /api/mccall/leads/:id の fromLists。試験 dev/mcfromlist_test.mjs",
+  "MOCHICALL：管理者の例外（2026-12-18 福井さん「マイナビ 12/22東京会場の出展企業を、アプ禁以外全件 小賀坂に追加」）。会社名の鍵の表 mc_flow_force にある会社は、流れの数え直しで架けるリストに上げ、pass の印も付ける（関所・今日の分・「かける」・グループを人に入れる、がすべて通す）。禁止（kinbot・SF）・MOCHICA ユーザー・アポ獲得済み・商談中／利用中・かけられる番号が無い会社は入れない（mcflow.js FORCE_NEVER）。POST /api/mccall/flow/force { list, exclude, run }（run なしは下見）・GET で一覧・DELETE { list } で消すと次の数え直しで元に戻る。試験 dev/mcflowwhy_test.mjs ⑦",
+  "MOCHICALL：かけるリストの精査（2026-12-18 福井さん「それぞれどの条件でどれだけどの企業が落ちるのか CSV で出して」）。GET /api/mccall/flow/why に list＝リスト管理の鍵（MOCHICALL にまだ入っていない取り込んだ行も1件ずつ見る）と rows=1（1社ずつ、段・最初に落ちた理由・当たった条件の全部）を足した。読むだけで設定は変えない。試験 dev/mcflowwhy_test.mjs ⑤⑥",
+  "空間エディタの2回目：ホットスポットの中身（名前・ボタンの文字・移動先の場面・向き・リンク・埋め込み・画像）を右のフォームで直せる。似たものを「複製して足す」、「ゴミ箱へ」、「最近の変更」から元に戻す。保存は管理者だけ・WordPress の鍵が入ってから（2026-12-17 田中さん「エディタを作って」）。",
+  "kinbot 本体の使われ方（2026-12-16 田中さん）：コネクタ経由の Claude が呼んだ MCP のツール（コネクタ×ツール×人×日）と、画面などから呼ばれた API の道（:id の形×人×日）を数えて小さい表（kb_mcp_usage・kb_api_usage）に2分ごとに書く。管理者は /api/kb-usage かコネクタの kinbot_usage で、ツール・API ごとの回数・人数・失敗・よく使う人、一度も呼ばれていないツール、区分（商談・Salesforce・MOCHICA）ごと・人ごとのまとめを読める。MOCHICALL（/api/mccall）は mochicall_usage のまま。AI も外のサービスも呼ばない。",
+  "空間エディタ（kinbot のメニュー「エディタ」）：アチコチバースの空間（〇〇.aticoti.com）を kinbot の中で開き、ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵（ATICOTI_WP_USER・ATICOTI_WP_APP_PASSWORD）が入ってから。保存の前の中身は控えて、元に戻せる（2026-12-16 田中さん）。","CS管理の更新管理：来期以降の会社は確度が未入力なら△、打ち合わせの予定がある会社は進捗を「日程調整済み」に自動で進める（2026-12-16）", "MOCHICALL：マイナビの社名と問合せ先のメールで、同じ名前の別の会社の情報（マイナビ・従業員数・採用人数・公式サイト）を使わない",
+  "MOCHICALL：充足率の理由（マイナビ掲載・新卒媒体・掲載媒体の「マイナビの一覧に社名の分からない会社が残っている」）の1晩の社数を直す（2026-12-16）。「毎晩約300社ずつ」は2分に1回の枠を夜の窓いっぱい使ったときの上限で、分け合っていた 12-14・15 の夜は実際には60〜70社だった。社名読みを先にしている間（決定3）の見込みの「1晩およそ250〜290社」を出す。優先を外したとき（MCCALL_MYNAVI_NAMES_FIRST=0）は「1晩およそ60〜90社」を出す（mccuts.js）",
+  "MOCHICALL：マイナビの社名読みを優先する（2026-12-15 オーナーの決定3）。マイナビは robots.txt で2分に1回しか開けず、その枠を社名読み・従業員数の調べのマイナビの列・インテントのマイナビ読みの3つで分け合っていたので、社名読みは1晩70〜90社しか進まなかった（約1,500社が残り、残っている間は一覧に無いリードも「掲載なし」と言い切れない）。社名読み（job-mynavi の回）が動いている間は、ほかの2つが次の会社を選ばずに控える（mcmedia.js の mynaviNamesFirst を mcsize.js・mcintent.js が見る。新しい自動の処理は足していない）。残りが一覧の0.5％（MCCALL_MYNAVI_UNKNOWN_PCT。切り口が「無し」と言い切る基準と同じ）以下になるか、回が終わると元の分け合いに戻る。MCCALL_MYNAVI_NAMES_FIRST=0 で優先を外す。様子は充足率の道具の mynaviNames.first と、夜の様子の size・intent・media の行に出る",
+  "MOCHICALL：Gemini の Google 検索を止める（2026-12-15 オーナー「今夜の Gemini 検索は止める」）。払い済みの答え（672社）の確かめ直しの結果を見てオーナーが予算の使い道を決めるまで、AI で従業員数・採用人数を読む列（mcsizeai.js）は Google 検索を呼ばない。前からある MCCALL_SIZE_AI_SEARCH が本番で 1 や未設定でも止まり、戻すのは新しい MCCALL_SIZE_AI_SEARCH_RESUME=1 だけ。AI の読みと払い済みの答えの確かめ直しは続く。止めていることは充足率の道具の sizeAi.search.on=false と held（理由の文）、夜の様子の sizeai の行に出る",
+  "MOCHICALL：充足4項目の夜の処理の直し（2026-12-15 福井さん）。①マイナビの一覧の社名読み（mcmedia.js）は、読めた会社を500社たまるまで手元に置いていたので、2分に1社ずつ開く新しい会社は一晩たまり切らず、夜中にデプロイで再起動されるとその夜に分かった社名が全部消えていた（2026-12-14 の夜は回 362〜365 がデプロイの約3分後に毎回中断）。前に書いてから1分たてば数にかかわらず書く（MCMEDIA_FLUSH_MS）。②AI で従業員数・採用人数を読む列（mcsizeai.js）の Gemini の Google 検索は、答えの URL が検索の根拠に出ていないと捨てていた（800社のうち672社）。根拠に無い URL も、そのサイト（同じドメイン）のページに社名があれば公式サイトとして使う（MCCALL_SIZE_AI_UNGROUNDED=0 で前の決まり）。前に捨てた会社は、残してある答えの URL を検索し直さずに確かめる（お金はかからない）。数えは充足率の道具の sizeAi.search.ungrounded（tried・ok・filled・left）と noChunks（根拠が1つも返らなかった答えの数）",
+  "kincloud にフォルダ：会社のカードの中にフォルダを作り、資料を入れる・移す・名前を変える・消す（中の資料は消えない）。フォルダの資料をまとめて1つのトラッキングのリンクで発行できる。25MB を超える資料（1GB まで・入れた人の Google ドライブに置く）と PowerPoint も入れられる。PowerPoint はお客様の画面でスライドとして見られる（Microsoft の表示）。送ったリンクの資料も中身を見られる（2026-12-15 田中さん）。",
+  "kincloud（kinXs の資料置き場）を作った：CS の会社（kinXs の会社）のカードを、打ち合わせの新しい順に並べる。カードに資料を入れて、見る・トラッキングのリンクを発行する・外すができ、送ったリンクと開かれたか（緑の点）も出る（2026-12-15 田中さん）。",
+  "kinXs の資料トラッキングを「kincloud」という名前に。スマホで上に「DOC更新管理」と出ていたのも、レコーディング・kincloud の名前が出るように直した（2026-12-15 田中さん）。",
+  "スマホで kinXs だけを開けるように：kinXs を開いてログインを求められたら、ログインのあと kinbot ではなく kinXs に戻る。ログイン画面でホーム画面に追加しても、kinXs のアイコン・名前で kinXs が開く（2026-12-15 田中さん）。",
+  "MOCHICALL：採用人数を検索なしで読む道を夜の調べに足した（2026-12-15 オーナー「Brave の有料検索（約8,500円）の代わりに、無料のスクレイピングをコードで」）。採用人数が要る会社は、検索の前に server/mchires.js で ①新卒媒体の企業ページ（マイナビ以外。ワンキャリア・地域の就職サイト・あさがくナビの募集要項などを先に。リクナビ・キャリアチケットは人数が載っていないので読まない）②公式サイト・BALES の会社 URL・gBizINFO のサイト・メールの社名ドメインのサイト（トップに社名があるときだけ）の採用ページ（採用→新卒・募集要項へ最大4枚）を読む。robots.txt を守る・同じサイトは3秒以上あける・429/403 のサイトは30分休む。若干名は数にせず mc_hires_free に別に残す・幅は下の数・中途の募集は使わない・卒年を残す。読んだ会社は30日読み直さない。新しい自動の処理は増やしていない（夜の窓の調べの中）。サンプル155社で数が読めたのは13社（8.4%）・若干名4社。試験 dev/mchiresfree_test.mjs・dev/mcsize_db_test.mjs B12・当たり率は dev/mchires_probe.mjs",
+  "kinXs のメニューに「レコーディング」「資料トラッキング」を足した。kinbot に戻らずに、kinXs の中でそのまま使える（2026-12-15 田中さん）。資料トラッキングはあとで CS 用に変えられるよう、kinXs から開いたときの印（from=kinxs）を付けている。",
+  "SHOBO の AI（Gemini）を動かし直した（2026-12-15 田中さん「MOCHCA_GEMINI_API_KEY はつなげていいよ」）。SHOBO は MOCHICA のキーだけを使い、DOC の共通キーには流れない。止めたいときは SHOBO_GEMINI_ENABLED=0。",
+  "MOCHICALL：アポを取るとき、電話でヒアリングできなかったら「ヒアリングできなかった（メールで聞く）」を選べる（2026-12-15 福井さん）。選ぶと必須の7項目（27卒の採用目標・内定承諾・接触人数・課題など）が空でもアポを記録できる（担当者の名前・メール・電話は今までどおり必須。メールを送る先が要るため）。そこからヒアリングのメールも送れる。予定の型には「※ ヒアリングはメールで確認中」と出て、返信を読むと「メールで回答あり」に変わる。記録の hearing に byMail の印。あわせて、ヒアリングの返信の答えは、予定の型の行に入っている値も置きかえて書く（前は空いている行だけで、入っていると末尾の「■メールでの回答」に回していた）。ヒアリング欄も、形にできた答えは置きかえる。apoCheck の opt.byMail・mchearing.js BYMAIL_NOTE",
+  "MOCHICALL：ヒアリングのメールに先方が返信したら、「→」の後ろの答えを項目ごとに読み、リードのヒアリング欄の空いている項目と、アポの予定（IS・FS のカレンダー）の本文の空いている行に書く（2026-12-15 福井さん「ヒヤリングメール返信来た時にアポカレンダーにヒヤリング内容を自動で埋める」）。AI は使わない。入っている値・FS の書き足しは上書きせず、違う答えや型に行の無い答えは予定の末尾の「■メールでの回答」に足す。1つも読めない返信は本文をそのまま付ける。読んだ返信は mc_hear_replies（msg_id で1回だけ）。10分ごとの自動は設定 mcHearReplyAuto か MC_HEAR_REPLY_AUTO=1 のときだけ（田中さんの許可待ちで既定オフ）。管理者は POST /api/mccall/hear-replies/run（leadId で1社に絞れる）で手で回せる・GET /api/mccall/hear-replies で読んだ返信を見る・POST /api/mccall/hear-replies/auto でスイッチ。server/mchearreply.js・試験 dev/mchearreply_check.mjs",
+  "SHOBO の AI（Gemini）を全部止めた（2026-12-15 田中さん「shobo の全部の GEMINI API はきって！MOCHICA は MOCHICA で API 契約してつなぎなおす」）。SHOBO から Gemini へは送らず、止めている理由を出す。つなぎ直すときは SHOBO_GEMINI_API_KEY に新しいキー・SHOBO_GEMINI_ENABLED=1。",
+  "MOCHICALL：関所で外した会社の戻し方を絞れるようにした（2026-12-15 福井さん「追いかけとナーチャリングは戻して」）。前の gateUndo は過去の没収すべてを戻していた。undoSince・undoUntil（外した時刻の間）・undoKeep（追いかけ・ナーチャリングの会社だけ）。server/db.js mcBalesSeizeUndo",
+  "MOCHICALL：持ちに混ざった条件外の会社を、追いかけ・ナーチャリングも含めて抜けるようにした（2026-12-15 福井さん「すでに入っているものも含めて全件抜いて」）。アポ済み・今日かけた会社は残す。alloc_check の gate に gateHard（追いかけ・ナーチャリングも抜く）・gateAnytime（架電中でも外す）を足した。どちらも既定はオフ。戻すは gateUndo",
+  "MOCHICALL：かけるリストの採用人数（採用目標が少ない）を、画面の採用人数と同じ出どころすべてで見る（2026-12-15 福井さん「小賀坂さんのかけるリストに採用人数1〜2名が混じっていた」）。流れの判定は企業調査・マイナビ・BALES の列の最初の1つしか見ず、夜の従業員数と採用人数の調べ（mc_size）・SF の採用人数・Web 調べで少ないと分かっている会社を「分からない」で通していた。架電で聞いた数があればそれ、無ければいちばん小さい数で見る（server/mcicp.js hiresRead・FLOW_V 7）。あわせて、かけるリストの関所（db.js mcGateRows・mcGiveRows・mcTodaySave）を出し、流れが条件外とした会社は今日の分・担当・「かける」に入らない。試験 dev/mchires_test.mjs・dev/mcgate_test.mjs",
+  "MOCHICALL：ダッシュボードのインサイドの人別の表に「SFを埋めた」（MOCHICALL の記録で SF のリードの項目を埋めた・直した数＝mc_sf_fills・小さい字は会社の数）と「断りから切り返し」（担当者と話せた通話の文字起こしを日程打診と同じ1回の AI 判定で読み、相手が断ったあと架電者が引き下がらずに言葉を返して会話が続いた数・小さい字は断られた数に対する割合）を足した（2026-12-15 福井さん）。AI を呼ぶ回数は増やしていない。SCHED_V は上げず、12/15 以降に判定した通話から数える。GET /api/mcdash/callana の byPerson に sfFill・sfLeads・rRebut・rRefCall・rRebJudged。試験 dev/mccallana_sffill_test.mjs",
+  "MOCHICALL：かけるリストの条件を会社ごとにそろえた（2026-12-15 福井さん「足立のかけるリストがかける条件に満たさないものが多い」）。流れの判定は1行ずつで、BALES の主の行がお断り・最近かけた・アーカイブ・必須の証拠などで外れても、同じ会社の ASUMO・CSV の行は印が無いので通り、今日の分・メンバー別のかけるリストに入っていた（会社ごとの架けるリスト1,493社に対し、メンバーの今日の分は合計約2,600件）。流れの数え直しで、代表の行が条件外の会社は別の行も条件外にする（server/mcicp.js companyCap・FLOW_V 6）。電話番号とリード元の理由は行ごとに違うので当てはめない。会社は会社名の鍵で結び、電話だけで結ぶのは会社名が無い行だけ。GET /api/mccall/must の人ごとに flowOut（条件外の行）・flowNone（まだ判定していない行）を足した。試験 dev/mcflowcomp_test.mjs",
+  "MOCHICALL：同じ会社の別のリード（電話が違って重複の印が付いていないもの）で断られた・最近かけた会社を、今日の分・配り直しに入れない（2026-12-15 福井さん「熊平製作所が小賀坂で直近断られたのに割り振られていた・企業名で2件ヒット」）。mctodayout.js が架電記録を会社名ごとにまとめて読む。30日以内の断りは売れる形（pass）でも外す",
+  "MOCHICALL：インターン生のメールの CC に福井さんを入れる（2026-12-15 福井さん「インターン生のすべてのメールのCCに福井を入れる」）。mccall.js の送る・下書きを作る入口（gmailSend / gmailCreateDraft）を包み、送る人がインターン生（index.js の internAccess の mc）なら CC に足す。アポの案内・お礼・日程調整・資料・追いメール（mcmailsequence）・下書きまで全部。宛先にもう入っていれば足さない。CC 先は MC_INTERN_CC で変えられる（空で止まる）。kincall・kinXs・apomail の送信は MOCHICA の外なので対象外",
+  "MOCHICALL：資料のどこを見たか（2026-12-15 福井さん「調布白雲福祉会でどのページを見たのかを取得できてなかった。MOCHICALL 上でも資料のどこを見ているか分かるように」）。doc-room の一覧（summary?view=list）は「いちばん長く見た1ページ」しか返さず、冒頭の紹介動画だけ・ページの名前が無いときは空だった。会社を開いたときだけルームの詳細（GET /admin/rooms/:id）を読み、架電画面の「これまで」の上に資料ごと・ページごとの見た秒数を棒で出す（いま見ているページ・紹介動画・見た人・予約画面も）。ルームごとに2分控える・1社3ルームまで・6秒で打ち切る。分かった「いちばん見たところ」は mc_doc_sends.top_page に控える。GET /api/mccall/leads/:id/doc-pages",
+  "MOCHICALL：自分専用の日程調整 URL（2026-12-24 福井さん「各個人の日程調整URL作成する機能」）。上の「自分の日程調整URL」から1人に1つ作る。本人のカレンダーの空きを出し、予約が入ると予定を作って招待を送る",
+  "MOCHICALL：日程調整の検知を doc-room と MOCHICALL の日程調整 URL の両方に（2026-12-15 福井さん）。熱さ（mcheat.js）の「日程調整メールを開いている」は mc_book_links だけを見ていた。資料の中の「予約する」を押した記録（mc_doc_sends.cta_clicks・last_cta_at（新しい列））も同じ4点の合図に数え、どちらから開いたか（両方なら両方）を言葉に出す。架電画面・今日の分の並び（mctodaymix）・口コミの並び（mcreview）で同じ。AI・有料 API は使わない",
+  "SHOBO：ダッシュボードのインサイドに、前に出していた表を足した（2026-12-15 福井さん「過去の架電分析やインサイドで表示していた内容と今のインサイドの表示は追加で表示されるように」）。今の人別の一覧の下に、11/30 に外した架電分析（KPI・流れ・通話の長さ別・月別・記録から見た接続の様子。上と同じ期間・行を押した人）と、旧インサイド（テレアポ科学モデルの構造方程式・チーム全体と個人・コールのペース・日次の推移・K指標・アポの質。月・隔週・デイリーと人を別に選ぶ）を戻した。画面だけの変更で、SF・Zoom・AI を読む回数は増えない（public/mcdash.html）",
+  "SHOBO：ダッシュボードのインサイドの数が全部0になっていたのを直した（2026-12-15 福井さん「インサイドから数字見れない」）。12/10 の正規化の書き換えで server/mccallana.js の telKey が外へ渡すだけになり、ファイルの中で使えず SF の架電メモも MOCHICALL の記録も読めていなかった",
+  "MOCHICALL：BALES からの書き込みを止めた（2026-12-15 福井さん「もう BALES では架電していないので、BALES のデータの影響で MOCHICALL のデータが上書きされないように」）。拡張機能の見張り・取り込み・詳しい中身の受け取り（/api/mochica/bales/ext/rows）、BALES の架電結果で終わり・次の時刻を変える applyBalesCalls、BALES の所有者で担当を付け替えるナーチャリングの引き継ぎを止めた。すでに入っている BALES の行はそのまま読める。戻すときは環境変数 MC_BALES_SYNC_ON=1",
+  "MOCHICALL：かけるリストの条件の見直し（2026-12-15 福井さん「新卒証拠あり、従業員100名以上、採用人数6名以上であるならお断りとアーカイブ・リサイクル条件は無視。アプローチ禁止は全件はじく」）。流れの判定（mcicp.js strongOk・preApply）・リスト管理の件数と今日の分の候補（mccallable.js balesCallableSql）・今日の分の外す理由（callableWhy）・「かける」の並び（queueOut）で、流れが pass を付けた会社はお断り・SF のアーカイブ／リサイクルで外さない。禁止・アポ済み・商談中・終わった・30日の断り・最近かけた は外す。戻すときは MC_STRONG_OFF=1。グループを人に入れる下見に uni:true を渡すと、SF から入った会社も統合リードの行で入れる",
+  "MOCHICALL：グループの会社が架けるリストのどの条件で落ちたかを調べる GET /api/mccall/flow/why?group=番号（2026-12-15 福井さん「過去失注 A・B が弾かれる条件を精査」）。グループの MOCHICALL のリードを SF のリード ID・会社名の鍵で流れの統合リードに結びつけ、落ちた理由・条件1つを外したら入る数・まとめて外したら入る数を返す。読むだけで設定は変えない",
+  "MOCHICALL：口コミを集める一覧（GET /api/mccall/reviews/queue）に ?prio=today（2026-12-15 福井さん）。全員の今日かけるリストの会社だけを、激アツ→アツい（架電画面の帯と同じ heatOf）→推定アポ率（apo_p）の高い順に返し、heat・apoP・who を付ける。DB を読むだけ",
+  "MOCHICALL：会社データの正規化（2026-12-14 オーナー）。server/mcnorm.js に会社名（法人格の表記ゆれ・前株後株・全角半角・旧字体・支店・営業所・病院・コースの切り出し）・電話（市外局番・フリーダイヤル・携帯・IP・海外・内線・桁の誤り）・ドメイン（www・サブドメイン・フリーメール・求人サイト・貸しサーバ）・住所（都道府県・市区町村）の正規化ルールを1か所に（段階2の除外ドメインの一覧もここへ）。server/mchoujin.js が国税庁の法人番号の全件データ（無料・鍵なし）を流し読みし、うちの社名に合う法人だけを mc_houjin に置く。server/mcentity.js が 法人（法人番号で一意）→事業所→電話番号（1番号＝1事業所）→行 に組み立て、持ち主は架電の番号違い・SF・グループの代表・市外局番・行の数と新しさで決め、外した行は mc_phone_drop、決めきれない番号は mc_phone_open に残す。持株会社・親子・グループ・合併の承継は mc_corp_rel（向き・種類・出どころ・確からしさ）。数字は mochicall_rebuild_check の check=normalize。読み先は段階2のまま。夜の自動は田中さんの許可待ちで止めてあり（MCCALL_HOUJIN_AUTO=1・MCCALL_ENTITY_AUTO=1 で動く）、管理者が check=normalize・fresh=true で手で動かす",
+  "MOCHICALL：従業員数・採用人数の夜の調べ（mcsize.js）で、検索（Yahoo）が休みのあいだは検索なしで進められる会社だけを選び、何も分からなければ保存せず列に戻す（前は休み中に1晩1,691社を「止められた・6時間後」で使い切っていた）。値の一部だけ分かった会社は休みが明けたらその夜のうちに調べ直し、前に当たった道は消さない。公式サイトが分かっていれば検索より先に会社概要を読む・採用人数が要らない会社はマイナビ探しの検索をしない。担当がいる会社の昼の調べ（検索なし・1分に1社・1日500社）は田中さんの許可待ちで既定オフ（MCCALL_SIZE_DAY=1）。夜ごとの伸びは GET /api/mccall/size/nights と充足率の道具の sizeNights（残りの夜の見込みつき）",
+  "SHOBO：顧客リストの CSV を必須にしない（2026-12-14 夜 福井さん「CSV は必須にしなくていい」）。CSV があるときは CSV の会社だけ、無いときは SF で有効な会社−手で外した会社（12/14 昼の形に戻した）。CS管理の知らせは「SF で有効な会社を出しています」に（CSV を入れると ID・プラン・有料終了月が出る）。CSV が無い会社の更新月は SF の更新の商談の完了予定日の月。更新管理の期を「今期・来期」のタブに（福井さん「来期に回っていいからタブに来期を追加して」。更新が済むと有料終了月が1年進んで来期に入る）。前期・その先の期は会社があるときだけタブを出す",
+  "SHOBO：CS管理・顧客リストに、顧客リストの CSV が入っていないときの知らせを出す（2026-12-14 福井さん「本番で確認できない」。顧客リストを CSV の企業だけにしたので、CSV が無いと CS管理の全画面が空になり、理由が画面に出ていなかった）。前に取り込んだ CSV が DB に残っていれば「前に取り込んだ CSV に戻す」（新しい取り込みとして1行足すだけ・行は消さない・手で外した会社は外れたまま）、無ければその場で CSV を取り込める。「CSV を使うのをやめる」の確かめに、やめると空になることを書いた。顧客リストが変わったら CS管理の一覧の控えをすぐ作り直す（前は最長1分古いまま）。CSV に有料終了月が無いときは更新管理にその理由を出す。SF・AI を読む回数は増えない",
+  "MOCHICALL：かけるリストを1つの定義にした（2026-12-14 福井さん「かけるリストをすべて一つの定義で数字をそろえて」）。定義は流れの条件（server/mcicp.js KAKE_RULES・管理者の「条件を直す」）で、流れの判定（mc_flow_rows）で条件外の会社は、リスト管理の件数（bCanCall）・今日の分・配る候補・人に渡すときにも入れない（まだ判定していない取り込んだばかりの会社は外さない）。「最近かけた」の日数は今日の分14日・流れと配る180日で別だったのを、server/mccallable.js の RECENT_DAYS（90日）1つにした（画面の日数の欄は読むだけ）。受付ブロックの掛け直しと受付の断りで外す期間も90日（mccadence.js BLOCK.days・福井さん「90日にそろえる」）。「最後に動きがあった日」に MOCHICALL のお断り・受付ブロック・前向きな結果の記録の日時も入れた。流れの版を4に上げて数え直す。没収と追いかけ（約束の掛け直し）は前の式のまま（範囲を黙って広げないため）。止めるスイッチ MC_KAKE_ONE_OFF=1（MC_MUST_OFF=1 でも前の式に戻る）。画面：人の画面のステージだけの数は「持ち」、今日の分は「今日かけられる」、メンバー別カードの「かけるリスト」は1つの数（残りの架け先は廃止）・内訳に「かけるリストの条件外」。AI・外のサービスを呼ぶ回数は増えない",
+  "SHOBO：CS管理の更新管理を CS管理シート「ユーザー更新進捗一覧」と同じ列の表に（ID・企業名・更新月・計上月・プラン_更新前/後・内部取引率・目標/着地 年間受注粗利・確度・状況・進捗・Sarcus回収・計上・利用年数・WF進捗・サーカスNo.・他社検討状況・受失注項目・メモ。選択肢はシートの入力規則と同じ・セルを直すとすぐ保存・届いた列だけ書く・変えたら活動記録）。今期（3月〜翌2月）の更新月の会社を全部出し、月のタブで絞る。上に社数・目標/着地粗利・確度の内訳・Sarcus回収・更新月を過ぎて未回収。内部取引率が空なら前の更新の率で計算。Sarcus回収と進捗の「サーカス回収」はつながる。かんばんは切り替えで残した（2026-12-14 福井さん「今のシートとほとんど変わらない使用感で」）。SF・AI を読む回数は増えない",
   "SHOBO：CS管理に「更新管理」（会社×有料終了月ごとに 未アプローチ→アプローチ中→日程調整メール→日程調整済み→見積もり送付依頼→見積もり送付済み→サーカス未回収→サーカス回収。CSV の有料終了月の3か月前から出す・カードを動かすか会社の画面で選ぶ・変えたら活動記録に残す。表 mc_cs_renew）と「ユーザー」（MOCHICA の管理画面の書き出し＝CSV の1行1アカウント。ログインID・会社ID・LINE アカウント名・プラン・有料開始/終了月。見る・探す・書き出すだけ）を足した（2026-12-14 福井さん）。顧客リスト・CS管理は CSV の企業だけ（SF で有効でも CSV に無い会社は入れない・手で足すのをやめた・手で外すは残す・CSV が無ければ空）。SF・AI を読む回数は増えない",
   "SHOBO：顧客リストで CSV が無いとき（取り込んでいない・「CSV を使うのをやめる」を押した）も、表の右端の「外す」で外せるように（2026-12-14 福井さん）。前は CSV が無いと外した印が効かず、ボタンも出なかった。CSV が無いときの顧客リスト＝SF で有効な会社＋手で足した−手で外した（server/mccust.js applyEdits の sfBase・mergeCsv）。SF との突き合わせ①〜⑤は CSV があるときだけ。手の直しはあとで CSV を取り込んでもそのまま効く。SF・AI を読む回数は増えない",
   "MOCHICALL：資料の追いかけ（2026-12-14 福井さん「資料送付後に追いかけ・見られた／開封の通知を MOCHICALL で・自分が送った企業を追いかけたい」）。上の段の「資料の追いかけ」に、自分が MOCHICALL から送った会社（45日以内）を いま見ている → 見られた・まだかけていない → まだ見られていない → 見られた後にかけた の順に出し、行からかける画面で開ける・外せる。新しく見られた・予約画面を開いた・共有したら音とお知らせ。数字は doc-room の /admin/summary を全員で2分に1回まで読み（だれかが画面を開いている間だけ）、mc_doc_sends に控える（room_id・view_count など）。会社の履歴の資料送付の行にも閲覧を出す。メール自体の開封（画像）は google.js が文字のメールだけなので入れていない。AI・有料 API は使わない。GET /api/mccall/doc-follow・POST /api/mccall/doc-follow/:leadId/off",
   "MOCHICALL：架電画面の口コミ（2026-12-14 福井さん）。OpenWork・転職会議・就活会議（学生の選考体験記）・Indeed の口コミを、要点（120字まで）と口コミの番号だけ表 mc_reviews に会社名の鍵×職種で持ち、左の列のたたんだ欄に出す（会社の募集職種と同じ分類の口コミが先）。本文は持たない。集めるのは福井さんのパソコンの Claude in Chrome（手順 dev/mcreview-collect.md・抜き出し dev/mcreview-extract.js）。API：GET /api/mccall/leads/:id/reviews、管理者だけ GET /api/mccall/reviews/queue（次に集める会社・90日で見直し）・POST /api/mccall/reviews/import・DELETE /api/mccall/reviews/:id。サーバーは AI も外のサービスも呼ばない",
   "MOCHICALL：リスト分析の時期一致率（2026-12-14 福井さん）。かけた月から見て検討時期（架電で聞いた④・㉖→SF の検討開始時期）が当月か翌月だったコールの割合を、数字のタイル（時期が分かる割合・一致時のアポ率つき）・メンバーの横棒・属性ごとの表に出す。",
   "MOCHICALL：AI で従業員数・採用人数を読む列（mcsizeai.js）は、公式サイトがどこにも無い会社を Gemini の Google 検索つき（1回 約2円）で探してから読む（2026-12-14 福井さん・オーナーの予算 かけるリストだけ合計2,700円の中）。答えの URL は検索の根拠に出たドメインと同じものだけ使い、求人・就活サイト・会社の名簿・SNS は使わない。社名がページに無いサイトは読まない。1社に1回だけ探し、結果と額を mc_size.ai.search に残して合計の額に入れる。検索に使えるのは合計の上限から AI の読みの分（100円）を引いた額まで・1晩800社まで。SHOBO の月の上限の残りが1,000円を切ったら探さない。今日かける分 → 手持ち → 担当のいる会社 → そのほかの順、同じ段はアポ確率の高い順に回す。MCCALL_SIZE_AI_SEARCH=0 で探さない。進みは充足率の道具の sizeAi.search（探した数・見つかった数・入った数・額・残りと額の見込み）",
-  "MOCHICALL：マイナビの一覧の社名の分からない会社（2026-12-14 福井さん）。マイナビ（Crawl-delay 120秒）を新卒媒体の読み取りとインテント・従業員数の調べがそれぞれ2分おきに読んでいたので、同じサイトに当てる時刻の予約を1つの表にした（mcintent_fetch.js の hostSlot）。回ごとに初めの社名の分からない会社の数・社名が分かった数・ページが消えていた数を mc_media_runs.names に残し、充足率の道具の mynaviNames に出す（残りのせいで「無し」を誤るおそれの見込み estWrong も）。残りが一覧の MCCALL_MYNAVI_UNKNOWN_PCT ％以下なら「無し」と言い切れるようにした（既定0＝今までどおり。決めるのはオーナー。2％より上にはできない）",
+  "MOCHICALL：マイナビの一覧の社名の分からない会社（2026-12-14 福井さん）。マイナビ（Crawl-delay 120秒）を新卒媒体の読み取りとインテント・従業員数の調べがそれぞれ2分おきに読んでいたので、同じサイトに当てる時刻の予約を1つの表にした（mcintent_fetch.js の hostSlot）。回ごとに初めの社名の分からない会社の数・社名が分かった数・ページが消えていた数を mc_media_runs.names に残し、充足率の道具の mynaviNames に出す（残りのせいで「無し」を誤るおそれの見込み estWrong も）。残りが一覧の MCCALL_MYNAVI_UNKNOWN_PCT ％以下なら「無し」と言い切れるようにした（既定0.5％＝オーナー決定 2026-12-14。環境変数に 0 を入れると1社でも残れば言わない形に戻る。2％より上にはできない）",
   "MOCHICALL：AI で従業員数・採用人数を読む列（mcsizeai.js）の公式サイトの探し方を広げた（2026-12-14 福井さん）。本番で最初の20分に見た1,386社のうち約7割が「公式サイトが分からない」で読む材料が無かったため、リストの元データ・企業調査で見つからないときは、Bales から来たリードの Bales の行の URL、会社のメールのドメイン（フリーメール・プロバイダのメールは使わない）からも探す。別の会社のサイトはページに社名が無いので弾く。読み方の版（ai.v）を2にし、前の版で AI に聞かなかった会社は30日を待たずに見直す（AI に聞いた会社は聞き直さない）",
   "MOCHICALL：かけるリストの従業員数・採用人数を AI で埋める（2026-12-14 田中さんの決定：かけるリストだけ・合計 約2,700円まで）。検索を使わず、分かっている公式サイトの会社概要・採用ページを読み、人数の書かれた所の前後（2,000字まで）だけを Gemini に渡す（1社 約0.2円）。正規表現で読めた会社は AI を呼ばない。答えは根拠の文がページにそのまま有り・自信が高く・従業員数は切り口と同じ読み方（語や「名」「人」に付いた数）で読めるものだけを mc_size に入れ、出どころ（AI）・根拠の文・URL・額を mc_size.ai に残す。夜の窓だけ・1晩3,000社・合計13,000社・合計2,700円で止まる（MCCALL_SIZE_AI=0 で止める）。SF には書かない。進みは充足率の道具の sizeAi と夜の様子に出る。あわせて従業員数は「従業員数：50」「約2,800～3,000名」も読む（前の読み方で読めていて、今の読み方で分からないになっていた書き方）",
   "MOCHICALL：データの作り直し段階2の続き（2026-12-14 福井さん・オーナー決定）。電話は会社名にも共通点があるとき（名前の芯が同じ・終わりの1字だけ違う・ひらがなとカタカナの違い）だけ同じ会社にし、電話だけが同じで会社名に共通点の無い2社（株式会社一高と横田石油など。前は同じ会社にしていた4,656組）は別の会社にして mc_company_rel に kind=phone「電話が同じ」で結ぶ。番号は前の晩の番号を行の多い方が引き継ぎ、分かれた側に新しい番号（付け直しは夜の窓）。架電画面では「電話が同じ」も電話の印つきの見出しで親子・支店と分けてリンクに出し、押すとその会社へ移る。今日の分は、同じ電話番号の会社を同じ日に1社だけにする（自分の分の中と、ほかの人の今日の分と。約束は残す。db.js mcTelDedupe・BALES_TODAY_V=24）。check=company_id に phoneSplit を足した（server/mcrebuild.js・mcmodel_company.js・mccompany.js・db.js・public/mccall.js・mccall.css）",
@@ -37978,7 +39241,7 @@ const BUILD_TAG = "2026-12-14ind2 SHOBO：業種の見立て（mochica_industry_
   "MOCHICALL 第3段：デイリー目標と朝の通知（server/mcgoal.js）・SF の紐づけの修復（server/mclinkfix.js）・SF のレポートからリストを作る（server/mcsfreport.js）",
   "MOCHICALL：新卒媒体の掲載。106の新卒媒体のうち掲載企業の一覧を外から読める63媒体を、robots.txt を守って定期的に1つずつ読み（server/mcmedia*.js）、全リードと社名＋電話・Web・都道府県で突き合わせて「新卒採用」を埋める。見つからないリードは「無」にしない。リードの「ひと目で」・条件で割り振る・切り口・CSV に出す。管理者は /mcmedia.html で媒体ごとの様子を見る。MC_MEDIA_OFF=1 で止まる","MOCHICALL 利用ATSの推定（server/mcats.js・mc_ats。ASUMO lib/ats の判定を移植・切り口と架電画面のひと目でに反映）", 
   "MOCHICALL：シーケンスの準備とDocRoom資料送付（自動配信は設定時のみ）",
-  "MOCHICALL：架電前に旧社名・企業統合・倒産の候補と出典を表示",
+  "MOCHICALL：電話・メールが同じで社名の違う会社の社名変更を、国税庁の変更履歴で調べる", "MOCHICALL：架電前に旧社名・企業統合・倒産の候補と出典を表示",
   "MOCHICALL：レポートにインターン別・全員合計のコール数と追いかけ約束完遂率を表示",
   "MOCHICALL：全社員のカレンダーから MOCHICA のリードを埋める（/mccalfill.html・管理者だけ）。kinbot の全員か Google の社内名簿の全員のカレンダーを、本人の連携か代表者の連携で読み、商談の予定（ヒアリングシート・日程調整の自動登録・「会社：〇〇様」・招待したお客様のメール）から担当者名・メール・電話・役職・部門を読む。会社のドメインか会社名の芯で MOCHICA のリード（コンバート前・禁止を除く）に結びつけ、下見を mc_cal_fill_runs に残す。最初にチェックが入るのは SF で空の項目だけ（SF の担当者が予定の人と違えば人の項目もチェックしない）。書く直前に SF を読み直し、200件ずつまとめて書き、前後の値を残す。押したときだけ動く（自動では回さない）。AI・有料 API は使わない",
   "MOCHICALL：インテントの材料に、マイナビの企業ページ（会社概要・採用データの2枚）を足した。ASUMO の lib/research/media.ts・lib/signals/evidence・failure・face・media-intent を型だけ外して移し、前年の計画未達・新卒の早期離職・採用数の減少・卒年面の募集人数の増加・初任給の引き上げを、採用ページと同じ表・同じ点（9つのトリガー）に入れる。マイナビの URL は既にあるマイナビの調べを使い、1社2枚を月1回・1日150社まで・Crawl-delay 120秒を守って読む（AI なし）。読む順は今日の100件→手持ち→ほか。お金のかかる材料探し（MCCALL_INTENT_FIND）は作ったが既定で止めている",
@@ -41236,7 +42499,13 @@ async function handleMailmaga(list, { actor = "" } = {}) {
     if (op) {
       try {
         const link = await getSmartLinkByEvent(ev.id).catch(() => null);
-        if (link) {
+        // 立ち上げられなかったメルマガのアポは、やり直しを1日1回までにする（2026-12-18 田中さん）。
+        //   前はスキャン（数分ごと）のたびにやり直し、そのたびに会社を Google 検索つきの AI で調べ直してお金がかかっていた。
+        //   まだ一度も試していないアポ・立ち上げ済みのアポは今までどおり（立ち上げ済みは中ですぐ「済み」で返る）
+        const prevL = link ? await getAutolaunch(link.slug).catch(() => null) : null;
+        const jstDay = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+        const tryToday = !prevL || (prevL.ok && prevL.opp_id) || await noticeOnce(ev.id, `メルマガ立ち上げやり直し ${jstDay}`, ev.title).catch(() => false);
+        if (link && tryToday) {
           const r = await tryAutoLaunch(op, link, { ownerEmail: link.current_owner || "", notify: false }).catch((e) => ({ ok: false, reason: "sf_error", detail: String(e.message || "") }));
           if (r && r.ok && !r.skipped) {
             await notifyAll([
@@ -42212,14 +43481,7 @@ function deployText(head) {
 
 // kinXs の開発の報告（2026-11-06 田中さん「kinXsで開発したことは kinXs立ち上げチャットに報告してほしい。要望に応えたもののみ。何を変えたか・どう使う／どう見るか」）
 //   server/kinxs-releases.json に書いたものを、まだ送っていなければ、通知先で「kinXsの開発の報告」にチェックした送り先へ送る
-async function notifyKinxsReleases() {
-  if (!PUBLIC_URL) return;
-  let list = [];
-  try { list = JSON.parse(fs.readFileSync(path.join(__dirname, "kinxs-releases.json"), "utf8")); } catch { return; }
-  const st = await getSettings().catch(() => ({}));
-  const sent = new Set(Array.isArray(st.kxRelSent) ? st.kxRelSent : []);
-  const todo = list.filter((r) => r && r.id && !sent.has(r.id));
-  if (!todo.length) return;
+async function ensureKxRelTarget() {
   const all = await listChatTargets({ onlyActive: true }).catch(() => []);
   let targets = all.filter((t) => t.on_kxrel);
   // チェックがまだ無ければ、名前に「kinXs」が入った送り先（kinXs立ち上げチャット）を探して、そこに印を付けて送る（2026-11-06 田中さん「今報告しちゃって」）
@@ -42228,6 +43490,17 @@ async function notifyKinxsReleases() {
     const pick = cand.find((t) => /立ち上げ|立上げ/.test(String(t.name || ""))) || cand[0];
     if (pick) { await updateChatTarget(pick.id, { onKxRel: true }).catch(() => {}); targets = [pick]; console.log(`[kinxs-rel] 送り先「${pick.name}」に「kinXsの開発の報告」の印を付けました`); }
   }
+  return targets;
+}
+async function notifyKinxsReleases() {
+  if (!PUBLIC_URL) return;
+  let list = [];
+  try { list = JSON.parse(fs.readFileSync(path.join(__dirname, "kinxs-releases.json"), "utf8")); } catch { return; }
+  const st = await getSettings().catch(() => ({}));
+  const sent = new Set(Array.isArray(st.kxRelSent) ? st.kxRelSent : []);
+  const todo = list.filter((r) => r && r.id && !sent.has(r.id));
+  if (!todo.length) return;
+  const targets = await ensureKxRelTarget();
   if (!targets.length) { console.log(`[kinxs-rel] 送り先（kinXsの開発の報告／名前に kinXs が入った通知先）が無いので、${todo.length}件は送らずに待ちます`); return; }
   for (const r of todo) {
     const text = [`🛠 *kinXs を更新しました*${r.title ? `：${r.title}` : ""}`, `${r.date || ""}${r.from ? `・${r.from}さんの要望` : ""}`.trim(),
@@ -42238,10 +43511,12 @@ async function notifyKinxsReleases() {
   await saveSettings({ kxRelSent: [...sent].slice(-500) });
   console.log(`[kinxs-rel] kinXs の開発の報告を ${todo.length}件送りました`);
 }
+// コミットの本文に「通知: なし」の行があるときは、更新の通知を流さない（2026-12-23 田中さん「これは完了しても通知しないで」）
+const deployQuiet = (m) => /^\s*通知\s*[:：]\s*なし\s*$/m.test(String(m || ""));
 async function notifyDeployDone() {
   notifyKinxsReleases().catch((e) => console.warn("[kinxs-rel]", e.message));
   const st = await getSettings().catch(() => ({}));
-  if (st.notifyDeploy === false) return;
+  if (st.notifyDeploy === false || deployQuiet(process.env.RAILWAY_GIT_COMMIT_MESSAGE)) return;
   // 手元で動かしているときは流さない（公開URLがある＝本番とみなす）
   if (!PUBLIC_URL) return;
   await notifyAll(deployText("🚀 *kinbotの更新が終わりました*"), "deploy");
@@ -42260,6 +43535,7 @@ app.post("/api/railway/deploy-hook", async (req, res) => {
     const ok = /SUCCESS|DEPLOYED|COMPLETE/.test(status);
     const ng = /FAIL|CRASH|ERROR/.test(status);
     if (!ok && !ng) return;   // 途中経過は流さない
+    if (ok && deployQuiet(b.deployment?.meta?.commitMessage || b.commitMessage)) return;   // 失敗したときは「通知: なし」でも知らせる
     const msg = String(b.deployment?.meta?.commitMessage || b.commitMessage || "").split("\n")[0];
     // 翌朝まとめて知らせるために、内容を残しておく
     if (ok && msg) await logDeploy({ message: msg, build: BUILD_TAG, ok: true }).catch(() => {});

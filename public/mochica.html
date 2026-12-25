@@ -9,7 +9,7 @@
 <link rel="icon" href="/favicon-mochica-32.png" sizes="32x32" type="image/png" />
 <link rel="apple-touch-icon" href="/apple-touch-icon-mochica.png" />
 <link rel="stylesheet" href="/style.css?v=20261116d" />
-<link rel="stylesheet" href="/mccall.css?v=20261214df2" />
+<link rel="stylesheet" href="/mccall.css?v=20261225bulk" />
 <style>
   .side-brand .brand-mark{background-image:url("/shobo.svg") !important;filter:drop-shadow(0 2px 6px rgba(94,234,212,.4)) !important;}
   .side-brand > span:last-child{white-space:nowrap;}
@@ -142,8 +142,16 @@
   .bl-rt3{display:flex;flex-wrap:wrap;gap:4px 9px;align-items:flex-start;} .bl-rt3 > span{display:flex;flex-direction:column;line-height:1.2;}
   .bl-rt3 small{font-size:10px;font-weight:700;color:#5C7377;white-space:nowrap;} .bl-rt3 b{font-size:13.5px;font-weight:800;color:#C2410C;} .bl-rt3 .cn b{color:#1d9e75;} .bl-rt3 .ca b{color:#0d5b47;}
   .bl-rt3 i{font-style:normal;font-size:9.5px;color:#8AA0A3;font-weight:600;white-space:nowrap;}
-  .bl-srcs-l{grid-template-columns:repeat(auto-fill,minmax(250px,1fr));} .bl-srcs-l button span{flex:1;min-width:0;} .bl-srcs-l button i.cn{color:#1d9e75;} .bl-srcs-l button i.ca{color:#0d5b47;}
-  .bl-lc.msrc{grid-column:1/-1;} .bl-msrc-hd,.bl-msrc-l button{display:grid;grid-template-columns:minmax(0,1fr) 54px 72px 76px 68px 56px 62px;gap:6px;align-items:center;}
+  /* 件数だけのカード（2026-12-22 福井さん）：率と補足は隠し、カーソルを乗せると小窓（.bl-pop・public/mcbales.js blHover）に出す。
+     カーソルの無い画面（スマホ・タブレット）では見る手段が無くなるので隠さない */
+  @media (hover:hover){.bl-lc .bl-rt3,.bl-lc .bl-hov,.bl-lc:not(.srcs):has(.bl-rt3) > small:not(.bl-grp-err):not(.bl-out){display:none;} .bl-lc{min-height:84px;} .bl-lc.main{min-height:84px;}}
+  .bl-pop{position:fixed;z-index:9990;left:0;top:0;box-sizing:border-box;width:max-content;max-width:min(320px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:hidden;pointer-events:none;display:flex;flex-direction:column;gap:7px;background:#fff;border:1px solid #9FD9DF;border-radius:12px;box-shadow:0 10px 28px rgba(15,61,68,.18);padding:11px 14px;font-size:11.5px;line-height:1.55;color:#3F5559;}
+  .bl-pop[hidden]{display:none;} .bl-pop .bl-rt3{flex-wrap:nowrap;gap:16px;} .bl-pop .bl-rt3 b{font-size:17px;} .bl-pop .bl-rt3 small{font-size:11px;} .bl-pop .bl-rt3 i{font-size:10.5px;}
+  .bl-pop .bl-lc-td{display:block;white-space:normal;max-width:100%;} .bl-pop .bl-lc-td > small{display:block;white-space:normal;margin:2px 0 0;}
+  .bl-lc.mem .bl-mkv{align-items:flex-start;gap:10px;} .bl-mkv .bl-lc-k,.bl-mkv .n,.bl-lc-usable{white-space:nowrap;} .bl-lc-usable{font-size:11px;} .bl-lc-usable b{display:block;}
+  .bl-pop > small{font-size:11px;color:#5C7377;} .bl-pop .tx{white-space:pre-line;border-top:1px solid #E3F0F2;padding-top:6px;}
+  .bl-srcs-l{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));} .bl-srcs-l button span{flex:1;min-width:0;} .bl-srcs-l button .bl-rt3,.bl-msrc-l button .bl-rt3{flex:none;grid-column:1/-1;} .bl-srcs-l button .bl-rt3 span,.bl-msrc-l button .bl-rt3 span{flex:none;overflow:visible;}
+  .bl-lc.msrc{grid-column:1/-1;} .bl-msrc-hd,.bl-msrc-l button{display:grid;grid-template-columns:minmax(0,1fr) 54px 72px 76px;gap:6px;align-items:center;}
   .bl-msrc-hw{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px;} .bl-msrc-hd{font-size:11px;font-weight:700;color:#5C7377;padding:2px 8px;border-bottom:1px solid #E3F0F2;} .bl-msrc-hd span:not(:first-child){text-align:right;}
   .bl-msrc-l{width:100%;max-height:420px;overflow:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px;}
   @media (max-width:900px){.bl-msrc-hw,.bl-msrc-l{grid-template-columns:1fr;} .bl-msrc-hw .bl-msrc-hd:nth-child(2){display:none;}}
@@ -159,6 +167,10 @@
   .bl-thpop label input{accent-color:#0E9AA7;width:15px;height:15px;margin:0;} .bl-thpop label:has(input:checked){background:#DDF5F7;font-weight:800;color:#0B6E78;}
   .bl-thpop-f{display:flex;justify-content:space-between;gap:6px;border-top:1px solid #E3F0F2;margin-top:4px;padding:6px 4px 2px;}
   .bl-thpop-f button{border:1px solid #CFE6EA;background:#fff;color:#0B6E78;font:inherit;font-size:12px;font-weight:700;padding:5px 12px;border-radius:999px;cursor:pointer;} .bl-thpop-f button.ok{background:#0E9AA7;border-color:#0E9AA7;color:#fff;}
+  /* 列の見出しの並べ替え・絞り込みと、いま効いている条件の札（2026-12-22 福井さん） */
+  .bl-ths{border:0;background:transparent;color:inherit;font:inherit;font-weight:700;padding:2px 0;cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;} .bl-ths:hover,.bl-ths.on{color:#0B6E78;} .bl-ths svg path{fill:#C3D5D8;} .bl-ths svg path.on{fill:#0E9AA7;} .bl-ths:focus-visible,.bl-thf:focus-visible{outline:2px solid #0E9AA7;outline-offset:2px;border-radius:6px;}
+  .bl-thpop-t,.bl-thpop-r input,.bl-thpop>select{height:34px;border:1px solid #CFE6EA;border-radius:9px;padding:0 9px;font:inherit;font-size:13px;color:#0F3D44;background:#fff;box-sizing:border-box;} .bl-thpop-t{width:260px;margin:2px 2px 6px;} .bl-thpop>select{margin:0 2px 4px;} .bl-thpop-r{display:flex;align-items:center;gap:6px;margin:2px 2px 6px;font-size:12px;color:#5C7377;} .bl-thpop-r input[type=number]{width:96px;} .bl-thpop-r input[type=date]{width:138px;}
+  .bl-cfs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;} .bl-cfs button{display:inline-flex;align-items:center;gap:6px;max-width:320px;border:1px solid #9FD9DF;background:#DDF5F7;color:#0B6E78;font:inherit;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;cursor:pointer;} .bl-cfs button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .bl-cfs button svg{flex:none;} .bl-cfs button:hover{background:#C9EEF2;} .bl-cfs .all{background:#fff;border-color:#CFE6EA;}
   .bl-hfind{min-width:260px;} .bl-hfind input{border:0;outline:0;flex:1;min-width:0;font:inherit;font-size:13px;background:transparent;color:#0F3D44;} #blMain .bl-find{margin-top:10px;} #mcHeadList .mt-btn{height:34px;}
   /* リードの一覧を見やすく（2026-11-22）：数字はたたむ・表の行を広く・見出しを上に止める */
   .bl-cnt{font-size:13px;font-weight:700;color:#0B6E78;background:#DDF5F7;border-radius:99px;padding:2px 10px;margin-left:6px;vertical-align:middle;}
@@ -397,6 +409,60 @@
   .la-leg2{display:flex;flex-wrap:wrap;gap:2px 10px;margin-top:6px;font-size:10.5px;color:#3F5559;} .la-leg2 span{display:inline-flex;align-items:center;gap:4px;}
   .la-heat{overflow-x:auto;} .la-heat table{border-collapse:separate;border-spacing:3px;font-size:11px;} .la-heat th{font-weight:700;color:#3F5559;text-align:left;white-space:nowrap;max-width:110px;overflow:hidden;text-overflow:ellipsis;padding:2px 4px;}
   .la-heat thead th{font-size:10.5px;text-align:center;} .la-heat td{min-width:52px;text-align:center;border-radius:6px;padding:3px 4px;} .la-heat td b{display:block;font-size:12px;} .la-heat td small{font-size:9.5px;opacity:.8;} .la-heat td.e{color:#B8C9C4;background:#F7FAF9;}
+  /* コール分析（public/mccallstats.js・2026-12-18 餌取さん「①組織全体 ②週ごと ③個人ごと ④個人×週ごと。月単位で選べるように」「コール分析というタブを新たに作って移して」）：リスト分析の部品（la-*）に、表だけ足す */
+ 
+  .cs section{display:flex;flex-direction:column;gap:4px;} .cs-h{margin:4px 0 0;font-size:14px;color:#0F3D44;} .cs-sub{font-size:11px;color:#5C7377;}
+  .cs-kpis{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));} .la-k.ap b{color:#0d5b47;}
+  .cs-tw{overflow-x:auto;background:#fff;border:1px solid #DDEFF2;border-radius:12px;}
+  .cs-tbl{width:100%;border-collapse:collapse;font-size:12.5px;color:#0F3D44;} .cs-tbl th,.cs-tbl td{padding:7px 12px;border-top:1px solid #EEF4F4;white-space:nowrap;}
+  .cs-tbl thead th{border-top:0;font-size:11px;font-weight:800;color:#5C7377;text-align:right;} .cs-tbl thead th:first-child,.cs-tbl thead th.w{text-align:left;}
+  .cs-tbl tbody th{text-align:left;font-weight:800;vertical-align:top;} .cs-tbl td{text-align:right;font-variant-numeric:tabular-nums;} .cs-tbl td.w{text-align:left;color:#5C7377;}
+  .cs-tbl td.cn{color:#0B6E78;font-weight:700;} .cs-tbl td.ca{color:#1d9e75;font-weight:700;} .cs-tbl td.ap{color:#0d5b47;font-weight:700;}
+  .cs-tbl tr.zero{color:#9AAEB1;} .cs-tbl tr.zero td{color:#9AAEB1;font-weight:400;} .cs-tbl td.e{text-align:center;color:#9AAEB1;}
+  .cs-pw tbody tr:not(.top) th,.cs-pw tbody tr:not(.top) td{border-top-color:#F6F9F9;}
+  /* 施策分析（public/mcmeasana.js・2026-12-21 福井さん「今かけさせている／いないリストを整理し、ほかと比べた数字の変化を見えるように」）：リスト分析・コール分析の部品（la-*・cs-*）に足す */
+  .ms-sums{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:8px;}
+  .ms-sum{background:#fff;border:1px solid #DDEFF2;border-left:4px solid #1d9e75;border-radius:12px;padding:8px 12px;} .ms-sum.off{border-left-color:#9AAEB1;}
+  .ms-sum h5{margin:0 0 6px;font-size:13px;color:#0F3D44;display:flex;align-items:center;gap:6px;} .ms-sum h5 small{font-size:11px;color:#5C7377;font-weight:700;}
+  .ms-sn{display:flex;flex-wrap:wrap;gap:4px 14px;} .ms-sn span{display:flex;flex-direction:column;font-size:10.5px;font-weight:800;color:#5C7377;} .ms-sn b{font-size:17px;color:#0F3D44;font-variant-numeric:tabular-nums;}
+  .ms .cs-h small{margin-left:8px;font-weight:400;} .ms-unit{align-self:flex-start;}
+  .ms-opts{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;} .ms-lb{font-size:11px;font-weight:800;color:#5C7377;align-self:center;margin-right:2px;}
+  .ms-sn small{font-size:10.5px;font-weight:800;} .ms-sn small.up{color:#1d9e75;} .ms-sn small.dn{color:#B45309;} .ms-sn small.n{color:#9AAEB1;font-weight:400;}
+  .ms-btn{display:inline-flex;align-items:center;gap:4px;border:1px solid #CDE9E0;background:#fff;color:#0d5b47;font:inherit;font-size:11.5px;font-weight:800;padding:3px 10px;border-radius:999px;cursor:pointer;white-space:nowrap;}
+  .ms-btn.go{background:#E8F6F0;border-color:#5DCAA5;} .ms-btn.go:hover{background:#d4efe4;} .ms-btn.stop{color:#B45309;border-color:#F1D3B5;} .ms-btn.stop:hover{background:#FDF3EA;} .ms-btn:disabled{opacity:.5;cursor:default;}
+  .ms-tbl td.ms-act{text-align:left;} .ms-tbl td.ms-act .ms-btn+.ms-btn{margin-left:4px;}
+  .ms-push{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;background:#fff;border:1px solid #CDE9E0;border-radius:12px;padding:8px 12px;font-size:12.5px;}
+  .ms-push b{display:inline-flex;align-items:center;gap:5px;color:#0d5b47;} .ms-push select{height:30px;border:1px solid #CFE6E9;border-radius:8px;padding:0 8px;font:inherit;font-size:12.5px;max-width:320px;} .ms-push small{flex-basis:100%;color:#5C7377;font-size:11px;}
+  .la-glink{border:0;background:none;padding:0;font:inherit;color:#0d5b47;text-decoration:underline;text-underline-offset:2px;cursor:pointer;text-align:left;}
+  .ms-idle li{align-items:center;} .ms-idle li span{flex:1 1 auto;min-width:80px;} .ms-idle li b,.ms-idle li .ms-btn{flex:none;} .ms-idle li .ms-btn{margin-left:4px;}
+  .ms-tbl tbody th{max-width:280px;} .ms-nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .ms-sub{display:block;font-size:10.5px;font-weight:400;color:#5C7377;white-space:normal;}
+  .ms-tbl td small{display:block;font-size:10.5px;font-weight:800;} .ms-tbl td.ms-r b{font-weight:700;} .ms-tbl small.up{color:#1d9e75;} .ms-tbl small.dn{color:#B45309;} .ms-tbl small.n{color:#9AAEB1;font-weight:400;}
+  .ms-tbl small.ms-tl{display:inline;color:#5C7377;font-weight:400;} .ms-tbl tr.few td,.ms-tbl tr.few th .ms-nm{color:#7A9093;}
+  .ms-bar{min-width:120px;} .ms-bar .tr{position:relative;display:block;height:12px;background:#EEF5F3;border-radius:999px;}
+  .ms-bar .tr i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:#1d9e75;} .ms-bar .tr i.dn{background:#E8A867;} .ms-bar .tr i.n{background:#C9D6D8;}
+  .ms-bar .tr em{position:absolute;top:-3px;bottom:-3px;border-left:2px dashed #0d5b47;}
+  /* 追加・割り振りごと（2026-12-24 福井さん）：グループの見出しの行と、入れた回の行・内訳 */
+  .ms-add tr.ms-gr th,.ms-add tr.ms-gr>td{background:#F1FAF6;border-top:1px solid #CDE9E0;} .ms-add tr.ms-gr .ms-nm{color:#0d5b47;font-size:13px;}
+  .ms-add tr.ms-ev>th{padding-left:22px;} .ms-evb{display:inline-flex;align-items:center;gap:5px;border:0;background:none;padding:0;font:inherit;font-weight:700;color:#0B6E78;cursor:pointer;} .ms-evb:hover{text-decoration:underline;}
+  .ms-ca{flex:none;transition:transform .15s;} .ms-ev.op .ms-ca{transform:rotate(90deg);} .ms-live{font-style:normal;font-size:10px;font-weight:800;color:#0d5b47;background:#E8F6F0;border-radius:999px;padding:1px 7px;}
+  .ms-add tr.ms-evd>td{background:#FAFCFC;text-align:left;padding:8px 12px 12px 22px;} .ms-pts{display:grid;grid-template-columns:repeat(auto-fit,minmax(480px,1fr));gap:10px 18px;align-items:start;} .ms-pts>div{min-width:0;overflow-x:auto;} .ms-pts h6{margin:0 0 4px;font-size:11.5px;color:#3F5559;}
+  .ms-pt th,.ms-pt td{padding:4px 8px;font-size:11.5px;} .ms-pt tbody th{max-width:200px;}
+  .ms-idle{background:#fff;border:1px solid #DDEFF2;border-radius:12px;padding:8px 12px;font-size:12.5px;} .ms-idle summary{cursor:pointer;font-weight:800;color:#0B6E78;}
+  .ms-idle ul{list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:2px 16px;} .ms-idle li{display:flex;justify-content:space-between;gap:8px;padding:2px 0;border-top:1px solid #F0F5F4;}
+  .ms-idle li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#0F3D44;} .ms-idle li b{color:#5C7377;font-weight:700;white-space:nowrap;}
+  /* コール分析の「定量面・定性面」のタブと、定性面（AI が文字起こしから書いた文章）のカード（2026-12-18 餌取さん） */
+  .cs-vt{display:flex;gap:2px;border-bottom:1px solid #DDEFF2;} .cs-vt button{border:0;background:none;font:inherit;font-size:13px;font-weight:800;color:#5C7377;padding:7px 14px;cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-1px;}
+  .cs-vt button.on{color:#0d5b47;border-bottom-color:#1d9e75;} .cs-vt button:hover{color:#0d5b47;}
+  [data-cbody]{display:flex;flex-direction:column;gap:10px;}
+  .cs-qhead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;} .cs-qhead .mc-note{flex:1;min-width:240px;}
+  .cs-qc{background:#fff;border:1px solid #DDEFF2;border-radius:14px;padding:12px 14px;} .cs-qc h4{margin:0 0 8px;font-size:15px;color:#0F3D44;display:flex;align-items:baseline;gap:10px;} .cs-qc h4 small{font-size:11px;font-weight:700;color:#5C7377;}
+  .cs-q2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;} @media (max-width:900px){ .cs-q2{grid-template-columns:1fr;} }
+  .cs-q2 h5{margin:0 0 6px;font-size:12.5px;color:#0d5b47;padding:3px 8px;background:#F1FAF6;border-radius:8px;display:inline-block;}
+  .cs-qov{margin:0 0 6px;font-size:12.5px;line-height:1.7;color:#0F3D44;}
+  .cs-qli{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;font-size:12.5px;line-height:1.6;color:#0F3D44;} .cs-qli b{font-weight:800;} .cs-qli small{font-size:10.5px;color:#5C7377;margin-left:4px;}
+  .cs-qli span{display:block;color:#3F5559;} .cs-qli em{display:block;font-style:normal;color:#1d9e75;font-weight:700;}
+  .cs-qask{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#fff;border:1px dashed #B8DCCF;border-radius:10px;padding:6px 10px;} .cs-qask code{flex:1;min-width:240px;font-family:inherit;font-size:12.5px;color:#0d5b47;font-weight:700;}
+  .cs-qn{display:block;margin-top:6px;font-size:10.5px;color:#9AAEB1;} .cs-qerr{margin:0;font-size:12px;font-weight:700;color:#C43D3D;}
   /* かけ先分析（public/mctodayana.js・2026-12-01 福井さん）：今日かけるリストに割り振った会社と、その中でかけた会社 */
   .ta-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;}
   .ta-k{border:1px solid #DDEFF2;border-radius:12px;padding:6px 10px;display:flex;flex-direction:column;gap:1px;min-width:0;} .ta-k span{font-size:11px;font-weight:700;color:#5C7377;} .ta-k small{font-size:11px;color:#6B7C80;} .ta-k b{font-size:20px;font-weight:800;color:#0F3D44;} .ta-k b small{font-size:11px;margin-left:2px;color:#5C7377;}
@@ -501,6 +567,51 @@
   .ico-cs{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3C/svg%3E");}
   /* 顧客リスト（MOCHICA を使っている会社）（2026-11-30 福井さん）。中身は mccust.js */
   .ico-cust{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 21V6.5A2.5 2.5 0 0 1 7.5 4h6A2.5 2.5 0 0 1 16 6.5V9h1.5A2.5 2.5 0 0 1 20 11.5V21z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3Crect x='8' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='8' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='9' y='16' width='3.5' height='5' rx='1'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 21V6.5A2.5 2.5 0 0 1 7.5 4h6A2.5 2.5 0 0 1 16 6.5V9h1.5A2.5 2.5 0 0 1 20 11.5V21z' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'/%3E%3Crect x='8' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='7.5' width='2' height='2' rx='.6'/%3E%3Crect x='8' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='11.5' y='11.5' width='2' height='2' rx='.6'/%3E%3Crect x='9' y='16' width='3.5' height='5' rx='1'/%3E%3C/svg%3E");}
+  .ico-ai{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 4c.8 4.6 2.4 6.2 7 7-4.6.8-6.2 2.4-7 7-.8-4.6-2.4-6.2-7-7 4.6-.8 6.2-2.4 7-7zM19 15v5M16.5 17.5h5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M11 4c.8 4.6 2.4 6.2 7 7-4.6.8-6.2 2.4-7 7-.8-4.6-2.4-6.2-7-7 4.6-.8 6.2-2.4 7-7zM19 15v5M16.5 17.5h5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");}
+  /* メール一斉配信・フォーム営業（public/mcbulk.js・2026-12-24）。色は mccall.css の変数と同じ値（--c-deep #0B6E78 ほか）。文字は12px以上、押せる所は32px以上 */
+  .ico-mail,.ico-form{-webkit-mask-size:contain;mask-size:contain;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-position:center;mask-position:center;background:currentColor;display:inline-block;width:18px;height:18px;}
+  .ico-mail{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3.5' y='5.5' width='17' height='13' rx='3' fill='none' stroke='black' stroke-width='2'/%3E%3Cpath d='m5 8 7 5 7-5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3.5' y='5.5' width='17' height='13' rx='3' fill='none' stroke='black' stroke-width='2'/%3E%3Cpath d='m5 8 7 5 7-5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");}
+  .ico-form{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='4.5' y='3.5' width='15' height='17' rx='3' fill='none' stroke='black' stroke-width='2'/%3E%3Cpath d='M8.5 9h7M8.5 13h7M8.5 16.5h4' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='4.5' y='3.5' width='15' height='17' rx='3' fill='none' stroke='black' stroke-width='2'/%3E%3Cpath d='M8.5 9h7M8.5 13h7M8.5 16.5h4' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");}
+  .bk{display:flex;flex-direction:column;gap:10px;max-width:1100px;} .bk-top{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px 12px;}
+  .bk label{display:flex;flex-direction:column;gap:3px;font-size:12px;font-weight:700;color:var(--c-muted);} .bk-sel{min-width:320px;}
+  .bk input:not([type=checkbox]),.bk select,.bk textarea{font:inherit;font-size:13px;color:var(--c-ink);border:1px solid #BFD9DC;border-radius:10px;padding:7px 10px;background:#fff;min-height:34px;}
+  .bk input:focus-visible,.bk select:focus-visible,.bk textarea:focus-visible,.bk-btn:focus-visible,.bk-tabs button:focus-visible{outline:2px solid var(--c-accent);outline-offset:1px;}
+  .bk textarea{line-height:1.7;resize:vertical;} .bk input:disabled,.bk textarea:disabled{background:var(--c-bg);color:var(--c-muted);}
+  .bk-btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;border:1px solid #BFD9DC;background:#fff;color:var(--c-deep);font:inherit;font-size:13px;font-weight:800;padding:0 14px;border-radius:999px;cursor:pointer;white-space:nowrap;transition:transform .12s,background .12s;}
+  .bk-btn:hover{background:var(--c-soft);} .bk-btn:active{transform:scale(.97);} .bk-btn.pri{background:var(--c-deep);border-color:var(--c-deep);color:#fff;} .bk-btn.pri:hover{background:#09575F;}
+  .bk-note{font-size:13px;line-height:1.7;border-radius:12px;padding:8px 14px;} .bk-note.warn{background:var(--c-warn-soft);color:var(--c-warn);border:1px solid #F1D3B5;} .bk-note.ok{background:var(--c-doc-soft);color:#0d5b47;}
+  .bk-box{background:#fff;border:1px solid var(--c-line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;} .bk-h{display:flex;align-items:center;gap:10px;font-size:15px;color:var(--c-ink);} .bk-h .bk-btn{margin-left:auto;}
+  .bk-tabs{display:flex;gap:4px;border-bottom:1px solid var(--c-line);} .bk-tabs button{all:unset;cursor:pointer;padding:8px 14px;font-size:13px;font-weight:800;color:var(--c-muted);border-bottom:2px solid transparent;} .bk-tabs button:hover{color:var(--c-deep);} .bk-tabs button.on{color:var(--c-deep);border-bottom-color:var(--c-accent);}
+  .bk-pane{display:flex;flex-direction:column;gap:10px;} .bk-row{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px 12px;} .bk-col{display:flex;flex-direction:column;gap:10px;max-width:760px;}
+  .bk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px 12px;margin:8px 0;} .bk-sub{font-size:12px;line-height:1.7;color:var(--c-muted);margin:0;} .bk-msg{font-size:13px;color:var(--c-deep);font-weight:700;}
+  .bk-chips{display:flex;flex-wrap:wrap;gap:6px;} .bk-chip{font-size:12px;font-weight:700;background:var(--c-bg);color:var(--c-ink);border-radius:99px;padding:3px 12px;}
+  .bk-st{font-size:12px;font-weight:800;border-radius:99px;padding:1px 10px;background:var(--c-bg);color:var(--c-muted);white-space:nowrap;} .bk-st.sent,.bk-st.done{background:var(--c-doc-soft);color:#0d5b47;} .bk-st.dry,.bk-st.scheduled,.bk-st.running{background:var(--c-soft);color:var(--c-deep);} .bk-st.failed,.bk-st.unsub{background:var(--c-danger-soft);color:var(--c-danger);} .bk-st.skipped,.bk-st.canceled{background:#EEF2F2;color:var(--c-muted);}
+  .bk-wrap{overflow:auto;max-height:520px;border:1px solid var(--c-line);border-radius:12px;} .bk-tbl{width:100%;border-collapse:collapse;font-size:13px;} .bk-tbl th{position:sticky;top:0;background:var(--c-bg);text-align:left;padding:7px 10px;font-size:12px;color:var(--c-deep);border-bottom:1px solid var(--c-line);} .bk-tbl td{padding:7px 10px;border-bottom:1px solid #EEF4F4;vertical-align:top;} .bk-tbl tr.skipped td{color:var(--c-muted);}
+  .bk-find{display:flex;flex-direction:column;gap:2px;max-height:200px;overflow:auto;} .bk-pk{flex-direction:row !important;align-items:center;gap:8px !important;font-weight:400 !important;color:var(--c-ink) !important;padding:4px 6px;border-radius:8px;cursor:pointer;} .bk-pk:hover{background:var(--c-bg);} .bk-pk small{color:var(--c-muted);}
+  .bk-id{border:1px solid var(--c-line);border-radius:12px;padding:6px 12px;} .bk-id summary{cursor:pointer;font-size:13px;font-weight:800;color:var(--c-deep);min-height:28px;display:flex;align-items:center;gap:8px;}
+  .bk-prev{margin-top:2px;} .bk-pv{background:var(--c-bg);border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:4px;} .bk-pv pre{white-space:pre-wrap;font:inherit;font-size:13px;line-height:1.7;margin:0;color:var(--c-ink);}
+  .bk-err{margin:0;font-size:12.5px;color:var(--c-danger);font-weight:700;} .bk-warn{margin:0;font-size:12.5px;color:var(--c-warn);} .bk-ok{margin:0;font-size:12.5px;color:#0d5b47;}
+  .bk-empty{background:#fff;border:1px dashed #BFD9DC;border-radius:14px;padding:28px;text-align:center;color:var(--c-muted);font-size:13px;}
+  @media (prefers-reduced-motion:reduce){.bk-btn{transition:none;}}
+  /* AI利用状況（public/mcaiuse.js・2026-12-22 福井さん）：リスト分析・コール分析の部品（la-*・cs-*）に足す */
+  .ai{display:flex;flex-direction:column;gap:10px;} .ai-box{background:#fff;border:1px solid #DDEFF2;border-radius:12px;padding:10px 14px;}
+  .ai-mh{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin-bottom:6px;} .ai-mh h3{margin:0;font-size:14px;color:#0F3D44;} .ai-r{margin-left:auto;display:inline-flex;align-items:center;flex-wrap:wrap;gap:8px;}
+  .ai-sub{font-size:11.5px;color:#5C7377;line-height:1.7;margin:0;} .ai-st{font-size:11px;font-weight:800;border-radius:99px;padding:1px 9px;} .ai-st.ok{background:#E3F4EC;color:#0d5b47;} .ai-st.ng{background:#FDEDE4;color:#A2480C;}
+  .ai-m{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;font-size:13px;color:#3F5559;} .ai-m b{font-size:28px;line-height:1.2;color:#0F3D44;}
+  .ai-g{height:10px;background:#EEF5F3;border-radius:99px;overflow:hidden;margin:6px 0;} .ai-g i{display:block;height:100%;background:#1d9e75;border-radius:99px;} .ai-g i.near{background:#D98A2B;} .ai-g i.over{background:#B4441F;}
+  .ai-warn{margin-top:8px;font-size:12.5px;line-height:1.7;color:#7A3A0C;background:#FFF6EE;border:1px solid #F1D3B5;border-radius:10px;padding:8px 12px;}
+  .ai-lim{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 10px;margin-top:8px;font-size:12.5px;color:#3F5559;} .ai-lim b{color:#0F3D44;}
+  .ai-ch{display:flex;gap:2px;height:150px;border-bottom:0;} .ai-ch .c{flex:1 1 0;min-width:0;display:flex;flex-direction:column;position:relative;outline:0;} .ai-ch .p{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:2px;border-bottom:1px solid #D9ECEE;}
+  .ai-ch .p i{display:block;width:100%;max-width:24px;min-height:1px;flex:none;background:#0E9AA7;border-radius:4px 4px 0 0;} .ai-ch .c:hover .p,.ai-ch .c:focus .p{background:#F2FAFB;} .ai-ch em{height:18px;font-style:normal;font-size:10.5px;color:#5C7377;text-align:center;white-space:nowrap;}
+  .ai-ch .c:hover::after,.ai-ch .c:focus::after{content:attr(data-tipx);position:absolute;z-index:5;left:50%;top:4px;transform:translateX(-50%);white-space:pre;background:#0F3D44;color:#fff;font-size:11.5px;line-height:1.6;border-radius:8px;padding:6px 10px;pointer-events:none;}
+  .ai-ch .c:nth-child(-n+4):hover::after,.ai-ch .c:nth-child(-n+4):focus::after{left:0;transform:none;} .ai-ch .c:nth-last-child(-n+4):hover::after,.ai-ch .c:nth-last-child(-n+4):focus::after{left:auto;right:0;transform:none;}
+  .ai-tbl tbody th{font-weight:700;} .ai-tbl td small{display:block;font-size:10.5px;color:#5C7377;} .ai-tbl .ai-fn{display:block;font-size:10.5px;font-weight:400;color:#5C7377;max-width:420px;overflow:hidden;text-overflow:ellipsis;} .ai-tbl td.w{color:#0F3D44;} .ai-tbl td.ng,.ai-ng{color:#B4441F;font-weight:700;}
+  .ai-tbl tr.go{cursor:pointer;} .ai-tbl tr.go:hover>*,.ai-tbl tr.go:focus>*{background:#F2FAFB;} .ai-tbl tr.go.on>*{background:#DDF5F7;} .ai-tbl td.y{min-width:130px;} .ai-hb{display:block;height:5px;background:#EEF5F3;border-radius:99px;margin-top:3px;} .ai-hb i{display:block;height:100%;background:#0E9AA7;border-radius:99px;}
+  .ai .ai-tag{display:inline-block;margin-left:6px;font-size:10.5px;font-weight:800;border-radius:99px;padding:0 7px;} .ai .ai-tag.on{background:#E3F4EC;color:#0d5b47;} .ai .ai-tag.off{background:#EEF2F2;color:#5C7377;}
+  .ai-btn{display:inline-flex;align-items:center;border:1px solid #CDE9E0;background:#fff;color:#0d5b47;font:inherit;font-size:11.5px;font-weight:800;padding:3px 11px;border-radius:999px;cursor:pointer;text-decoration:none;white-space:nowrap;} .ai-btn:hover,.ai-btn.on{background:#E8F6F0;} .ai-more{margin-top:8px;}
+  .ai-ck{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:#3F5559;cursor:pointer;} .ai-log{max-height:560px;overflow:auto;} .ai-log thead th{position:sticky;top:0;background:#fff;z-index:1;}
+  .ai-un{margin-top:8px;font-size:12.5px;} .ai-un summary{cursor:pointer;font-weight:800;color:#0B6E78;} .ai-un ul{list-style:none;margin:6px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:4px 14px;} .ai-un li small:not(.ai-tag){margin-left:6px;color:#5C7377;}
+  .ai-mo{display:flex;gap:14px;font-size:12.5px;color:#3F5559;padding:4px 0;border-top:1px solid #EEF4F4;} .ai-mo span:first-child{flex:1;} .ai-mo b{min-width:80px;text-align:right;color:#0F3D44;}
   .mcu-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin-bottom:12px;}
   .mcu-card{display:flex;flex-wrap:wrap;align-items:baseline;align-content:flex-start;gap:2px 4px;text-align:left;background:#fff;border:1px solid var(--c-line);border-radius:14px;padding:10px 14px;font:inherit;color:var(--c-ink);cursor:pointer;}
   .mcu-card small{flex:0 0 100%;font-size:12px;font-weight:700;color:var(--c-muted);}
@@ -566,6 +677,11 @@
     <a class="side-item" id="mcCsLink" href="/mccs.html" hidden><span class="side-ico ico-cs"></span><span class="side-label">CS管理</span></a>
     <!-- ダッシュボード：商談プロセスの計画と実績のずれ。開くたびに SF・Zoom Phone・シフト表を読む（2026-11-17 福井） -->
     <a class="side-item" data-go="dash"><span class="side-ico ico-ana"></span><span class="side-label">ダッシュボード</span></a>
+    <!-- AI利用状況：MOCHICA のキーの Gemini を何にいくら使ったか（2026-12-22 福井さん）。管理者だけに mochica.js が出す -->
+    <a class="side-item" id="mcAiLink" data-go="ai" hidden><span class="side-ico ico-ai"></span><span class="side-label">AI利用状況</span></a>
+    <!-- メール一斉配信・フォーム営業（2026-12-24 福井さん「ASUMOで実装していた内容を参考にして…SHOBOに新規サイドバーをそれぞれ追加」）。中身は mcbulk.js。実際に送るのは、サーバーのスイッチが OFF の間は止めてある -->
+    <a class="side-item" data-go="mail"><span class="side-ico ico-mail"></span><span class="side-label">メール一斉配信</span></a>
+    <a class="side-item" data-go="form"><span class="side-ico ico-form"></span><span class="side-label">フォーム営業</span></a>
     <div class="side-sep"></div>
     <a class="side-item side-app side-hi" href="/home.html"><img class="side-app-ico" src="/kinbot.svg" alt="" /><span class="side-label">kinbot（DOC）</span></a>
     <div class="side-foot"><span id="who" class="who"></span><a href="#" id="logout" class="side-logout">ログアウト</a></div>
@@ -619,11 +735,16 @@
     <!-- 架電（テレアポ）：DOC の kincall とは別に新しく作った画面（2026-11-16）。中身は mccall.js -->
     <section data-pane="call" hidden><div id="mcCallView"><div class="mc-note">読み込んでいます…</div></div></section>
     <!-- ダッシュボードは別ページ（mcdash.html）を中に開く。画面の部品の名前がぶつからないようにするため（2026-11-17） -->
-    <section data-pane="dash" hidden><iframe id="mcDashFrame" title="ダッシュボード" data-src="/mcdash.html?v=20261201fct" style="width:100%;height:calc(100vh - 96px);min-height:600px;border:0;background:transparent;display:block"></iframe></section>
+    <section data-pane="dash" hidden><iframe id="mcDashFrame" title="ダッシュボード" data-src="/mcdash.html?v=20261222isd2" style="width:100%;height:calc(100vh - 96px);min-height:600px;border:0;background:transparent;display:block"></iframe></section>
     <!-- MOCHICALL で取ったアポの一覧（2026-11-26 福井さん）。中身は mccall.js の mcApoView が入れる -->
     <section data-pane="apo" hidden><div id="mcApoBox" class="mca"></div></section>
     <!-- 顧客リスト（2026-11-30 福井さん）。中身は mccust.js の mcCustView が入れる -->
     <section data-pane="cust" hidden><div id="mcCustBox" class="mca"></div></section>
+    <!-- AI利用状況（2026-12-22 福井さん）。中身は mcaiuse.js -->
+    <section data-pane="ai" hidden><div id="mcAiBox"></div></section>
+    <!-- メール一斉配信・フォーム営業（2026-12-24）。中身は mcbulk.js -->
+    <section data-pane="mail" hidden><div id="mcMailBox"></div></section>
+    <section data-pane="form" hidden><div id="mcFormBox"></div></section>
     <section data-pane="doc" hidden><div class="mc-box"><h2>DOC の議事録（見るだけ）</h2>
       <p class="mc-note">DOC の商談の議事録は、商談履歴で見られます（直したり、DOC の Salesforce に書いたりはしません）。</p>
       <p style="margin-top:12px"><a class="mc-btn" style="display:inline-flex;align-items:center;text-decoration:none" href="/history.html" target="_blank" rel="noopener">DOC の商談履歴を開く ↗</a></p></div></section>
@@ -643,27 +764,33 @@
   <script src="/mcsnap.js?v=20261202fct"></script>
   <script src="/mccols.js?v=20261201col"></script>
   <script src="/mcmodel.js?v=20261213model2"></script>
-  <script src="/mcbales.js?v=20261213model2"></script>
-  <script src="/mcflow.js?v=20261211kakeru"></script>
-  <script src="/mccuts.js?v=20261214fill"></script>
+  <script src="/mcbales.js?v=20261223apooff"></script>
+  <script src="/mcflow.js?v=20261222recent30"></script>
+  <script src="/mccuts.js?v=20261221sfl"></script>
   <script src="/mctodayana.js?v=20261211kakeru"></script>
-  <script src="/mclistana.js?v=20261214when"></script>
+  <script src="/mclistana.js?v=20261224grp"></script>
+  <!-- リスト管理の「コール分析」タブ（2026-12-18 餌取さん）。mcbales.js が呼ぶ -->
+  <script src="/mccallstats.js?v=20261218qclaude"></script>
+  <!-- リスト管理の「施策分析」タブ（2026-12-21 福井さん）。mcbales.js が呼ぶ -->
+  <script src="/mcmeasana.js?v=20261224adds"></script>
   <script src="/mcmylist.js?v=20261211kakeru"></script>
   <script src="/caseshare.js?v=20261116c"></script>
   <!-- kinbot のロボ（左上の顔を押すと相談できる窓）を MOCHICA にも（2026-11-16 田中さん） -->
   <script src="/kbchat.js?v=20261119f" defer></script>
   <!-- 開発期間だけの「困った」ボタン（押すと MOCHICALL のエラーの記録を開発メモへ送る）。最初のエラーから拾うため mccall.js より前に読む。開発期間が終わったらこの1行を消す（2026-11-25 福井さん） -->
+  <script src="/mcaiuse.js?v=20261222aiuse"></script>
+  <script src="/mcbulk.js?v=20261224bulk2"></script>
   <script src="/mchelp.js?v=20261126help"></script>
   <!-- ボタン・タブの使われ方を数える（使われない機能を消すかどうかオーナーが決める材料。何も消さない）。数え終わったらこの1行を消す（2026-11-27 福井さん） -->
   <script src="/mcusage.js?v=20261127use"></script>
   <!-- コールモード（結果を入れたら次の会社に自動で発信）。mccall.js が最初に使うので、その前に読む（2026-12-05 福井さん） -->
   <script src="/mccm.js?v=20261206cm"></script>
-  <script src="/mccall.js?v=20261214df"></script>
+  <script src="/mccall.js?v=20261225listtab2"></script>
   <!-- MOCHICALL の使い方・機能の案内（右上のボタンと、初めての人への自動の案内）。mccall.js が置いた部品を使うので、その後に読む（2026-11-23 福井さん） -->
   <script src="/mctour.js?v=20261211kakeru"></script>
   <!-- MOCHICALL の解説の吹き出し（部品にカーソルを2秒合わせると、その機能の解説が出る）（2026-11-23 福井さん） -->
   <script src="/mctip.js?v=20261211kakeru"></script>
-  <script src="/mccust.js?v=20261214csvonly"></script>
-  <script src="/mochica.js?v=20261210cs"></script>
+  <script src="/mccust.js?v=20261214nextfy"></script>
+  <script src="/mochica.js?v=20261224bulk"></script>
 </body>
 </html>

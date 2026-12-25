@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>LINEで報告｜kinbot</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800&family=Noto+Sans+JP:wght@500;700;800&display=swap" rel="stylesheet" />
+<style>
+  /* シフト提出のページと同じ見た目（スマホで LINE と行き来しながら使うため、縦に1列のカードで並べる） */
+  :root{ box-sizing:border-box; --line:#e2efe8; --text:#123a2e; --dim:#6b857b; --dim2:#9cb2a8;
+    --acc:#1d9e75; --acc2:#0d5b47; --acc3:#5DCAA5; --soft:#eaf7f1;
+    padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px); }
+  *{box-sizing:inherit} html,body{margin:0}
+  body{font-family:'Noto Sans JP','Inter',system-ui,sans-serif;color:var(--text);
+    background:radial-gradient(700px 400px at 50% -5%,rgba(93,202,165,.2),transparent 60%),linear-gradient(160deg,#0d5b47,#0a3f31);
+    min-height:100vh;display:grid;place-items:start center;padding:18px 10px 48px;grid-template-columns:minmax(0,1fr)}
+  .app{width:520px;max-width:100%;background:linear-gradient(180deg,#f6fbf9,#eef7f3);border-radius:26px;overflow:hidden;box-shadow:0 30px 70px -20px rgba(0,0,0,.5)}
+  .top{background:linear-gradient(180deg,#fff,#f3faf7);padding:18px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px}
+  .top .ic{width:40px;height:40px;border-radius:14px;background:linear-gradient(180deg,#22b587,#0d5b47);display:grid;place-items:center;flex:none}
+  .top .ic svg{width:22px;height:22px;color:#fff}
+  .hi{font-size:12px;color:var(--dim)} .h2{font-size:19px;font-weight:800;color:var(--acc2)}
+  .body{padding:14px;display:grid;gap:10px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px}
+  .card h3{margin:0 0 8px;font-size:14px;font-weight:800;color:var(--acc2);display:flex;align-items:center;gap:8px}
+  .num{width:22px;height:22px;border-radius:50%;background:var(--soft);color:var(--acc2);display:grid;place-items:center;font-size:12px;font-weight:800;flex:none}
+  .card p{margin:0;font-size:13px;line-height:1.7;color:#33544a}
+  .btn{border:0;cursor:pointer;font-weight:800;font-size:14px;padding:11px 16px;border-radius:12px;font-family:inherit;display:inline-flex;align-items:center;gap:6px}
+  .btn svg{width:16px;height:16px}
+  .btn.main{background:linear-gradient(180deg,#22b587,#0d5b47);color:#fff;box-shadow:0 10px 22px -12px rgba(29,158,117,.8)}
+  .btn.sub{background:#fff;border:1px solid var(--acc3);color:var(--acc2)}
+  .btn.warn{background:#fff;border:1px solid #f4d3da;color:#c03e56}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+  .code{font-family:'Inter',monospace;font-size:34px;font-weight:800;letter-spacing:.18em;color:var(--acc2);background:var(--soft);border-radius:14px;padding:10px 14px;text-align:center;margin-top:10px}
+  .hint{font-size:12px;color:var(--dim);margin-top:6px}
+  .linked{display:flex;align-items:center;gap:8px;font-size:13px;margin-top:6px}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--acc)}
+  .err{background:#fdeef0;border:1px solid #f4d3da;color:#c03e56;border-radius:12px;padding:10px 12px;font-size:13px;display:none}
+  .err.show{display:block}
+  .filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+  .filters select{padding:8px 10px;border:1px solid var(--line);border-radius:10px;font-family:inherit;font-size:13px;color:var(--text);background:#fff}
+  .rep{border-top:1px solid var(--line);padding:10px 0}
+  .rep:first-child{border-top:0}
+  .rep .meta{font-size:11px;color:var(--dim);display:flex;gap:8px;flex-wrap:wrap}
+  .rep .meta b{color:var(--acc2)}
+  .rep .txt{font-size:14px;white-space:pre-wrap;word-break:break-word;margin-top:3px;line-height:1.7}
+  .rep .txt.other{color:var(--dim)}
+  .empty{font-size:13px;color:var(--dim);text-align:center;padding:14px 0}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top">
+    <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 11.2c0-4 3.4-6.7 7.5-6.7s7.5 2.7 7.5 6.7-3.4 6.7-7.5 6.7c-.8 0-1.6-.1-2.3-.3L6 19.5l.9-3.3c-1.5-1.3-2.4-3-2.4-5z"/><path d="M8.8 10.4h6.4M8.8 13.2h4"/></svg></div>
+    <div><div class="hi">kinbot</div><div class="h2">LINEで報告</div></div>
+  </div>
+  <div class="body">
+    <div class="err" id="err"></div>
+
+    <div class="card" id="linkCard">
+      <h3><span class="num">1</span>kinbot の公式LINEを友だちに追加</h3>
+      <p id="addText">管理者から教わった「kinbot」の公式LINEを、友だちに追加してください。</p>
+      <div class="row" id="addRow" style="display:none"><a class="btn sub" id="addLink" href="#" target="_blank" rel="noopener">友だちに追加する</a></div>
+    </div>
+
+    <div class="card">
+      <h3><span class="num">2</span>連携コードを出して、LINE に送る</h3>
+      <p>下のボタンで出る6けたの数字を、kinbot の公式LINEのトークに送ると、あなたの LINE と kinbot がつながります。コードは30分で切れます。</p>
+      <div class="row"><button class="btn main" id="codeBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="9" width="16" height="11" rx="3"/><path d="M8 9V7a4 4 0 0 1 8 0v2"/></svg>連携コードを出す</button></div>
+      <div id="codeBox" style="display:none"><div class="code" id="code"></div><div class="hint">この数字だけを LINE のトークに送ってください。</div></div>
+      <div id="linked"></div>
+    </div>
+
+    <div class="card">
+      <h3><span class="num">3</span>LINE で報告を送る</h3>
+      <p>つながったら、架電や商談の報告をそのまま LINE に送ってください。kinbot に「だれの・いつの報告か」がわかる形で残ります。写真やファイルは、届いたことだけ残ります（中身は文字でも送ってください）。</p>
+    </div>
+
+    <div class="card">
+      <h3 id="repTitle">自分の報告</h3>
+      <div class="filters">
+        <select id="who" style="display:none" aria-label="人でしぼる"><option value="">全員</option></select>
+        <select id="days" aria-label="期間"><option value="7">7日</option><option value="14" selected>14日</option><option value="30">30日</option><option value="90">90日</option></select>
+      </div>
+      <div id="reps"><div class="empty">読み込んでいます…</div></div>
+    </div>
+  </div>
+</div>
+<script>
+// 画面の動き：状態を読む → 連携コードを出す → 報告を読む。消す操作は連携を外すだけ（二度押しで確かめる）
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const KIND = { text: "", image: "写真", video: "動画", audio: "音声", file: "ファイル", sticker: "スタンプ", location: "位置情報" };
+let state = { admin: false, armed: false };
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { credentials: "same-origin", headers: { "Content-Type": "application/json" }, ...opts });
+  if (r.status === 401) { location.href = "/login.html?next=" + encodeURIComponent(encodeURIComponent("/line.html")); throw new Error("ログインが必要です"); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || "通信に失敗しました。もう一度試してください。");
+  return j;
+}
+function showErr(msg) { const e = $("err"); e.textContent = msg || ""; e.classList.toggle("show", !!msg); }
+
+async function loadStatus() {
+  const s = await api("/api/line/status");
+  state.admin = !!s.admin;
+  if (s.addUrl) { $("addRow").style.display = ""; $("addLink").href = s.addUrl; $("addText").textContent = "下のボタンから、kinbot の公式LINEを友だちに追加してください。"; }
+  if (!s.enabled) showErr("kinbot の公式LINEがまだ設定されていません。管理者に、LINE の鍵を Railway に入れてもらってください。");
+  const box = $("linked");
+  if (s.links && s.links.length) {
+    box.innerHTML = s.links.map((l) => `<div class="linked"><span class="dot"></span>つながっています${l.line_name ? `（LINE：${esc(l.line_name)}）` : ""}・${esc(l.linked_at)}</div>`).join("")
+      + `<div class="row"><button class="btn warn" id="unlinkBtn" type="button">${state.armed ? "もう一度押すと外します" : "連携を外す"}</button></div>`;
+    $("unlinkBtn").onclick = unlink;
+  } else box.innerHTML = `<div class="hint">まだつながっていません。</div>`;
+  if (state.admin) { $("who").style.display = ""; $("repTitle").textContent = "みんなの報告（管理者）"; }
+}
+async function unlink() {
+  if (!state.armed) { state.armed = true; return loadStatus(); }
+  state.armed = false;
+  try { await api("/api/line/unlink", { method: "POST" }); await loadStatus(); } catch (e) { showErr(e.message); }
+}
+$("codeBtn").onclick = async () => {
+  showErr(""); $("codeBtn").disabled = true;
+  try { const j = await api("/api/line/code", { method: "POST" }); $("code").textContent = j.code; $("codeBox").style.display = ""; }
+  catch (e) { showErr(e.message); }
+  finally { $("codeBtn").disabled = false; }
+};
+async function loadReports() {
+  const q = new URLSearchParams({ days: $("days").value });
+  if (state.admin && $("who").value) q.set("email", $("who").value);
+  try {
+    const j = await api("/api/line/reports?" + q);
+    const list = j.items || [];
+    if (state.admin && $("who").options.length <= 1) {
+      const people = [...new Map(list.map((r) => [r.email, r.name || r.email])).entries()];
+      for (const [email, name] of people) { const o = document.createElement("option"); o.value = email; o.textContent = name; $("who").appendChild(o); }
+    }
+    $("reps").innerHTML = list.length ? list.map((r) => `<div class="rep"><div class="meta">${state.admin ? `<b>${esc(r.name || r.email)}</b>` : ""}<span>${esc(r.at)}</span>${KIND[r.kind] ? `<span>${KIND[r.kind]}</span>` : ""}</div>
+      <div class="txt${r.kind === "text" ? "" : " other"}">${esc(r.text)}</div></div>`).join("")
+      : `<div class="empty">この期間の報告はありません。</div>`;
+  } catch (e) { $("reps").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+$("days").onchange = loadReports; $("who").onchange = loadReports;
+loadStatus().then(loadReports).catch((e) => showErr(e.message));
+</script>
+</body>
+</html>

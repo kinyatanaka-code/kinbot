@@ -26,7 +26,19 @@ export const assignedName = (v) => (v && v !== NONE_KEY ? v : "");
  * 先に当てはまったものを返す。どれも無ければ ""。
  * @param {{ assign?: string, handoff?: string, bales?: string }} v
  */
-export const resolveOwner = ({ assign, handoff, bales } = {}) => assignedName(assign) || String(handoff || "").trim() || String(bales || "").trim();
+export const resolveOwner = ({ assign, handoff, bales } = {}) => assignedName(assign) || String(handoff || "").trim() || (_one ? "" : String(bales || "").trim());
+
+// ---- 所有者は1つ（2026-12-22 福井さん「所有者概念は一つだけに」。中身は server/mcowner.js） ----
+//   入っている間は、会社の所有者は正本 mc_owner だけ。取り込んだ所有者の列（BALES の operatorName など）は空として読む。
+let _one = false;
+export const ownerOne = () => _one;
+export function setOwnerOne(v) { _one = !!v; return _one; }
+/**
+ * 取り込んだデータの「所有者」の列を読む SQL。1つにしたあとは空（NULL）。
+ * 番号の引数（$3 など）は、使わなくなっても型が決まるように NULLIF で残す（使わない引数があると PostgreSQL が止まるため）
+ * @param {string} a 表の別名（"r." か ""） @param {string} ref 列の名前を渡す引数（"$3" など）
+ */
+export const balesOwnSql = (a, ref) => (_one ? `NULLIF(${ref}::text, ${ref}::text)` : `${a}data->>${ref}`);
 
 // ---- 1社に持ち越し（hold）と渡し（handoff）が別の人を指すとき、どちらを担当にするか（1か所の決め）----
 // 2026-12-14 福井さん「データの作り直し」段階2：会社に番号を付けると、同じ会社の行が1つにまとまり、

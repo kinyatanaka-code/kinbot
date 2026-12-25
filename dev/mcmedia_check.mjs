@@ -105,6 +105,42 @@ await ok("判定：長期インターンだけなら空欄（新卒採用の根�
   const v = judgeLead({ phones: [], webs: [], pref: "" }, [H({ grad: "長期インターン" })]); assert.equal(v.st, null); assert.match(v.note, /長期インターン/);
   assert.equal(judgeLead({ phones: [], webs: [], pref: "" }, [H({ grad: "長期インターン" }), H({ media: "m2", grad: "28卒" })]).st, "有");
 });
+// ---- 2026-12-25 オーナーの決定（同名の見分け） ----
+await ok("判定：本社が「東京都、愛知県」のように並ぶ会社は、どれかの県と一致すれば同じ県とみなす", () => {
+  for (const pref of ["東京都", "愛知県"]) { const v = judgeLead({ phones: [], webs: [], pref }, [H({ pref: "東京都、愛知県" })]); assert.equal(v.st, "有", pref); assert.equal(v.basis, "社名と都道府県が一致"); }
+  const ng = judgeLead({ phones: [], webs: [], pref: "福岡県" }, [H({ pref: "東京都、愛知県" })]); assert.equal(ng.st, null); assert.match(ng.note, /所在地が違う/);
+  //   県の分からないリード：1社だけ（県は2つ書いてある）なら、前と同じく社名の一致で有。県が食い違う2社なら決めない
+  assert.equal(judgeLead({ phones: [], webs: [], pref: "" }, [H({ pref: "東京都、愛知県" })]).st, "有");
+  assert.equal(judgeLead({ phones: [], webs: [], pref: "" }, [H({ pref: "東京都、愛知県" }), H({ media: "m2", pref: "大阪府" })]).st, null);
+});
+await ok("判定：2文字以下の社名は、電話か Web が一致したときだけ「有」（県だけの一致では結ばない・一致した行だけを使う）", () => {
+  const S = (o) => H({ mkey: "共和", ...o });
+  const pref = judgeLead({ phones: [], webs: [], pref: "静岡県" }, [S({ pref: "静岡県" })]); assert.equal(pref.st, null); assert.match(pref.note, /社名が短く（2文字以下）/);
+  const tel = judgeLead({ phones: ["0544265151"], webs: [], pref: "" }, [S({ pref: "静岡県", phone: "0544-26-5151" }), S({ media: "m2", pref: "静岡県" }), S({ media: "m3" })]);
+  assert.equal(tel.st, "有"); assert.deepEqual(tel.media.map((m) => m.id), ["m1"]);
+  assert.equal(judgeLead({ phones: [], webs: ["kyowa.example.jp"], pref: "" }, [S({ web: "https://kyowa.example.jp/" })]).st, "有");
+});
+await ok("判定：決められないときは、どの媒体の同名か（amb）を残す", () => {
+  const v = judgeLead({ phones: [], webs: [], pref: "福島県" }, [H({ media: "onecareer", pref: "広島県" }), H({ media: "job-mynavi", pref: "東京都" }), H({ media: "onecareer", pref: "広島県" })]);
+  assert.deepEqual(v.amb, ["job-mynavi", "onecareer"]);
+});
+await ok("マイナビ：会社概要から本社の県（並んでいれば全部）・電話・問合せ先のメールのドメインを取る", async () => {
+  const { ADAPTERS } = await import("../server/mcmediaads.js"); const F = ADAPTERS["job-mynavi"].factsOf;
+  assert.deepEqual(F("<table><tr><th>本社</th><td>東京都、愛知県</td></tr><tr><th>問合せ先</th><td>〒460-0001 愛知県名古屋市 電話番号 052-123-4567 saiyo@abc.example.jp</td></tr></table>"), { pref: "東京都、愛知県", phone: "0521234567", web: "abc.example.jp" });
+  assert.equal(F("<p>本社所在地 大阪府大阪市北区1-1 工場 兵庫県</p>").pref, "大阪府");
+  assert.deepEqual(F("<p>会社の紹介</p>"), { pref: "", phone: "", web: "" });
+});
+await ok("マイナビ：社名読みの前に、選ばれた会社だけを開いて保存する。読めない・無いページがあっても一覧の読み取りは失敗にしない", async () => {
+  const { ADAPTERS } = await import("../server/mcmediaads.js"); const got = [], saved = {}; const u = (id) => `https://job.mynavi.jp/28/pc/search/corp${id}/outline.html`;
+  const ctx = { log() {}, known: async (id) => (id === "9000005" ? null : { name: `既知${id}株式会社` }), async *sitemap(url) { if (/2028/.test(url)) for (const id of ["9000001", "9000002", "9000003", "9000004", "9000005"]) yield u(id); },
+    get: async (url) => { got.push(url); if (url === u("9000002")) throw new Error("つながらない"); if (url === u("9000003")) return { status: 404, text: "" }; return { status: 200, text: "<h1>新しい会社株式会社</h1><p>本社 東京都 電話番号 03-1234-5678</p>" }; },
+    fillTargets: async () => ["9000001", "9000002", "9000003", "9999999"], fillSave: async (id, f) => { saved[id] = f; } };
+  const out = []; for await (const x of ADAPTERS["job-mynavi"].list(ctx)) out.push(x);
+  assert.equal(out.length, 5); assert.equal(ctx.unknown, 0);
+  assert.deepEqual(got, [u("9000001"), u("9000002"), u("9000003"), u("9000005")], "選ばれた会社が先・社名の分からない会社は後・一覧に無い会社・選ばれていない会社は開かない");
+  assert.equal(saved["9000001"].pref, "東京都"); assert.equal(saved["9000001"].phone, "0312345678"); assert.deepEqual(saved["9000003"], { pref: "", phone: "", web: "" }); assert.ok(!("9000002" in saved), "読めなかった会社は次の夜にもう一度");
+  assert.deepEqual([ctx.names.fill, ctx.names.filled], [3, 1]);
+});
 await ok("判定：掲載が無ければ null（「無」にしない）", () => { assert.equal(judgeLead({ phones: [], webs: [], pref: "" }, []), null); });
 
 // ---- DB あり：偽の媒体を読んで、全リードに書く ----
@@ -136,6 +172,21 @@ if (process.env.DATABASE_URL) {
     assert.equal(g[ids[2]].st, null); assert.match(g[ids[2]].note, /所在地が違う/);
     assert.equal(g[ids[3]].st, null); assert.equal(g[ids[3]].note, undefined);
     const again = await M.refreshLeads(); assert.equal(again.changed, 0);
+  });
+  await ok("DB：同名の会社の媒体（amb）と、短い社名を突き合わせた印（sc）を残す。書き直しても変わらなければ書かない", async () => {
+    const sid = (await P.query(`INSERT INTO mc_call_leads (company, phone, info, data, seg) VALUES ('株式会社試験', '0311113333', '{}', '{}', '{"pref":"東京都","ckey":"試験"}'), ('株式会社試無', '', '{}', '{}', '{"ckey":"試無"}') RETURNING id`)).rows.map((r) => r.id);
+    await P.query(`INSERT INTO mc_media_corpus (media, item, mkey, company, pref, phone) VALUES ($1, 'sh', '試験', '株式会社試験', '東京都', '')`, [id]);
+    const of = async () => (await P.query(`SELECT newgrad FROM mc_call_leads WHERE id = ANY($1) ORDER BY id`, [sid])).rows.map((r) => r.newgrad);
+    await M.refreshLeads(); let g = await of();
+    assert.equal(g[0].st, null); assert.deepEqual(g[0].amb, [id]); assert.equal(g[0].sc, true); assert.match(g[0].note, /2文字以下/);
+    assert.equal(g[1].st, null); assert.equal(g[1].note, undefined); assert.equal(g[1].sc, true);
+    assert.equal((await M.refreshLeads()).changed, 0);
+    //   ページを開いて電話が分かれば、次の書き直しで「有」になる。空の値では前の値を消さない
+    await P.query(`UPDATE mc_media_corpus SET media = 'job-mynavi' WHERE item = 'sh'`);
+    await M.mynaviFillSave("sh", { pref: "", phone: "03-1111-3333", web: "" });
+    const c = (await P.query(`SELECT pref, phone, opened_at FROM mc_media_corpus WHERE item = 'sh'`)).rows[0]; assert.equal(c.pref, "東京都"); assert.equal(c.phone, "03-1111-3333"); assert.ok(c.opened_at);
+    await M.refreshLeads(); g = await of(); assert.equal(g[0].st, "有");
+    await P.query(`DELETE FROM mc_media_corpus WHERE item = 'sh'`); await P.query(`DELETE FROM mc_call_leads WHERE id = ANY($1)`, [sid]);
   });
   await ok("DB：リードを開いたときの判定も同じ", async () => {
     const v = await M.newgradOf({ company: "試験アルファ", phone: "", pref: "東京都" }); assert.equal(v.st, "有");
@@ -174,11 +225,88 @@ if (process.env.DATABASE_URL) {
     const r2 = await M.runMedia(id2); assert.equal(r2.status, "ok"); assert.equal(r2.n, 1);
     release(); const r1 = await slow; assert.equal(r1.status, "ok"); assert.equal(r1.n, 1);
   });
+  await ok("DB：1社ずつゆっくり開く媒体は、500社たまるのを待たずに書く（途中で再起動されても、開いて分かった社名が消えない）", async () => {
+    let release; const gate = new Promise((r) => { release = r; });
+    M._setAdapterForTest(id, { kind: "list", lane: "slow", expect: 1, async *list() { yield { name: "試験ひらいた株式会社", key: "O1" }; await gate; yield { name: "試験つぎ株式会社", key: "O2" }; } });
+    await P.query(`DELETE FROM mc_media_corpus WHERE media=$1`, [id]);
+    const before = process.env.MCMEDIA_FLUSH_MS; process.env.MCMEDIA_FLUSH_MS = "0";
+    try {
+      const run = M.runMedia(id);
+      await new Promise((r) => setTimeout(r, 300));
+      //   まだ読み終わっていない（2社目の手前で止まっている）のに、1社目はもう DB にある
+      assert.deepEqual((await P.query(`SELECT item FROM mc_media_corpus WHERE media=$1 ORDER BY item`, [id])).rows.map((x) => x.item), ["O1"]);
+      assert.equal((await P.query(`SELECT n FROM mc_media_runs WHERE media=$1 AND status='running' ORDER BY id DESC LIMIT 1`, [id])).rows[0].n, 1);
+      release(); const r = await run; assert.equal(r.status, "ok"); assert.equal(r.n, 2);
+    } finally { if (before == null) delete process.env.MCMEDIA_FLUSH_MS; else process.env.MCMEDIA_FLUSH_MS = before; }
+  });
   await ok("DB：1社も読めず 403 などが返ってきたら「断られている」と残す（少なすぎるではなく）", async () => {
     const id2 = MEDIA[1].id;
     M._setAdapterForTest(id2, { kind: "list", expect: 100, async *list(ctx) { const t = await ctx.getText("https://deny.example/list"); if (t) yield { name: "来ないはず株式会社" }; } });
     const fake = async (url) => ({ status: /robots/.test(url) ? 404 : 403, url, headers: new Map(), body: null, arrayBuffer: async () => new ArrayBuffer(0), text: async () => "" });
     const r = await M.runMedia(id2, { fetchImpl: fake }); assert.equal(r.status, "error"); assert.match(r.error, /断っています（HTTP 403 を 1回）/);
+  });
+  await ok("DB：マイナビの社名読みが動いている間は、従業員数の調べとインテントのマイナビ読みを控え、残りが一覧の0.5％以下になったら戻す（2026-12-15 オーナーの決定3）", async () => {
+    const S = await import("../server/mcsize.js"), I = await import("../server/mcintent.js");
+    await S.ensureSize(); await I.ensureIntent();
+    delete process.env.MCCALL_MYNAVI_NAMES_FIRST; delete process.env.MCCALL_MYNAVI_UNKNOWN_PCT;
+    assert.equal((await M.mynaviNamesFirst()).on, false, "社名読みの回が動いていなければ控えない");
+    //   前の夜の回（3万社以上を読めた回）の残り。いまの回が数え終わる前はこれを使う
+    await P.query(`INSERT INTO mc_media_runs (media, by, status, n, unknown, started_at, finished_at) VALUES ('job-mynavi', 'auto', 'aborted', 32000, 1500, now() - interval '1 day', now() - interval '20 hours')`);
+    //   偽のマイナビ：前に読んだ 995社を出す → 残り 10社と数える → 5社を開いて社名が分かる（残り 5社＝一覧 1,005社の0.5％ の 5社）。門で止めて途中の様子を見る
+    const gates = [0, 1, 2].map(() => { let open; const p = new Promise((r) => { open = r; }); return { p, open }; });
+    M._setAdapterForTest("job-mynavi", { kind: "list", lane: "slow", expect: 1, async *list(ctx) {
+      await gates[0].p;
+      for (let i = 0; i < 995; i++) yield { name: `試験マイナビ既知${i}株式会社`, key: `K${i}` };
+      ctx.unknown = 10; ctx.names = { start: 10, named: 0, gone: 0 };
+      await gates[1].p;
+      for (let i = 0; i < 5; i++) { yield { name: `試験マイナビ新${i}株式会社`, key: `N${i}` }; ctx.unknown--; ctx.names.named++; }
+      await gates[2].p;
+    } });
+    //   従業員数の調べのマイナビの列が読む会社（マイナビの番号が分かっていて、まだ読んでいない）
+    await P.query(`INSERT INTO mc_size (ckey, company, mynavi_id, at) VALUES ('試験マイナビ控え', '試験マイナビ控え株式会社', '999999', now()) ON CONFLICT (ckey) DO UPDATE SET mynavi_id = EXCLUDED.mynavi_id, mynavi_at = NULL`);
+    const tick = () => new Promise((r) => setTimeout(r, 200));
+    const run = M.runMedia("job-mynavi");
+    try {
+      await tick();
+      let f = await M.mynaviNamesFirst();
+      assert.equal(f.on, true, JSON.stringify(f)); assert.equal(f.by, "前の回"); assert.equal(f.unknown, 1500); assert.equal(f.limit, Math.floor(33500 * 0.5 / 100));
+      gates[0].open(); await tick();
+      f = await M.mynaviNamesFirst();
+      assert.equal(f.on, true, JSON.stringify(f)); assert.equal(f.by, "いまの回"); assert.equal(f.unknown, 10); assert.equal(f.total, 1005); assert.equal(f.limit, 5);
+      //   控える：従業員数の調べのマイナビの列は会社を選ばない（読まない・「分からない」にもしない）
+      await S._testMynavi.lane();
+      assert.equal(S._testMynavi.held(), true);
+      assert.equal((await P.query(`SELECT mynavi_at FROM mc_size WHERE ckey = '試験マイナビ控え'`)).rows[0].mynavi_at, null);
+      //   控える：インテントのマイナビ読みは列から取り出さず、この夜の数も増やさない
+      I._testMedia.push({ ckey: "試験マイナビ控え", name: "試験マイナビ控え株式会社", mediaUrl: "" });
+      await I._testMedia.step();   // 1回目でこの夜の数を DB から読み込む（前の試験の残りがある DB でも比べられるように、比べるのは2回目の前後）
+      const c0 = I._testMedia.state().count;
+      await I._testMedia.step();
+      assert.deepEqual([I._testMedia.state().held, I._testMedia.state().queue, I._testMedia.state().running], [true, 1, false]);
+      assert.equal(I._testMedia.state().count, c0);
+      //   充足率の道具（mynaviNames.first）と夜の様子に出る
+      assert.equal((await M.mynaviNameStats()).first.on, true);
+      const { nightState } = await import("../server/mcnight.js");
+      const jobs = Object.fromEntries(nightState().jobs.map((j) => [j.key, j.note]));
+      assert.match(jobs.size, /社名読みを先にするため控えています/); assert.match(jobs.intent, /社名読みを先にするため控えています/); assert.match(jobs.media, /控えています/);
+      //   環境変数で優先を外せる
+      process.env.MCCALL_MYNAVI_NAMES_FIRST = "0";
+      assert.equal((await M.mynaviNamesFirst()).on, false);
+      delete process.env.MCCALL_MYNAVI_NAMES_FIRST;
+      //   5社の社名が分かって残り 5社＝基準以下：元の分け合いに戻る
+      gates[1].open(); await tick();
+      f = await M.mynaviNamesFirst();
+      assert.equal(f.on, false, JSON.stringify(f)); assert.equal(f.unknown, 5); assert.equal(f.limit, 5); assert.match(f.why, /以下になったので/);
+      await P.query(`UPDATE mc_size SET mynavi_id = NULL WHERE ckey = '試験マイナビ控え'`);   // 戻ったら読む（外につながないよう、読む会社は外しておく）
+      await S._testMynavi.lane();
+      assert.equal(S._testMynavi.held(), false);
+      await I._testMedia.step();
+      process.env.MCCALL_INTENT_SWEEP = "0";   // 読み終わりのあとの見回り（intentPump）が、試験の DB でほかの列を回し始めないように
+      assert.equal(I._testMedia.state().held, false); assert.equal(I._testMedia.state().queue, 0, "戻ったら列から読む");
+    } finally { gates.forEach((g) => g.open()); }
+    const r = await run; assert.equal(r.status, "ok"); assert.equal(r.n, 1000);
+    assert.equal((await M.mynaviNamesFirst()).on, false, "回が終われば控えない");
+    await P.query(`DELETE FROM mc_size WHERE ckey = '試験マイナビ控え'`);
   });
   await ok("DB：管理画面の一覧が出せる", async () => { const s = await M.mediaStatus(); assert.equal(s.media.length, 106); assert.ok(s.leads.total >= 4); });
   await P.end();

@@ -3,6 +3,7 @@
 // GEMINI_API_KEY_BACKUP（予備のキー）に差し替えてもう一度送る。切り替えたら30分は予備のキーを使い続ける。
 // どの機能も URL の ?key= で Gemini を呼んでいるので、fetch の手前でまとめて差し替える（各機能のコードは触らない）。
 import { AsyncLocalStorage } from "node:async_hooks";
+import { docCapPlan, docCapAdd } from "./doccap.js";
 const HOST = "generativelanguage.googleapis.com";
 const HOLD_MS = 30 * 60 * 1000;
 let useBackupUntil = 0;
@@ -166,7 +167,12 @@ function addUsage(meta, um, modelVersion, err) {
   const model = String(modelVersion || meta.model || "").replace(/^models\//, "") || "（不明）";
   const key = `${jstDay()}|${meta.feature}|${meta.via}|${model}`;
   const a = _usage.get(key) || { day: jstDay(), feature: meta.feature, via: meta.via, model, calls: 0, inText: 0, inAudio: 0, inOther: 0, out: 0, thoughts: 0, search: 0, errors: 0 };
-  a.calls++; if (meta.search) a.search++; if (err) a.errors++;
+  //   検索の数は「検索した回数」（Gemini 3 は1回の頼みで何回も検索し、その回数で請求される）。止めた・失敗した分は数えない（2026-12-22）
+  a.calls++; const nq = meta.search && !err ? Math.max(1, Number(meta.queries) || 0) : 0; a.search += nq; if (err) a.errors++;
+  if (um && !String(meta.feature).startsWith("SHOBO:") && !/^(anthropic|groq)/.test(model)) {
+    const au = (Array.isArray(um.promptTokensDetails) ? um.promptTokensDetails : []).filter((d) => String(d.modality || "").toUpperCase() === "AUDIO").reduce((n, d) => n + (Number(d.tokenCount) || 0), 0);
+    docCapAdd(model, { inText: Math.max(0, (Number(um.promptTokenCount) || 0) - au), inAudio: au, out: (Number(um.candidatesTokenCount) || 0) + (Number(um.thoughtsTokenCount) || 0), queries: nq });
+  }
   if (um) {
     const det = Array.isArray(um.promptTokensDetails) ? um.promptTokensDetails : null;
     if (det && det.length) { for (const d of det) { const n = Number(d.tokenCount) || 0; const mo = String(d.modality || "").toUpperCase(); if (mo === "AUDIO") a.inAudio += n; else if (mo === "TEXT") a.inText += n; else a.inOther += n; } }
@@ -185,7 +191,7 @@ function trackResponse(meta, res) {
     if (/alt=sse/.test(meta.url)) {
       c.text().then((t) => { let um = null, mv = ""; for (const line of t.split("\n")) { const m = line.match(/^data:\s*(\{.*\})\s*$/); if (!m) continue; try { const j = JSON.parse(m[1]); if (j.usageMetadata) um = j.usageMetadata; if (j.modelVersion) mv = j.modelVersion; } catch {} } addUsage(meta, um, mv); }).catch(() => addUsage(meta, null, ""));
     } else {
-      c.json().then((j) => addUsage(meta, j && j.usageMetadata, j && j.modelVersion)).catch(() => addUsage(meta, null, ""));
+      c.json().then((j) => { if (meta.search) meta.queries = ((((j && j.candidates) || [])[0] || {}).groundingMetadata || {}).webSearchQueries?.length || 0; addUsage(meta, j && j.usageMetadata, j && j.modelVersion); }).catch(() => addUsage(meta, null, ""));
     }
   } catch {}
 }
@@ -198,10 +204,18 @@ function trackResponse(meta, res) {
 const shoboAls = new AsyncLocalStorage();
 const SHOBO_PATH = /^\/(mochica|api\/mochica|api\/mccall|api\/mcdash|api\/mcaudit)(\/|$|\?)/;
 export function shoboContextMiddleware(req, _res, next) {
-  if (SHOBO_PATH.test(req.path || req.url || "")) return shoboAls.run({ shobo: true }, next);
+  if (SHOBO_PATH.test(req.path || req.url || "") || isShoboOwner(req.user)) return shoboAls.run({ shobo: true }, next);
   next();
 }
 export function runAsShobo(fn) { return shoboAls.run({ shobo: true }, fn); }
+// ───── MOCHICA の人の分は、DOC のキーを使わない（2026-12-22 田中さん「SHOBO,MOCHICALLにDOC側のGooglecloudの一切APIは使わない」）─────
+//   画面の場所だけで見分けていたので、MOCHICA の担当の商談（録画ボットの要約など）・Zoom の通話の要約・kinbot の共通の画面を MOCHICA の人が使ったときは、
+//   DOC のキーで動いていた。だれの分か（持ち主のメール）でも見分け、MOCHICA だけの人なら SHOBO のキーに回す。
+//   両方の事業を持つ人は DOC として扱う。名簿は index.js が 10分ごとに入れる
+let shoboOwners = new Set();
+export function setShoboOwners(emails) { shoboOwners = new Set([...(emails || [])].map((e) => String(e || "").toLowerCase()).filter(Boolean)); }
+export function isShoboOwner(email) { return !!email && shoboOwners.has(String(email).toLowerCase()); }
+export function runForOwner(email, fn) { return isShoboOwner(email) ? runAsShobo(fn) : fn(); }
 // 専用キーの名前は SHOBO_GEMINI_API_KEY が正。ただし Railway に MOCHICA の名前で入れられることがあるので（2026-11-23 福井さん）、
 // その名前でも読む。名前違いで「未設定」になり、SHOBO の AI が全部止まるのを防ぐため。
 const SHOBO_KEY_NAMES = ["SHOBO_GEMINI_API_KEY", "MOCHICA_GEMINI_API_KEY", "MOCHCA_GEMINI_API_KEY"];
@@ -209,6 +223,14 @@ function shoboKey(env) {
   for (const name of SHOBO_KEY_NAMES) { const v = String(env[name] || "").trim(); if (v) return { key: v, keyName: name }; }
   return { key: "", keyName: "" };
 }
+// SHOBO の Gemini を止めるスイッチ（2026-12-15）。
+//   はじめ田中さん「shobo の全部の GEMINI API はきって」で止めたが、同じ日に
+//   「MOCHCA_GEMINI_API_KEY はつなげていいよ」（MOCHICA の契約のキー）となったので、ふだんは動かす。
+//   DOC の共通キー（GEMINI_API_KEY）には SHOBO から流れない（専用キーが無いときは 503 で止まり、共通キーに戻さない）。
+//   また止めたいときは SHOBO_GEMINI_ENABLED=0 にすると、コードを直さずに止められる。
+function shoboOff() { return String(process.env.SHOBO_GEMINI_ENABLED || "").trim() === "0"; }
+const SHOBO_OFF_MSG = "SHOBO の AI（Gemini）は止めています（SHOBO_GEMINI_ENABLED=0）。動かすときは管理者が SHOBO_GEMINI_ENABLED を外してください。";
+let shoboOffWarned = false;
 function shoboCfg() {
   const env = process.env;
   const price = String(env.SHOBO_GEMINI_PRICE || "0.50,1.00,3.00").split(",").map(Number);   // 1M トークンあたり USD [入力, 音声入力, 出力(思考込み)]
@@ -224,7 +246,10 @@ function shoboCfg() {
 function isShoboCall() {
   if (shoboAls.getStore()?.shobo) return true;
   const lim = Error.stackTraceLimit; Error.stackTraceLimit = 40; const st = String(new Error().stack || ""); Error.stackTraceLimit = lim;
-  return /\/server\/mc[a-z]+\.js:\d+/.test(st);
+  // mcp.js（kinbot のコネクタ）は名前が mc で始まるだけで SHOBO ではない。SHOBO を止めたときに
+  //   コネクタの AI まで止まらないよう外す（2026-12-15）。MOCHICALL の道具は mc*.js を通るので、そちらで SHOBO と分かる
+  //   index.js の中の MOCHICA の処理（mcCalMatchOne など、mc＋大文字の関数）も SHOBO。操作の記録（mcAuditMiddleware）は全部の画面が通るので外す
+  return /\/server\/mc(?!p\.js|audit\.js)[a-z]+\.js:\d+/.test(st) || /\bat (?:async )?mc(?!AuditMiddleware)[A-Z]\w* \([^)]*\/server\/index\.js:/.test(st);
 }
 const jstMonth = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 7);
 let shoboSpend = { month: jstMonth(), jpy: 0, calls: 0, blocked: 0 };
@@ -235,7 +260,8 @@ export function shoboSpendLoad(s) { shoboRoll(); if (s && s.month === shoboSpend
 export function shoboSpendSnapshot() { shoboRoll(); const d = shoboDirty; shoboDirty = false; return d ? { ...shoboSpend } : null; }
 export function shoboGeminiStatus() {
   shoboRoll(); const c = shoboCfg();
-  return { configured: !!c.key, keyName: c.keyName, keyLast4: c.key ? c.key.slice(-4) : "", model: c.model, month: shoboSpend.month, spentJpy: Math.round(shoboSpend.jpy), limitJpy: c.limitJpy, calls: shoboSpend.calls, blocked: shoboSpend.blocked, stopped: shoboSpend.jpy >= c.limitJpy };
+  const off = shoboOff();
+  return { off, configured: !!c.key, keyName: c.keyName, keyLast4: c.key ? c.key.slice(-4) : "", model: c.model, month: shoboSpend.month, spentJpy: Math.round(shoboSpend.jpy), limitJpy: c.limitJpy, calls: shoboSpend.calls, blocked: shoboSpend.blocked, stopped: off || shoboSpend.jpy >= c.limitJpy };
 }
 function shoboAddCost(um, search) {
   const c = shoboCfg(); shoboRoll();
@@ -271,6 +297,13 @@ function shoboStoppedResponse(c) {
 async function shoboFetch(input, init) {
   const c = shoboCfg();
   const url = typeof input === "string" ? input : (input && input.url) || "";
+  // 止めているときは送らずに返す。月の上限と同じ 429 にしたのは、裏の見回り（従業員数の読み取りなど）が
+  // 429 を「止まった」と受け取って、同じ会社を何度も試さずに休むようにできているため
+  if (shoboOff()) {
+    shoboSpend.blocked++; shoboDirty = true;
+    if (!shoboOffWarned) { shoboOffWarned = true; console.warn("[SHOBO Gemini] SHOBO_GEMINI_ENABLED=0 のため、SHOBO から Gemini には送りません"); }
+    return new Response(JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: SHOBO_OFF_MSG } }), { status: 429, headers: { "content-type": "application/json" } });
+  }
   if (!c.key) { console.error("[SHOBO Gemini] SHOBO_GEMINI_API_KEY が未設定のため送れません"); return new Response(JSON.stringify({ error: { code: 503, message: "SHOBO 用の Gemini キー（SHOBO_GEMINI_API_KEY）が未設定です。管理者に連絡してください。" } }), { status: 503, headers: { "content-type": "application/json" } }); }
   shoboRoll();
   const counted = /:(generateContent|streamGenerateContent|embedContent|batchEmbedContents)\b/.test(url);
@@ -330,13 +363,20 @@ globalThis.fetch = async function (input, init) {
   if (!/:(generateContent|streamGenerateContent|embedContent|batchEmbedContents)\b/.test(url)) return routed(input, init);
   const body = init && init.body;
   const meta = { ...featureFromStack(), url, model: (url.match(/\/models\/([^:\/?]+):/) || [])[1] || "", search: typeof body === "string" && /google_?[sS]earch/.test(body) };
+  //   月の上限（server/doccap.js）：止めるときは送らずに理由を返す。節約のときは安いモデルで送る
+  const plan = docCapPlan(meta); if (plan.blocked) return plan.blocked;
   if (meta.search) {
     searchCapRoll();
-    if (searchCap.count >= searchCapCfg().max) { searchCap.blocked++; if (searchCap.blocked === 1) console.warn(`[Gemini] 今日の検索の上限に達しました（${searchCap.count}回）。明日まで検索つきは送りません`); addUsage(meta, null, "", true); return searchCapStopped(); }
+    if (searchCap.count >= searchCapCfg().max) { searchCap.blocked++; if (searchCap.blocked === 1) console.warn(`[Gemini] 今日の検索の上限に達しました（${searchCap.count}回）。明日まで検索つきは送りません`); return searchCapStopped(); }
     searchCap.count++;
   }
   let res;
-  try { res = await routed(input, init); } catch (e) { addUsage(meta, null, "", true); throw e; }
+  try {
+    if (plan.model && typeof input === "string" && /:(generateContent|streamGenerateContent)\b/.test(url)) {
+      const w = withModel(url, body, plan.model); res = await routed(w.url, { ...(init || {}), body: w.body });
+      if (res.status === 400 || res.status === 404) { console.warn(`[Gemini] ${meta.feature}：${plan.model} では送れない（${res.status}）ので、元のモデルで送り直します`); res = await routed(input, init); }
+    } else res = await routed(input, init);
+  } catch (e) { addUsage(meta, null, "", true); throw e; }
   trackResponse(meta, res);
   return res;
 };
@@ -379,6 +419,7 @@ export function geminiErrorText(status, text) {
   //   （2026-11-23：キー未設定の 503 まで「混み合って」と出てしまい、画面からは原因の見分けがつかなかった）
   const shobo = t.match(/SHOBO[^"\\]*(?:未設定です|止めています)[^"\\]*/);
   if (shobo) return shobo[0];
+  const cap = t.match(/kinbot の AI は、[^"\\]*/); if (cap) return cap[0];
   if (status === 503 || /UNAVAILABLE|high demand|overloaded/i.test(t)) return "AI（Gemini）が混み合っていて、いま処理できませんでした（別のモデルでも試しました）。少し時間をおいてもう一度お試しください。自動の見回りでもやり直します。";
   if (status === 403 && /dunning|BILLING|billing/i.test(t)) {
     const b = String(process.env.GEMINI_API_KEY_BACKUP || "").trim();

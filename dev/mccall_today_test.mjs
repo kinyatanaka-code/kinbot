@@ -63,7 +63,8 @@ const OUTSIDER = { email: "yamamoto@test.local", name: "山本 次郎" };
 // 名前では名簿に当たらない人（ローマ字の表示名）。メールで登録すると判定される
 const ROMAJI = { email: "raia@test.local", name: "Raia Naito" };
 const PASS = "test-pass-1";
-process.env.MC_MUST_OFF ??= "1";   // 必須の証拠（server/mcmust.js。2026-12-11）は止めて、前からの決まりだけを確かめる。必須の条件は dev/mcmust_test.mjs・dev/mcmust_db_test.mjs で見る
+process.env.MC_MUST_OFF ??= "1";
+process.env.MC_GATE_OFF ??= "1";   // 関所（2026-12-15・dev/mcgate_test.mjs で確かめる）は止めて、前からの決まりだけを確かめる（MOCHICALL 独自のリストの会社は関所で止まるため）   // 必須の証拠（server/mcmust.js。2026-12-11）は止めて、前からの決まりだけを確かめる。必須の条件は dev/mcmust_test.mjs・dev/mcmust_db_test.mjs で見る
 Object.assign(process.env, {
   PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
   SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",

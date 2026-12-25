@@ -23,11 +23,13 @@ import { makeFetcher, RobotsDenied, StopNow } from "./mcmediafetch.js";
 //   分からない媒体は、一覧（サイトマップ）に載っている会社のうち前に読んだものは開かずに済ませられる
 //   shouldStop（夜の窓が閉じた、など）が true を返したら、ページ・会社の切れ目で止まる（stopped: "window"）。読めた会社はそのまま残し、
 //   止める合図のあとの「区切りの印」は残さない（読み飛ばしたページより先の印を残すと、次の夜にそこを読まずに進んでしまうため）
-export async function collect(adapter, { maxPages = Infinity, maxItems = Infinity, onItem = async () => {}, log = () => {}, fetchImpl, resume = "", onCheckpoint = async () => {}, known = async () => null, shouldStop = null } = {}) {
+//   onCtx(ctx)：読み始める前に ctx を渡す。読んでいる途中の残り（ctx.unknown）を外から見るため（マイナビの社名読みを優先するか決める。2026-12-15）
+export async function collect(adapter, { maxPages = Infinity, maxItems = Infinity, onItem = async () => {}, log = () => {}, fetchImpl, resume = "", onCheckpoint = async () => {}, known = async () => null, shouldStop = null, onCtx = null } = {}) {
   if (!adapter || adapter.kind !== "list") return { ok: false, n: 0, pages: 0, error: adapter ? (adapter.reason || "この媒体は一覧を読めません") : "読み取りがありません" };
   let halt = false; const stopNow = () => { if (!halt && shouldStop && shouldStop()) halt = true; return halt; };
   const f = makeFetcher({ delayMs: adapter.delayMs || 2000, log, fetchImpl, ua: adapter.ua || "", shouldStop: stopNow });   // ua：ブラウザを名乗ると断る媒体は "honest"
   const ctx = { ...f, log, known, resume: String(resume || ""), checkpoint: async (mark) => { if (stopNow()) return; await onCheckpoint(String(mark || "")); }, get pages() { return f.pages; } };
+  if (onCtx) onCtx(ctx);
   const seen = new Map(); let n = 0, denied = 0, skipped = 0, stopped = "";
   try {
     for await (const raw of adapter.list(ctx)) {
@@ -59,5 +61,5 @@ function clean(raw) {
   const name = String(raw.name || "").replace(/\s+/g, " ").trim();
   if (name.length < 2 || name.length > 80 || /https?:|<|>/.test(name)) return null;
   const s = (v, n = 200) => String(v == null ? "" : v).trim().slice(0, n);
-  return { name, url: s(raw.url, 500), key: s(raw.key || raw.url || name, 300), pref: s(raw.pref, 10), phone: s(raw.phone, 40), web: s(raw.web, 300), grad: s(raw.grad, 40) };
+  return { name, url: s(raw.url, 500), key: s(raw.key || raw.url || name, 300), pref: s(raw.pref, 40), phone: s(raw.phone, 40), web: s(raw.web, 300), grad: s(raw.grad, 40) };
 }

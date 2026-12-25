@@ -83,10 +83,16 @@ function isBusy(B, sfx, company) {
   if (a) return B.ids.has(a);
   const k = approachCoKey(company); return !!k && k.length >= 2 && B.names.has(k);
 }
+//   「商談進行中」は、進行中か受注の商談が本当にある会社だけを外す（2026-12-24 福井さん「失注から誰も架電してない」）。
+//   SF の取引先の状態は、失注しても「商談進行中」のまま残る（595社のうち406社は商談が残っていなかった）。状態だけで外すと、失注した会社に二度とかけられない。
+//   「ユーザー」は商談の有無を見ずに、今までどおり外す。SF は「状態 OR 商談がある」を1つの問い合わせに書けないので、2つに分けて読む
 export async function refreshBusyAccts(owner) {
-  const recs = await sfQueryAll(owner, `SELECT Id, Name, acount_status__c FROM Account WHERE acount_status__c IN ('ユーザー','商談進行中')`, 100000);
-  // 0件は入れ替えない（SF が読めなかっただけで、商談中の会社に急にかかり始めないように）
-  if (!recs.length) return { n: 0, replaced: false };
+  const read = (w) => sfQueryAll(owner, `SELECT Id, Name, acount_status__c FROM Account WHERE ${w}`, 100000);
+  const users = await read("acount_status__c = 'ユーザー'");
+  const deals = await read("acount_status__c = '商談進行中' AND Id IN (SELECT AccountId FROM Opportunity WHERE IsClosed = false OR IsWon = true)");
+  // どちらかが0件なら入れ替えない（SF が読めなかっただけで、利用中・商談中の会社に急にかかり始めないように）
+  if (!users.length || !deals.length) return { n: 0, replaced: false };
+  const recs = [...users, ...deals];
   const c = await P().connect();
   try {
     await c.query("BEGIN");
@@ -279,7 +285,22 @@ export async function afterImport(owner, ids, why = "取り込み") {
 // SF の Mochica リードと取引先の索引（会社名・電話番号）。作るのは重い（数万件を読む）ので6時間持つ。
 //   持っている間は、前に作った時刻より後に直されたものだけ読み足す（その間に SF で人が作ったリードを取りこぼさないように）
 let _idx = null;
-const LEAD_SOQL = `SELECT Id, Company, Phone, MobilePhone, IsConverted, ConvertedAccountId, Ban_Type__c, LastModifiedDate FROM Lead WHERE RecordType.Name = 'Mochica（リード）'`;
+// いま持っている索引だけを返す（無ければ null。SF は呼ばない）。会社データの正規化（mcentity.js）が、電話の持ち主の根拠に使う（2026-12-14）
+export const sfIndexCached = () => _idx;
+/**
+ * SF の取引先を Id の順に 2000件ずつ読み、want(電話) に合うものだけを { company, phones } で返す（会社データの正規化が、番号の持ち主の根拠に使う。2026-12-24）。
+ *   索引（_idx）が6時間以内にあればそれを使い、SF は呼ばない。リードは使わない（MOCHICALL から作ったリードが混ざり、うちの行の写しを根拠にしてしまうため）。
+ *   maxCalls＝SF を呼ぶ回数の上限（取引先 20万件で約102回）。超えたら、途中までの偏った中身は使わずに失敗にする
+ */
+export async function sfAcctPhones(owner, want, { maxCalls = 200, query = sfQuery } = {}) {
+  if (_idx && Date.now() - _idx.at < 6 * 3600e3) return { recs: _idx.recs.filter((r) => r.type === "acct" && r.phones.some(want)), calls: 0, read: _idx.accts, cached: true };
+  if (!owner) throw new Error("SF につながる人がいません");
+  let calls = 0, read = 0; const recs = [];
+  await readByIdPages((soql) => { if (++calls > maxCalls) throw new Error(`SF を呼ぶ回数の上限（${maxCalls}回）を超えました`); return query(owner, soql); }, "SELECT Id, Name, Phone FROM Account WHERE Phone != null",
+    { hasWhere: true, map: (r) => { read++; if (want(r.Phone)) recs.push({ company: r.Name || "", phones: [r.Phone] }); return 0; } });
+  return { recs, calls, read, cached: false };
+}
+const LEAD_SOQL =`SELECT Id, Company, Phone, MobilePhone, IsConverted, ConvertedAccountId, Ban_Type__c, LastModifiedDate FROM Lead WHERE RecordType.Name = 'Mochica（リード）'`;
 const ACCT_SOQL = `SELECT Id, Name, Phone, LastModifiedDate FROM Account`;
 const toRec = (type) => (r) => (type === "lead"
   ? { type, id: String(r.Id), company: r.Company || "", phones: [r.Phone, r.MobilePhone].filter(Boolean), conv: !!r.IsConverted, convAcct: r.ConvertedAccountId || "", ban: r.Ban_Type__c || "", mod: r.LastModifiedDate || "" }

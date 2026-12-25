@@ -10,8 +10,8 @@
 //   reject＝直近90日以内に、担当者に断られた（MOCHICALL の「担当者接触：お断り」）
 //   gate  ＝直近30日以内に、受付で断られた（MOCHICALL の「受付ブロック」。BALES の最終架電結果が受付ブロックで、最終架電が30日以内のものも）
 //           2026-12-09 に90日→30日（福井さん「受付ブロックを定期的にアプローチ」。受付ブロックの掛け直しの間 mccadence.js BLOCK.days と同じにした）
-//   recent＝直近14日以内に動き（BALES の最終活動・最終架電・MOCHICALL の最終架電）があった会社（2026-12-09 福井さん「直近かけていないは14日」。日数・判定は mccallable.js。
-//           約束の掛け直し・次回アクションが今日以前・追いかけは14日以内でも入れる。今日の動きは数えない＝今日かけた会社は今日の分に残る）
+//   recent＝直近30日以内（2026-12-22 に90日→30日。断られた会社は90日のまま reject・gate で外す）（管理者の例外の会社だけ14日以内）に動き（BALES の最終活動・最終架電・MOCHICALL の最終架電）があった会社（2026-12-09 福井さん「直近かけていないは14日」。日数・判定は mccallable.js。
+//           約束の掛け直し・次回アクションが今日以前・追いかけは日数の中でも入れる。今日の動きは数えない＝今日かけた会社は今日の分に残る）
 //   fin   ＝MOCHICALL で終わりにした会社（アポ・お断り・番号違いなど）（2026-12-09 福井さん）。
 //           「かける」は終わった会社を出さないのに、今日の分の枠には入って、かけられない1枠になっていた
 //   later ＝次にかける日が明日以降に決まっている（MOCHICALL の掛け直しの時刻。まだ MOCHICALL でかけていない会社は BALES の次回アクション日）
@@ -34,7 +34,7 @@
 //   ・90日を過ぎたら外さない。次にかける日・検討時期は、その日・その時期が来たら外さない（毎朝の作り直しで判定し直す）。
 //   ・今日のうちの時刻が決まっている掛け直しは外さない（その時刻に「かける」に出る）。ただし自動の掛け直しで時刻がまだのものは上の wait（2026-12-07）。
 //   ・外した会社は消さない。担当・手持ち300件の数え方・補充は変えない（今日の分を選ぶときに外すだけ）。
-//   ・BALES の最終架電結果が「お断り」の会社は、今までどおり期間を問わず入れない（2026-11-23 田中さん。db.js bCanCall）。ここでは変えない。
+//   ・BALES の最終架電結果が「お断り」の会社は、断られてから90日を過ぎれば入れる（2026-12-23 福井さん「お断りも条件から外して」。前は期間を問わず入れなかった）。
 //   ・DB を読むだけ。AI・有料の API・SF は使わない。新しい定期処理も足さない（今日の分を作るときに一緒に判定する）。
 import { dbPool, setTodayOutRule, mcHoldPeek, listUsers, approachKeys } from "./db.js";
 import { sfQueryAll } from "./salesforce.js";   // 「前回の結果がアポ獲得」の SF リードの一覧を読むだけ（1時間に1回まで）
@@ -42,7 +42,9 @@ import { loadPeople } from "./mcpeople.js";
 import { queueOut } from "./mcicp.js";   // 「かける」が出さない会社（従業員99名以下・SF アーカイブ）の判定。「かける」と同じ関数を使う
 import { WHY_HUMAN, BLOCK, BLOCK_RE } from "./mccadence.js";
 import { OwnerName } from "./mcmodel_owner.js";
-import { callableWhy, calledTodaySql, emptyOutCount, OUT_DAYS, RECENT_DAYS, TODAY_OUT_REASONS } from "./mccallable.js";   // 「かけられる」の決まりは mccallable.js の1か所（2026-12-09）   // 人が決めた掛け直しの印（自動の掛け直しと見分けるため）・受付ブロックの掛け直しの間
+import { companyKeyOf } from "./mcmodel_company.js";   // 会社名の鍵（何も読み込まないファイル）
+import { MUST_REJ_DAYS } from "./mcmust.js";   // 流れの「直近30日に断られた」と同じ日数
+import { callableWhy, calledTodaySql, emptyOutCount, OUT_DAYS, RECENT_DAYS, TODAY_OUT_REASONS, flowPassReady } from "./mccallable.js";   // 「かけられる」の決まりは mccallable.js の1か所（2026-12-09）   // 人が決めた掛け直しの印（自動の掛け直しと見分けるため）・受付ブロックの掛け直しの間
 
 export { OUT_DAYS, RECENT_DAYS };
 //   受付ブロックで外す日数（受付ブロックの掛け直しの間と同じ。ここだけ長いと、30日後に掛け直しが来ても今日の分に入らない）
@@ -50,13 +52,15 @@ export const GATE_DAYS = BLOCK.days;
 export const TODAY_OUT_WHY = { ...TODAY_OUT_REASONS, gate: `受付での断り（${GATE_DAYS}日以内）` };   // 理由の名前と説明は mccallable.js の1か所。受付ブロックの日数だけここで決める
 const GOOD = ["apo", "doc_send", "follow", "callback_req"];   // 断られたあとにこれがあれば、断られた会社にしない
 
-// ---- SF の Mochica リードで「前回の結果」がアポ獲得（コンバート前）の会社（2026-12-09 福井さん） ----
+// ---- SF の Mochica リード（コンバート前）で、初回商談日が今日以降の会社 ----
+//   2026-12-23 福井さん「アポ獲得かどうかは条件に含まない。重要なのは未来日で商談予定があるか」：「前回の結果がアポ獲得」（多くは数年前の結果）で外すのをやめ、
+//   SF のリードの初回商談日（dayone_opportunity__c）が今日以降かどうかで見る。下の説明は前の決まりのときの経緯（一覧の読み方は同じ）
 //   なぜ要るか：アポが取れても、商談を立てる（コンバート）前はアポ禁の名簿（SF の商談から作る）に入らない。
 //   MOCHICALL のリードは夜に読み直す SF の控え（sfx）で分かるが、まだ MOCHICALL に入っていない BALES の行には SF の値が無いので、SF から一覧を読む。
 //   コンバート済みのリードは見ない：アポのあと失注した会社（過去失注・失注リサイクルでまたかける会社）まで外してしまうため。
 //   商談が進行中・受注の会社は、名簿の「SF商談あり」で外れる。
 //   SF を読むのは今日の分を作るときだけ、1時間に1回まで（件数は数百件）。読めないときは前の一覧のまま（初めから読めなければ外さない＝今までどおり）
-const SF_PREV_SOQL = "SELECT Id, Company, Phone, MobilePhone FROM Lead WHERE RecordType.Name = 'Mochica（リード）' AND IsConverted = false AND last_action_status__c LIKE '%アポ獲得%'";
+const SF_PREV_SOQL = "SELECT Id, Company, Phone, MobilePhone FROM Lead WHERE RecordType.Name = 'Mochica（リード）' AND IsConverted = false AND dayone_opportunity__c >= TODAY";
 const SF_PREV_TTL = 60 * 60e3;
 let _sfPrev = { at: 0, ids: new Set(), keys: new Set(), n: 0 };
 const id15 = (v) => { const s = String(v || "").trim(); return /^00Q[0-9A-Za-z]{12,15}$/.test(s) ? s.slice(0, 15) : ""; };
@@ -76,7 +80,7 @@ async function sfPrevApo(sfOwner) {
   const owner = sfOwner ? await sfOwner().catch(() => "") : "";
   if (!owner) return _sfPrev;
   try { _sfPrev = sfPrevBuild(await sfQueryAll(owner, SF_PREV_SOQL, 5000)); }
-  catch (e) { console.warn("[mcTodayOut] SF の「前回の結果がアポ獲得」のリードを読めませんでした（前の一覧のまま）", e.message); _sfPrev = { ..._sfPrev, at: Date.now() - SF_PREV_TTL + 10 * 60e3 }; }   // 失敗したら10分あけて読み直す
+  catch (e) { console.warn("[mcTodayOut] SF の「初回商談日が今日以降」のリードを読めませんでした（前の一覧のまま）", e.message); _sfPrev = { ..._sfPrev, at: Date.now() - SF_PREV_TTL + 10 * 60e3 }; }   // 失敗したら10分あけて読み直す
   return _sfPrev;
 }
 //   1社（リードの ID・会社名・電話のどれか）が一覧に当たるか
@@ -86,13 +90,16 @@ function sfPrevHit(P0, { leadId, company, phones = [] } = {}) {
   for (const ph of phones.length ? phones : [""]) for (const k of approachKeys(ph, company)) if (P0.keys.has(k)) return true;
   return false;
 }
-const ms = (v) => { if (v == null || v === "") return 0; const t = v instanceof Date ? v.getTime() : Date.parse(v); return Number.isFinite(t) ? t : 0; };
+const ms = (v) => { if (v == null || v === "") return 0; const t = typeof v === "number" ? v : v instanceof Date ? v.getTime() : Date.parse(v); return Number.isFinite(t) ? t : 0; };
+// 同じ会社かを見る会社名の鍵（「かける」の「今日同じ会社名をかけた」と同じ companyKeyOf）。
+//   3文字に満たない短い名前は、同じ名前の別の会社をまちがえて外しやすいので使わない
+export const coKeyOk = (name) => { const k = companyKeyOf(name || ""); return k && k.length >= 3 ? k : ""; };
 
 // 1社の判定（DB を使わない関数。試験で決まりだけを確かめられるように）。
 //   it＝BALES の行から分かること { cr: 最終架電結果, lc: 最終架電日時（ミリ秒）, nd: 次回アクション日（YYYY-MM-DD・無ければ空）, fu: BALES の追いかけ（予定日が今日以前） }
 //   mc＝MOCHICALL のリード（無ければ null）{ rej, blk, pos: それぞれいちばん新しい記録の日時, next_at, next_why, last_at, whold, mine: 担当が今日の分を作る本人か }
 //   day＝今日（日本時間 YYYY-MM-DD）、now＝いま（ミリ秒）。入れない理由（reject・gate・later・when）か、入れてよければ ""
-//   決まりの本体は mccallable.js callableWhy（直近14日以内に動きがあった会社＝recent もそこで外す）。ここは「かける」の人が決めた掛け直しの印・受付ブロックの日数と書き方を渡すだけ
+//   決まりの本体は mccallable.js callableWhy（直近30日以内・断りは90日以内・管理者の例外は14日以内に動きがあった会社＝recent もそこで外す）。ここは「かける」の人が決めた掛け直しの印・受付ブロックの日数と書き方を渡すだけ
 export function todayOutWhy(it = {}, mc = null, day = "", now = Date.now()) { return callableWhy(it, mc, day, now, { humanWhy: WHY_HUMAN, gateDays: GATE_DAYS, blockRe: BLOCK_RE }); }
 // 理由ごとの数（今日の分の info.out に入れる。報告で「担当者のお断り」と「受付での断り」を分けて出すため）
 export function todayOutCount(map) {
@@ -109,6 +116,16 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
   setTodayOutRule(async (items = [], day = "", who = null) => {
     const out = new Map(); if (!P() || !items.length) return out;
     const sks = [...new Set(items.map((x) => x.sk))], mc = new Map();
+    //   流れが pass を付けた行（売れる形がはっきりしているので、お断り・アーカイブ／リサイクルでもかける会社。2026-12-15 福井さん）。
+    //   読めなければ空（前と同じく、お断り・アーカイブで外す）
+    const pass = new Set(), force = new Set();   // force＝管理者の例外で入れた会社（2026-12-22。お断りで外さず、「最近かけた」は14日で見る。読めなければ空＝90日のまま）
+    for (let i = 0; flowPassReady() && i < sks.length; i += 5000) {
+      const ch = sks.slice(i, i + 5000);
+      const pr = await P().query(`SELECT fp.list_key || '|' || fp.row_key AS sk,
+          EXISTS (SELECT 1 FROM mc_flow_forced fx WHERE fx.list_key = fp.list_key AND fx.row_key = fp.row_key) AS fc FROM mc_flow_pass fp
+        JOIN unnest($1::text[]) AS u(sk) ON fp.list_key = split_part(u.sk, '|', 1) AND fp.row_key = substr(u.sk, length(split_part(u.sk, '|', 1)) + 2)`, [ch]).catch((e) => { console.warn("[mcTodayOut] 流れの pass の印を読めませんでした（お断り・アーカイブで外します）", e.message); return { rows: [] }; });
+      for (const r of pr.rows) { pass.add(r.sk); if (r.fc) force.add(r.sk); }
+    }
     const one = (o) => `(SELECT max(g.created_at) FROM mc_call_logs g WHERE g.lead_id IN (k.id, c.id) AND NOT g.undone AND g.outcome ${o})`;
     for (let i = 0; i < sks.length; i += 2000) {
       //   tl＝今日かけるリストにあるリード（時刻が来たときに「かける」の本人の掛け直しで出る場所）
@@ -119,14 +136,28 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
           ${queueOutCols ? queueOutCols("k") : "NULL AS emp_t, NULL AS emp_r, NULL AS st_sf, NULL AS st_b"},
           (${hid}) AS hide, k.done AS fin, ${calledTodaySql("k.", "(date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')")} AS done,
           k.next_at, k.next_why, k.last_at, k.assigned_to, (${whenHoldSql("k")}) AS whold,
-          (k.sfx IS NOT NULL AND NOT (k.sfx ? '_missing') AND COALESCE(k.sfx->>'last_action_status__c', '') ~ 'アポ獲得' AND COALESCE(k.sfx->>'IsConverted', 'false') <> 'true') AS sfprev,
+          false AS sfprev,
           EXISTS (SELECT 1 FROM mc_call_lists tl WHERE tl.id = k.list_id AND tl.today_src AND NOT tl.closed) AS tl,
           ${one("= 'reject'")} AS rej, ${one("= 'blocked'")} AS blk, ${one(`IN (${GOOD.map((x) => `'${x}'`).join(",")})`)} AS pos
         FROM mc_call_leads c JOIN mc_call_leads k ON k.id = COALESCE(c.dup_of, c.id)
         WHERE c.src = 'bales' AND c.src_key = ANY($1::text[]) ORDER BY (c.dup_of IS NULL), c.id DESC`, [sks.slice(i, i + 2000)])).rows;
       //   アポ禁（名簿が読めないときは判定しない）
       const banned = banHitIds ? await banHitIds(rows.map((r) => ({ id: r.kid, company: r.company, phone: r.phone, sf_lead_id: r.sf_lead_id, src: r.src, src_key: r.src_key, info: r.info }))).catch(() => new Map()) : new Map();
-      for (const r of rows) { r.ban = banned.get(r.kid) || false; r.qout = !!queueOut(r, { today: true, human: WHY_HUMAN }); mc.set(r.src_key, r); }   // 同じ行のリードが2件あれば、重複でないほう（後から入るほう）を使う
+      //   qout は外す理由の名前（"arch"・"emp"。外さなければ ""）。pass の行はアーカイブで外さない
+      for (const r of rows) { r.ban = banned.get(r.kid) || false; if (pass.has(r.src_key)) r.fpass = true; r.qout = queueOut(r, { today: true, human: WHY_HUMAN }) || ""; mc.set(r.src_key, r); }   // 同じ行のリードが2件あれば、重複でないほう（後から入るほう）を使う
+    }
+    //   同じ会社の別のリードの記録も、その会社の記録として見る（2026-12-15 福井さん「熊平製作所が小賀坂で直近断られたのに割り振られていた」）。
+    //   電話が違う（直通と代表）などで重複の印（dup_of）が付かない同じ会社のリードがあると、断られたのと別のリードには記録が無く、もう一度配られていた
+    const co30 = new Set(), coOnly = new Map();   // coOnly＝MOCHICALL のリードがまだ無い行の、同じ会社の記録だけの入れ物（mc に混ぜるとアポ禁の当て直しから漏れるので分ける）。co30＝30日以内に同じ会社名で断られた行（売れる形の例外 pass でも外す。pass は流れの30日の断りに頼るが、流れも別のリードの記録は見ないため）
+    const coMap = await coTouchMap().catch((e) => { console.warn("[mcTodayOut] 同じ会社の別のリードの記録を読めませんでした（リードごとの記録だけで判定します）", e.message); return new Map(); });
+    if (coMap.size) {
+      const merge = (m, c) => { m.rej = Math.max(ms(m.rej), c.rej); m.blk = Math.max(ms(m.blk), c.blk); m.pos = Math.max(ms(m.pos), c.pos); m.lg = Math.max(ms(m.lg), c.lg); };
+      for (const r of mc.values()) { const c = coMap.get(coKeyOk(r.company)); if (c) merge(r, c); }
+      //   まだ MOCHICALL のリードになっていない行も、行の会社名で当てる（記録だけを持つ入れ物を作る）
+      const rest = sks.filter((sk) => !mc.has(sk));
+      for (const [sk, name] of await balesCompanies(rest).catch(() => new Map())) { const c = coMap.get(coKeyOk(name)); if (c) { const m = {}; merge(m, c); coOnly.set(sk, m); } }
+      const since30 = Date.now() - MUST_REJ_DAYS * 86400e3;
+      for (const [sk, m] of [...mc, ...coOnly]) if (ms(m.rej) >= since30 && ms(m.rej) > ms(m.pos) && ms(m.rej) >= ms(m.blk)) co30.add(sk);
     }
     //   まだ MOCHICALL に入っていない BALES の行も、会社名・電話で名簿に当てる（2026-12-09 福井さん「SF でアポを取った企業が今日のかけさきに入っていた」）。
     //   前は MOCHICALL のリードがある行だけを名簿に当てていたので、BALES から今日の分に初めて入る会社は、SF で商談が立っていても（名簿に入っていても）通っていた
@@ -136,9 +167,38 @@ export function registerMcTodayOut(app, { adminOnly, whenHoldSql, balesMain, tod
     const bban = await balesBan(sks.filter((sk) => !mc.has(sk)), P0).catch((e) => { console.warn("[mcTodayOut] BALES の行をアポ禁の名簿・SF の一覧に当てられませんでした（当てずに入れます）", e.message); return new Map(); });
     const now = Date.now();
     await markMine(mc, who, now).catch((e) => console.warn("[mcTodayOut] 掛け直しの担当を確かめられませんでした（時刻がまだの会社もかけるリストに入れます）", e.message));
-    for (const it of items) { const b = bban.get(it.sk); const w = todayOutWhy(b ? { ...it, ...b } : it, mc.get(it.sk) || null, day, now); if (w) out.set(it.sk, w); }
+    for (const it0 of items) { const b = bban.get(it0.sk), it = force.has(it0.sk) ? { ...it0, pass: true, force: true } : pass.has(it0.sk) && !co30.has(it0.sk) ? { ...it0, pass: true } : it0; const w = todayOutWhy(b ? { ...it, ...b } : it, mc.get(it.sk) || coOnly.get(it.sk) || null, day, now); if (w) out.set(it.sk, w); }
     return out;
   });
+  //   会社名の鍵 → 直近の記録 { rej, blk, pos, lg }（ミリ秒）。MOCHICALL の架電記録は全部で数千件なので、直近の分を会社名ごとにまとめて読む。
+  //   配り直しは同じ判定を何度も呼ぶので、30秒だけ覚える
+  let _co = null;
+  async function coTouchMap() {
+    if (_co && Date.now() - _co.at < 30e3) return _co.map;
+    const days = Math.max(OUT_DAYS, RECENT_DAYS) + 1;
+    const rows = (await P().query(`SELECT l.company, g.outcome, max(g.created_at) AS at FROM mc_call_logs g JOIN mc_call_leads l ON l.id = g.lead_id
+      WHERE NOT g.undone AND g.created_at >= now() - interval '${days} days' GROUP BY 1, 2`)).rows;
+    const map = new Map();
+    for (const r of rows) {
+      const k = coKeyOk(r.company); if (!k) continue;
+      const c = map.get(k) || { rej: 0, blk: 0, pos: 0, lg: 0 }, t = ms(r.at);
+      if (r.outcome === "reject") c.rej = Math.max(c.rej, t); else if (r.outcome === "blocked") c.blk = Math.max(c.blk, t); else if (GOOD.includes(r.outcome)) c.pos = Math.max(c.pos, t);
+      c.lg = Math.max(c.lg, t); map.set(k, c);
+    }
+    _co = { at: Date.now(), map };
+    return map;
+  }
+  //   BALES の行（sk）→ 会社名。行の印は最後の「|」のあと（balesBan と同じ切り分け）
+  async function balesCompanies(sks) {
+    const out = new Map(), lk = [], rk = [];
+    for (const sk of sks) { const i = sk.lastIndexOf("|"); if (i > 0) { lk.push(sk.slice(0, i)); rk.push(sk.slice(i + 1)); } }
+    for (let i = 0; i < lk.length; i += 5000) {
+      const rows = (await P().query(`SELECT b.list_key || '|' || b.row_key AS sk, b.data->>'companyName' AS company FROM mochica_bales_rows b
+        JOIN unnest($1::text[], $2::text[]) AS x(lk, rk) ON b.list_key = x.lk AND b.row_key = x.rk`, [lk.slice(i, i + 5000), rk.slice(i, i + 5000)])).rows;
+      for (const r of rows) if (r.company) out.set(r.sk, r.company);
+    }
+    return out;
+  }
   //   BALES の行（sk＝「リストの印|行の印」）→ { ban: アポ禁の名簿の理由, sfprev: SF の前回の結果がアポ獲得のリードに当たった }。
   //   会社名・代表電話・担当者の電話で当てる（MOCHICALL のリードと同じ banHitIds）。sfprev は BALES の行に付いた SF のリードの ID でも当てる。
   //   行の印は最後の「|」のあと（リストの印に「|」が入っても切り分けられるように）

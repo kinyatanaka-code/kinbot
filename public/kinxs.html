@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261214c" />
+    <link rel="stylesheet" href="style.css?v=20261224f" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -275,7 +275,9 @@
   .kx-form > label{font-size:12px;color:#4F6158;font-weight:700;}
   .kx-form > div:not(.lb){min-width:0;}
   .kx-fr{display:flex;gap:6px;align-items:center;}
-  .kx-ct{display:grid;grid-template-columns:1fr 1fr 1fr 1.4fr auto;gap:6px;margin-bottom:6px;}
+  .kx-ct{display:grid;grid-template-columns:auto .8fr .8fr 1fr 1fr 1.4fr auto;gap:6px;margin-bottom:6px;align-items:center;}
+  .kx-ctmain{display:flex;align-items:center;gap:3px;font-size:11px;font-weight:800;color:#0d5b47;cursor:pointer;white-space:nowrap;} .kx-ctmain input{accent-color:#1d9e75;margin:0;}
+  .kx-person .nm .kx-mainb{display:inline-block;font-style:normal;font-size:10px;line-height:1.7;font-weight:800;background:#0d5b47;color:#fff;border-radius:5px;padding:0 6px;margin:0 6px 0 0;vertical-align:1px;}
   [data-ct-rows]{grid-column:1 / -1;}
   .kx-src{font-size:10.5px;font-weight:700;color:#1B4789;background:#E6EEFB;border-radius:99px;padding:1px 8px;white-space:nowrap;}
   .kx-lnk{font-size:12px;font-weight:700;white-space:nowrap;}
@@ -526,10 +528,12 @@
   #vMissing #msQ{border:1px solid #D5E2DB;border-radius:10px;padding:8px 12px;font:inherit;font-size:13px;background:#fff;} #vMissing #msFs{border:1px solid #D5E2DB;border-radius:10px;padding:7px 10px;font:inherit;font-size:13px;background:#fff;}
   /* SFと紐づける */
   .kx-pl.nosf{background:#EEF0F2;color:#5A6370;border:1px dashed #B9C1CA;}
+  .kx-pl.ar-auto{background:#0d5b47;color:#fff;} .kx-pl.ar-year{background:#FFF1DC;color:#7A3F00;}
+  .v2-card .kx-note .kx-pl.ar-auto,.v2-card .kx-note .kx-pl.ar-year,.kx-chipco .nm .kx-pl.ar-auto,.kx-chipco .nm .kx-pl.ar-year,.v2-row .nm .kx-pl.ar-auto,.v2-row .nm .kx-pl.ar-year{margin-left:6px;font-size:10px;padding:0 5px;vertical-align:1px}
   .kx-linkbox{border-color:#F0D5B0 !important;background:#FFFBF4 !important;margin-bottom:12px;} .kx-linkbox .row{display:flex;gap:8px;align-items:center;} .kx-linkbox .row .kx-in{flex:1;}
   .kx-lk-list{display:flex;flex-direction:column;gap:6px;} .kx-lk{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid #EEE3D3;border-radius:10px;padding:7px 10px;}
   .kx-lk .nm{flex:1;min-width:0;font-weight:700;font-size:13px;display:flex;flex-direction:column;gap:2px;} .kx-lk .nm small{font-weight:600;font-size:11px;color:#6A7A72;} .kx-lk .kx-src{margin-left:6px;}
-  .kx-ms-who{flex-basis:100%;align-self:flex-start;} .kx-ms-who button{font-size:12.5px;}
+  .kx-ms-role{font-size:11px;font-weight:800;border-radius:6px;padding:2px 7px;background:#E1F4EC;color:#0d5b47;} .kx-ms-role.cs{background:#E6EEFA;color:#2B4C80;}
   .kx-lk input[type=checkbox]{width:16px;height:16px;accent-color:#0E6B4E;flex:none;} label.kx-lk{cursor:pointer;}
   /* ホームのタスク管理 */
   .kh-tabs{margin-left:6px;} .kh-tabs button{font-size:12px;padding:4px 10px;}
@@ -841,6 +845,88 @@
   .ml-grid input,.ml-grid select,.ml-grid textarea{width:100%;box-sizing:border-box;}
   .ml-res-ok{color:#0d5b47;font-weight:700;} .ml-res-ng{color:#B4441F;font-weight:700;}
   button.kx-stool{font:inherit;font-size:13px;font-weight:700;cursor:pointer;text-align:left;}
+  /* ネオンのアプリボタン（2026-12-17 田中さん）：枠だけを光らせる。枠は背景のグラデーションを「枠の部分だけ」見せて作る */
+  .kx-neo{position:relative;border:1.6px solid transparent !important;background:linear-gradient(#0b3a2e,#0b3a2e) padding-box, var(--neo) border-box !important;background-size:100% 100%, 300% 300% !important;animation:kxNeoFlow 6s linear infinite;}
+  .kx-neo::after{content:"";position:absolute;inset:-3px;border-radius:14px;background:var(--neo);background-size:300% 300%;filter:blur(9px);opacity:.55;z-index:-1;animation:kxNeoFlow 6s linear infinite;pointer-events:none;}
+  .kx-neo:hover::after,.kx-neo.on::after{opacity:.9;}
+  .kx-neo.on{background:linear-gradient(#11513f,#11513f) padding-box, var(--neo) border-box !important;background-size:100% 100%, 300% 300% !important;}
+  .kx-neo-rainbow{--neo:linear-gradient(90deg,#ff4d6d,#ffb84d,#f9f871,#5DCAA5,#4dc3ff,#9d7bff,#ff4dd8,#ff4d6d);}
+  .kx-neo-green{--neo:linear-gradient(90deg,#1d9e75,#5DCAA5,#2ff5b0,#c8ffe9,#2ff5b0,#5DCAA5,#1d9e75);}
+  .kx-neo svg{color:#EAF6F0;}
+  /* タスク（monday のような表）2026-12-17 */
+  .tb-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;}
+  .tb-seg{display:inline-flex;border:1px solid #D7E5DE;border-radius:10px;overflow:hidden;background:#fff;}
+  .tb-seg button{border:0;background:#fff;font:inherit;font-size:12.5px;font-weight:700;color:#3E5A50;padding:7px 12px;cursor:pointer;}
+  .tb-seg button+button{border-left:1px solid #D7E5DE;}
+  .tb-seg button.on{background:#0d5b47;color:#fff;}
+  .tb-q{border:1px solid #D7E5DE;border-radius:10px;padding:8px 12px;font:inherit;font-size:13px;min-width:240px;background:#fff;}
+  .tb-n{font-size:12px;color:#6A7A72;}
+  .tb-add{display:inline-flex;align-items:center;gap:6px;border:0;border-radius:10px;background:#1d9e75;color:#fff;font:inherit;font-size:13px;font-weight:700;padding:8px 14px;cursor:pointer;}
+  .tb-addrow{display:flex;gap:8px;margin:0 0 12px;} .tb-addrow input{border:1px solid #D7E5DE;border-radius:10px;padding:8px 12px;font:inherit;font-size:13px;} .tb-addrow input:first-child{flex:1;}
+  .tb-body{display:flex;flex-direction:column;gap:18px;padding-bottom:30px;}
+  .tb-g{--gc:#579bfc;}
+  .tb-gh{display:flex;align-items:center;gap:8px;margin:0 0 6px;cursor:pointer;user-select:none;}
+  .tb-gh b{color:var(--gc);font-size:15px;font-weight:800;} .tb-gh small{color:#8FA39A;font-size:12px;}
+  .tb-gh svg{color:var(--gc);transition:transform .15s;} .tb-g.fold .tb-gh svg{transform:rotate(-90deg);} .tb-g.fold .tb-t{display:none;}
+  .tb-t{border-left:5px solid var(--gc);border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.05);overflow:auto;}
+  .tb-r{display:grid;grid-template-columns:50px minmax(0,1.25fr) minmax(0,2.8fr) 46px 80px 124px 96px 112px 126px 104px 124px minmax(0,1.4fr) 36px;align-items:stretch;border-bottom:1px solid #EEF2F0;min-width:1100px;}
+  .tb-r:last-child{border-bottom:0;}
+  .tb-r>div{display:flex;align-items:center;padding:0 8px;min-height:38px;font-size:13px;color:#14302A;border-right:1px solid #EEF2F0;min-width:0;}
+  .tb-r>div:last-child{border-right:0;justify-content:center;}
+  .tb-r.hd>div{font-size:11.5px;font-weight:800;color:#6A7A72;min-height:32px;background:#FAFCFB;justify-content:center;}
+  .tb-r.hd>div:nth-child(2){justify-content:flex-start;}
+  .tb-r:not(.hd):hover{background:#F6FAF8;}
+  .tb-r .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .tb-r .co{color:#0d5b47;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .tb-r .co:hover{text-decoration:underline;}
+  .tb-r .ow{justify-content:center;} .tb-av{width:26px;height:26px;border-radius:50%;background:#5DCAA5;color:#0b3a2e;font-size:11.5px;font-weight:800;display:grid;place-items:center;flex:none;} .tb-ow{margin-left:6px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .tb-r .stc{padding:0;position:relative;}
+  .tb-st{width:100%;height:100%;min-height:38px;border:0;color:#fff;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;}
+  .tb-st.s0,.tb-legend i.s0{background:#A9B4AF;} .tb-st.s1,.tb-legend i.s1{background:#FDAB3D;} .tb-st.s2,.tb-legend i.s2{background:#579BFC;} .tb-st.s3,.tb-legend i.s3{background:#00C875;} .tb-st.s4,.tb-legend i.s4{background:#A25DDC;} .tb-st.s5,.tb-legend i.s5{background:#E2445C;} .tb-st.s6,.tb-legend i.s6{background:#333F9E;}
+  .tb-legend{font-size:11.5px;color:#6A7A72;margin:-4px 0 12px;display:flex;align-items:center;gap:4px;flex-wrap:wrap;} .tb-legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-left:6px;}
+  .tb-sel{border:1px solid #D7E5DE;border-radius:10px;padding:7px 10px;font:inherit;font-size:12.5px;background:#fff;}
+  .tb-chk{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;color:#3E5A50;}
+  .tb-r input.ed,.tb-r select.ed{width:100%;border:1px solid transparent;background:transparent;font:inherit;font-size:13px;color:#14302A;padding:6px 4px;border-radius:6px;min-width:0;}
+  .tb-r input.ed:hover,.tb-r select.ed:hover{border-color:#D7E5DE;background:#fff;} .tb-r input.ed:focus,.tb-r select.ed:focus{outline:2px solid #5DCAA5;background:#fff;}
+  .tb-no{font-size:12px;font-weight:800;color:#0d5b47;background:#E6F4EE;border-radius:6px;padding:2px 6px;}
+  .tb-kind{border:0;border-radius:99px;font:inherit;font-size:11.5px;font-weight:800;padding:3px 10px;cursor:pointer;} .tb-kind.k-AI{background:#EDE7FB;color:#6A3FC8;} .tb-kind.k-空間{background:#E3F2FD;color:#1565C0;} .tb-kind.k-SNS{background:#FCE4EF;color:#B0296A;} .tb-kind.k-動画{background:#FFF1DE;color:#9A5B00;} .tb-kind.k-{background:#F1F4F3;color:#8FA39A;}
+  .tb-ball{font-size:11px;font-weight:800;border-radius:99px;padding:2px 8px;white-space:nowrap;} .tb-ball.us{background:#E6F4EE;color:#0d5b47;} .tb-ball.them{background:#F3E8FD;color:#8A3FC8;} .tb-ball.bv{background:#E6E8F7;color:#333F9E;}
+  .tb-sub{font-size:11.5px;color:#6A7A72;}
+  /* 企業名・依頼内容は折り返して全部見せる（2026-12-17 田中さん「企業名とタイトルは全部みれるように」） */
+  .tb-r .tb-cocell{padding:6px 10px;} .tb-coname{color:#0d5b47;font-weight:700;line-height:1.45;word-break:break-word;cursor:text;}
+  .tb-r .tb-ttl{flex-wrap:wrap;gap:4px 6px;padding:7px 10px;cursor:pointer;line-height:1.45;} .tb-r .tb-ttl:hover{background:#EFF8F4;}
+  .tb-ttx{font-weight:700;color:#14302A;word-break:break-word;flex:1 1 60%;min-width:0;} .tb-ph{color:#9AABA3;font-weight:600;}
+  .tb-hint{flex-basis:100%;font-size:11.5px;color:#6A7A72;}
+  .tb-chev{flex:none;color:#9AABA3;transition:transform .15s;margin-left:auto;} .tb-ttl.open .tb-chev{transform:rotate(180deg);color:#1d9e75;}
+  .tb-det{display:flex;flex-wrap:wrap;gap:10px 14px;padding:12px 16px 14px 60px;background:#F6FAF8;border-bottom:1px solid #E3EEE9;min-width:1100px;box-sizing:border-box;}
+  .tb-det label{display:flex;flex-direction:column;gap:4px;width:170px;} .tb-det label.w{width:100%;} .tb-det label.w2{width:280px;}
+  .tb-det label>span,.tb-detsrc>span{font-size:11px;font-weight:800;color:#6A7A72;}
+  .tb-det .ed{border:1px solid #D7E5DE !important;border-radius:8px;background:#fff !important;padding:6px 8px;font:inherit;font-size:13px;width:100%;box-sizing:border-box;}
+  .tb-det textarea.ed{resize:vertical;line-height:1.5;min-height:40px;}
+  .tb-detsrc{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:#33463E;align-self:flex-end;padding-bottom:6px;}
+  .tb-pen{display:inline-grid;place-items:center;width:20px;height:20px;margin-left:5px;border:0;border-radius:6px;background:#E6F4EE;color:#0d5b47;cursor:pointer;padding:0;} .tb-pen:hover{background:#5DCAA5;color:#fff;}
+  .tb-whopop{z-index:900;width:220px;background:#fff;border:1px solid #D7E5DE;border-radius:12px;box-shadow:0 10px 28px rgba(11,59,46,.18);padding:10px;font-size:13px;color:#14302A;}
+  .tb-whopop b{display:block;font-size:12px;color:#6A7A72;margin:0 0 6px;}
+  .tb-whorow{display:flex;align-items:center;justify-content:space-between;padding:5px 6px;border-radius:8px;} .tb-whorow:hover{background:#F2F8F5;}
+  .tb-whorow button{border:0;background:transparent;color:#9AABA3;font-size:15px;line-height:1;cursor:pointer;padding:0 4px;} .tb-whorow button:hover{color:#E2445C;}
+  .tb-whoadd{display:flex;gap:6px;margin-top:8px;} .tb-whoadd input{flex:1;min-width:0;border:1px solid #D7E5DE;border-radius:8px;padding:6px 8px;font:inherit;font-size:12.5px;}
+  .tb-whoadd button{border:0;border-radius:8px;background:#1d9e75;color:#fff;font:inherit;font-size:12px;font-weight:700;padding:0 10px;cursor:pointer;}
+  .tb-whomsg{color:#E2445C;font-size:11.5px;margin-top:4px;}
+  .tb-src{flex:none;font-size:10.5px;font-weight:800;color:#0d5b47;background:#E6F4EE;border-radius:99px;padding:2px 7px;white-space:nowrap;cursor:default;}
+  .tb-pop{position:fixed;z-index:200;transform:translateX(-50%);background:#fff;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:6px;display:flex;flex-direction:column;gap:4px;width:170px;max-height:calc(100vh - 16px);overflow-y:auto;} .tb-pop > *{flex-shrink:0;}
+  .tb-pop small{font-size:10.5px;color:#8FA39A;font-weight:800;padding:2px 4px 0;}
+  .tb-pop button{border:0;border-radius:6px;color:#fff;font:inherit;font-size:12.5px;font-weight:700;padding:7px;cursor:pointer;}
+  .tb-r .du{justify-content:center;position:relative;cursor:pointer;} .tb-r .du.over{color:#E2445C;font-weight:800;} .tb-r .du.soon{color:#D97706;font-weight:700;}
+  .tb-r .du input{position:absolute;inset:0;opacity:0;cursor:pointer;}
+  .tb-r .src{font-size:11.5px;color:#6A7A72;justify-content:center;} .tb-r .src span{background:#EEF5F1;border-radius:99px;padding:2px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .tb-ck{width:20px;height:20px;border-radius:6px;border:1.5px solid #B8CCC3;background:#fff;cursor:pointer;display:grid;place-items:center;color:transparent;}
+  .tb-ck:hover{border-color:#00C875;color:#00C875;}
+  .tb-r.gone{opacity:.35;}
+  .tb-del{border:0;background:transparent;color:#B8CCC3;cursor:pointer;width:28px;height:28px;border-radius:6px;display:grid;place-items:center;} .tb-del:hover{background:#FDECEF;color:#E2445C;}
+  .kx-stool-gap{height:1px;margin:10px 6px 6px;background:rgba(255,255,255,.16);flex:none;}
+  .kx-stool .kx-soon{display:inline-block !important;margin-left:auto;font-size:10px;font-weight:800;border-radius:99px;padding:1px 8px;background:rgba(255,255,255,.14);color:#fff;letter-spacing:.02em;}
+  @keyframes kxNeoFlow{0%{background-position:0% 50%, 0% 50%}100%{background-position:0% 50%, 300% 50%}}
+  .kx-neo::after{animation-name:kxNeoGlow} @keyframes kxNeoGlow{0%{background-position:0% 50%}100%{background-position:300% 50%}}
+  @media (prefers-reduced-motion:reduce){.kx-neo,.kx-neo::after{animation:none;}}
   .kx-stsub{display:flex;flex-direction:column;gap:4px;margin:-3px 0 0 14px;padding-left:10px;border-left:2px solid rgba(111,232,198,.28);}
   .kx-stsub[hidden]{display:none;}
   .kx-stsub-i{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:10px;color:#DCEFE6;text-decoration:none;font-size:12.5px;font-weight:700;}
@@ -1570,6 +1656,8 @@
   .ps-hb{display:flex;align-items:center;gap:6px;min-width:90px}.ps-hb i{display:block;height:8px;border-radius:0 4px 4px 0;background:#5DCAA5}
   .ps-st{display:inline-block;font-size:11px;padding:1px 8px;border-radius:999px;white-space:nowrap}
   /* 見積送付を一覧から消す小さな×と、消したものを戻す欄（2026-12-06 田中さん） */
+  .ps-stsel{border:1px solid #cfe0d8;border-radius:999px;padding:2px 8px;font-size:11.5px;cursor:pointer;max-width:190px;font-family:inherit}
+  .ps-launch{margin-left:6px;padding:2px 10px;font-size:11.5px;border-color:#1d9e75;color:#0d5b47}
   .ps-qdel{border:0;background:none;color:#b0bdb7;cursor:pointer;padding:2px 4px;margin-left:2px;vertical-align:middle;border-radius:6px}
   .ps-qdel:hover{color:#C43D3D;background:#fbecec}
   .ps-hid{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
@@ -1578,11 +1666,38 @@
   .ps-st.won{background:#E1F5EE;color:#085041}.ps-st.lost{background:#F1EFE8;color:#5F5E5A}.ps-st.open{background:#E6F1FB;color:#0C447C}
   .ps-list{background:#fff;border:1px solid #e3ece7;border-radius:14px;padding:6px 10px;overflow-x:auto}
   .ps-arr{font-size:14px;color:#6b857b;margin:0 6px}
+  /* PS管理の営業担当（2026-12-24） */
+  .ps-rp,.ps-rp-add{border:1px solid transparent;background:none;border-radius:8px;padding:2px 6px;margin-left:-6px;font:inherit;text-align:left;cursor:pointer;color:#0f3d33;max-width:210px}
+  #vPsBody .ps-list .ps-t td:first-child{min-width:150px}
+  .ps-rp:hover,.ps-rp-add:hover{border-color:#5DCAA5;background:#f4faf7}
+  .ps-rp b,.ps-rp span{display:block} .ps-rp span{font-size:11px;color:#6b857b;line-height:1.35}
+  .ps-rp-add{color:#1d9e75;font-size:11.5px;white-space:nowrap}
+  .ps-rp-pop{position:fixed;z-index:300;width:min(320px,calc(100vw - 16px));box-sizing:border-box;background:#fff;border:1px solid #cfe0d8;border-radius:12px;box-shadow:0 12px 32px rgba(11,59,46,.2);padding:10px}
+  .ps-rp-pop input{width:100%;box-sizing:border-box;border:1px solid #cfe0d8;border-radius:8px;padding:8px 10px;font:inherit;font-size:16px}
+  .ps-rp-list{max-height:260px;overflow-y:auto;margin-top:6px} .ps-rp-n{font-size:12px;color:#6b857b;padding:6px 4px}
+  .ps-rp-it{display:block;width:100%;border:0;background:none;text-align:left;font:inherit;padding:7px 8px;border-radius:8px;cursor:pointer;color:#0f3d33} .ps-rp-it:hover,.ps-rp-it:focus-visible{background:#eaf7f1}
+  .ps-rp-it b,.ps-rp-it em,.ps-rp-it span{display:block;overflow-wrap:anywhere} .ps-rp-it b{font-size:13px} .ps-rp-it em{font-style:normal;font-size:12px;color:#0d5b47} .ps-rp-it span{font-size:11px;color:#6b857b}
+  .ps-rp-off{border:0;border-top:1px solid #e3ece7;background:none;width:100%;margin-top:6px;padding:8px 4px 0;font:inherit;font-size:12px;color:#C43D3D;cursor:pointer;text-align:left}
   .ps-co{font-weight:700;text-decoration:none}.ps-co:hover{text-decoration:underline}
   .ps-sub{font-size:11px;color:#6b857b}
   .ps-plan{display:inline-block;font-size:11px;padding:1px 8px;margin:1px 3px 1px 0;border-radius:999px;background:#eef5f1;color:#0d5b47;white-space:nowrap}
   .ps-grid{grid-template-columns:repeat(auto-fit,minmax(420px,1fr))}
   .ps-list a{color:#0d5b47}
+  /* PS 管理を1画面に収める（2026-12-16 田中さん「1画面にまとめてほしい。スクロールしないように」） */
+  #vPsBody .ps-mtabs2{grid-template-columns:84px repeat(12,minmax(0,1fr));margin-bottom:8px;align-items:stretch}
+  #vPsBody .ps-mtabs2 select{font-size:13px;padding:4px 6px;border-radius:10px;min-width:0}
+  #vPsBody .ps-mt{padding:4px 2px;gap:0}
+  #vPsBody .ps-mt b{font-size:12.5px}#vPsBody .ps-mt span{font-size:10px;white-space:nowrap}
+  #vPsBody .ps-kpi{margin-bottom:8px;gap:8px}
+  #vPsBody .ps-k{padding:6px 12px;display:grid;grid-template-columns:auto 1fr;grid-template-areas:"l l" "v s";column-gap:10px;align-items:baseline}
+  #vPsBody .ps-k .l{grid-area:l}#vPsBody .ps-k .v{grid-area:v;font-size:19px;line-height:1.25}#vPsBody .ps-k .ps-sub{grid-area:s;margin:0!important;text-align:right}
+  #vPsBody .ps-bar{margin-bottom:8px}
+  #vPsBody .ps-cnt{font-size:12.5px;color:#0d5b47;margin-right:4px}
+  #vPsBody .ps-list{overflow:auto;padding:0 10px 4px}
+  #vPsBody .ps-list thead th{position:sticky;top:0;background:#fff;z-index:1;padding-top:8px}
+  #vPsBody .ps-t td{padding:3px 6px}
+  #vPsBody .ps-t .ps-plan{margin:0 3px 0 0}
+  @media (max-width:899px){#vPsBody .ps-mtabs2{grid-template-columns:repeat(4,minmax(0,1fr))}#vPsBody .ps-mtabs2 select{grid-column:1/-1}}
   /* 掲載先ごとのタブ（2026-12-02 皆葉さん） */
   .pl-ptabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
   .pl-ptab{display:inline-flex;align-items:center;gap:6px;border:1px solid #d6e5de;background:#fff;color:#0d5b47;border-radius:12px;padding:7px 12px;font:inherit;font-size:13px;cursor:pointer}
@@ -1722,6 +1837,14 @@
 /* 左のメニュー（z-index:400）より前に出す。60 のままだと窓の左がメニューの下に隠れていた（2026-12-07 田中さん「バグってる」） */
 .h4-modal{position:fixed;inset:0;z-index:1000;background:rgba(40,30,15,.35);display:flex;align-items:center;justify-content:center;padding:24px}
 .h4-modal[hidden]{display:none}
+/* Google ToDo とつなぐ（2026-12-22） */
+.kx-gt-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.kx-gt-row [data-gt-slot]{margin-left:auto}
+.kx-gt{display:inline-flex;align-items:center;gap:6px;border:1px solid #cfe0d8;background:#fff;color:#0d5b47;border-radius:999px;padding:4px 11px;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.kx-gt:hover{border-color:#5DCAA5}.kx-gt.on{background:#eaf7f1;border-color:#bfe5d5}.kx-gt.ng{background:#fff4e8;border-color:#f0cfa6;color:#8a4b00}
+.kx-gt-x{margin-left:auto;border:0;background:none;font-size:20px;line-height:1;color:#5b6b63;cursor:pointer;padding:4px 8px}
+.kx-gt-body{padding:16px;overflow:auto;font-size:13.5px;line-height:1.75;color:#22332c}.kx-gt-body p{margin:0 0 8px}.kx-gt-body ul{margin:0 0 14px;padding-left:1.3em}.kx-gt-body li{margin:4px 0}
+.kx-gt-msg{background:#eaf7f1;border:1px solid #bfe5d5;border-radius:10px;padding:9px 12px;margin-bottom:12px;color:#0d5b47}.kx-gt-msg.ng{background:#fff4e8;border-color:#f0cfa6;color:#8a4b00}
+.kx-gt-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.kx-gt-acts .kx-btn{display:inline-flex;align-items:center;text-decoration:none}.kx-gt-acts .kx-btn.pri{background:#0d5b47;border-color:#0d5b47;color:#fff}.kx-gt-acts .kx-btn.pri:hover{background:#1d9e75}.kx-gt-acts .kx-btn:disabled{opacity:.6}
 .h4-mbox{background:#fff;border-radius:16px;width:min(1000px,100%);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.25);overflow:hidden}
 .h4-mh{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid #e3ece7}.h4-mh b{font-size:16px;color:#0d5b47}
 .h4-x{margin-left:auto;border:1px solid #d6e5de;background:#fff;border-radius:9px;padding:5px 12px;font:inherit;font-size:12.5px;color:#0d5b47;cursor:pointer}
@@ -1771,6 +1894,89 @@
   .pl-b .plb-who{font-size:11.5px;color:#5f736c;margin:0 2px}
   .plb-dates{display:flex;gap:6px;flex-wrap:wrap}.plb-dates span{display:inline-flex;align-items:baseline;gap:5px;font-size:12px;font-weight:600;color:#1f2d29;background:#f4f8f6;border-radius:8px;padding:3px 9px}
   .plb-dates small{font-size:10.5px;font-weight:400;color:#5f736c}
+  /* 左のメニューを、巻き取らずに1画面に収める（2026-12-17 田中さん「メニューボタン、スクロールしなくてもいいようにサイズ調整して」）。
+     画面の高さ（vh）に合わせてボタンの上下の余白と間を縮める。高い画面では今までどおり、低い画面ほど詰める */
+  @media (min-width:861px){
+    .kx-side{padding:clamp(8px,1.4vh,16px) 12px clamp(6px,1vh,12px) !important;overflow-y:auto;}
+    .kx-side .kx-brand{padding:0 8px clamp(4px,1vh,12px) !important;}
+    .kx-side > .kx-nav, .kx-side .kx-grp-h > .kx-nav{padding:clamp(5px,0.95vh,12px) 14px !important;margin:0 0 clamp(0px,0.25vh,3px) !important;font-size:clamp(13.5px,1.6vh,15px) !important;}
+    .kx-side .kx-stools{gap:clamp(4px,0.7vh,9px) !important;margin-top:clamp(4px,0.9vh,14px) !important;padding:clamp(6px,1vh,16px) 0 clamp(2px,0.5vh,6px) !important;}
+    .kx-side .kx-stool{padding:clamp(5px,0.85vh,10px) 14px !important;}
+    .kx-side .kx-stool-gap{margin:clamp(4px,0.8vh,10px) 6px clamp(3px,0.6vh,6px) !important;}
+    .kx-side .kx-side-foot{padding:clamp(4px,0.9vh,10px) 6px 0 !important;}
+  }
+
+  /* 企業ごと（monday のように）：会社のまとまり・たたむ・タスクを足す（2026-12-17 田中さん「こんな感じでつくりたい」） */
+  .tb-t.grp .tb-r{grid-template-columns:minmax(0,3.4fr) 46px 80px 124px 96px 112px 126px 104px 124px minmax(0,1.4fr) 36px;} .tb-r .tb-cs{justify-content:flex-start;gap:0;}
+  .tb-gh b{font-size:17px !important;} .tb-gh .tb-no{margin-left:2px;}
+  .tb-gbar{display:flex;flex:0 1 260px;height:12px;border-radius:4px;overflow:hidden;margin-left:12px;gap:1px;} .tb-gbar i{display:block;height:100%;min-width:4px;border-radius:0;}
+  .tb-addin{display:flex;align-items:center;gap:6px;padding:9px 14px;font-size:13px;color:#8FA39A;cursor:pointer;} .tb-addin:hover{background:#F6FAF8;color:#0d5b47;}
+  .tb-r.sel{background:#E6F4EE !important;}
+  .tb-r .tb-bubc{justify-content:center;padding:0;}
+  .tb-bub{position:relative;display:grid;place-items:center;width:30px;height:30px;border:0;border-radius:8px;background:transparent;color:#9AABA3;cursor:pointer;} .tb-bub:hover{background:#E6F4EE;color:#0d5b47;} .tb-bub.has{color:#1d9e75;}
+  .tb-bub i{position:absolute;right:0;bottom:1px;min-width:15px;height:15px;border-radius:99px;background:#1d9e75;color:#fff;font-style:normal;font-size:10px;font-weight:800;display:grid;place-items:center;padding:0 3px;box-sizing:border-box;}
+  /* 右の窓 */
+  .tb-panel{position:fixed;top:0;right:0;bottom:0;width:min(600px,94vw);background:#fff;box-shadow:-12px 0 34px rgba(11,59,46,.16);z-index:700;display:flex;flex-direction:column;transform:translateX(105%);transition:transform .2s ease;}
+  .tb-panel.on{transform:none;}
+  .tbp-head{display:flex;align-items:flex-start;gap:10px;padding:16px 18px 10px;}
+  .tbp-x{border:0;background:transparent;color:#6A7A72;cursor:pointer;padding:6px;border-radius:8px;flex:none;} .tbp-x:hover{background:#F2F8F5;}
+  .tbp-ttl{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;} .tbp-ttl small{display:flex;align-items:center;gap:6px;font-size:12.5px;color:#0d5b47;font-weight:700;}
+  .tbp-title{border:1px solid transparent;border-radius:8px;font:inherit;font-size:20px;font-weight:800;color:#14302A;line-height:1.4;padding:2px 6px;margin-left:-6px;resize:none;overflow:hidden;background:transparent;} .tbp-title:hover{border-color:#D7E5DE;} .tbp-title:focus{outline:none;border-color:#5DCAA5;background:#fff;}
+  .tbp-st{flex:none;width:auto !important;min-height:30px !important;height:30px !important;padding:0 12px;border-radius:8px;margin-top:4px;}
+  .tbp-tabs{display:flex;gap:4px;padding:0 18px;border-bottom:1px solid #E6ECE9;} .tbp-tabs button{border:0;background:transparent;font:inherit;font-size:13.5px;font-weight:700;color:#6A7A72;padding:10px 10px;cursor:pointer;border-bottom:2.5px solid transparent;margin-bottom:-1px;display:flex;align-items:center;gap:6px;}
+  .tbp-tabs button.on{color:#0d5b47;border-bottom-color:#1d9e75;} .tbp-tabs i{font-style:normal;font-size:10.5px;background:#E6F4EE;color:#0d5b47;border-radius:99px;padding:1px 7px;}
+  .tbp-body{flex:1;overflow:auto;padding:16px 18px 30px;}
+  .tbp-comp{position:relative;border:1px solid #D7E5DE;border-radius:12px;padding:10px 12px;margin-bottom:18px;} .tbp-comp:focus-within{border-color:#5DCAA5;box-shadow:0 0 0 3px rgba(93,202,165,.18);}
+  .tbp-comp textarea{width:100%;border:0;outline:none;resize:vertical;font:inherit;font-size:13.5px;line-height:1.6;min-height:60px;box-sizing:border-box;}
+  .tbp-tool{display:flex;align-items:center;gap:6px;} .tbp-tool>button[data-at],.tbp-tool>label{display:grid;place-items:center;width:30px;height:30px;border-radius:8px;border:0;background:transparent;color:#6A7A72;font:inherit;font-size:16px;font-weight:700;cursor:pointer;} .tbp-tool>button[data-at]:hover,.tbp-tool>label:hover{background:#E6F4EE;color:#0d5b47;}
+  .tbp-send{border:0;border-radius:9px;background:#1d9e75;color:#fff;font:inherit;font-size:13px;font-weight:700;padding:7px 16px;cursor:pointer;} .tbp-send:disabled{opacity:.6;}
+  .tbp-chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0;} .tbp-chip{display:inline-flex;align-items:center;gap:5px;background:#F2F8F5;border-radius:99px;padding:3px 6px 3px 10px;font-size:12px;} .tbp-chip small{color:#8FA39A;} .tbp-chip button{border:0;background:transparent;color:#8FA39A;cursor:pointer;font-size:14px;}
+  .tbp-mlist{position:absolute;left:12px;bottom:46px;z-index:5;background:#fff;border:1px solid #D7E5DE;border-radius:10px;box-shadow:0 8px 22px rgba(11,59,46,.16);padding:4px;min-width:160px;} .tbp-mlist button{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;font:inherit;font-size:13px;padding:6px 8px;border-radius:7px;cursor:pointer;text-align:left;} .tbp-mlist button:hover{background:#E6F4EE;}
+  .tbp-av{width:28px;height:28px;border-radius:50%;background:#5DCAA5;color:#0b3a2e;font-size:12px;font-weight:800;display:inline-grid;place-items:center;flex:none;}
+  .tbp-u{display:flex;gap:10px;padding:12px 0;border-bottom:1px solid #EEF2F0;} .tbp-ub{flex:1;min-width:0;}
+  .tbp-uh{display:flex;align-items:center;gap:8px;font-size:13px;} .tbp-uh span{color:#8FA39A;font-size:12px;} .tbp-uh button{margin-left:auto;border:0;background:transparent;color:#B5C2BC;cursor:pointer;font-size:15px;} .tbp-uh button:hover{color:#E2445C;}
+  .tbp-ut{font-size:13.5px;line-height:1.7;color:#14302A;margin-top:4px;word-break:break-word;} .tbp-ut a{color:#1d9e75;} .tbp-men{color:#0d5b47;background:#E6F4EE;border-radius:5px;padding:0 3px;font-weight:700;}
+  .tbp-ufs{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;} .tbp-f{display:flex;flex-direction:column;gap:4px;width:120px;text-decoration:none;color:#33463E;font-size:11.5px;} .tbp-f img,.tbp-f .tbp-fic{width:120px;height:80px;object-fit:cover;border-radius:8px;border:1px solid #E6ECE9;}
+  .tbp-f span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .tbp-fic{display:grid;place-items:center;background:#F2F8F5;color:#0d5b47;font-weight:800;font-size:13px;}
+  .tbp-none{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:50px 20px;color:#6A7A72;font-size:13px;} .tbp-none b{color:#14302A;font-size:15px;}
+  .tbp-det{display:grid;grid-template-columns:1fr 1fr;gap:12px 14px;} .tbp-det label{display:flex;flex-direction:column;gap:4px;} .tbp-det .w{grid-column:1 / -1;}
+  .tbp-det label>span,.tbp-src>span{font-size:11.5px;font-weight:800;color:#6A7A72;} .tbp-src{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:#33463E;}
+  .tbp-det .ed{border:1px solid #D7E5DE;border-radius:9px;background:#fff;padding:8px 10px;font:inherit;font-size:13.5px;width:100%;box-sizing:border-box;} .tbp-det textarea.ed{resize:vertical;line-height:1.6;}
+  .tbp-fbar{display:flex;align-items:center;gap:10px;margin-bottom:14px;} .tbp-fbar .tb-add{cursor:pointer;}
+  .tbp-fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;} .tbp-fc{border:1px solid #E6ECE9;border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:4px;}
+  .tbp-fth img,.tbp-fth .tbp-fic{width:100%;height:100px;object-fit:cover;border-radius:7px;display:grid;} .tbp-fn{font-size:12.5px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .tbp-fa{display:flex;gap:10px;font-size:12px;} .tbp-fa a{color:#1d9e75;} .tbp-fa button{border:0;background:transparent;color:#B5C2BC;cursor:pointer;font:inherit;font-size:12px;padding:0;} .tbp-fa button:hover{color:#E2445C;}
+  .tbp-log{display:flex;flex-direction:column;} .tbp-l{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid #EEF2F0;font-size:12.5px;flex-wrap:wrap;}
+  .tbp-lw{color:#8FA39A;width:74px;flex:none;} .tbp-lf{color:#6A7A72;background:#F2F8F5;border-radius:6px;padding:2px 7px;} .tbp-lv{font-weight:700;color:#14302A;word-break:break-word;} .tbp-lv.old{color:#8FA39A;font-weight:600;text-decoration:line-through;}
+  .tb-pop{z-index:800 !important;}   /* 右の窓の上にも出す */
+  /* 制作タスク：上（題・絞り込み）は止めて、タスクだけ中で送る（2026-12-17 田中さん「この画面は固定でタスクはスクロールできるように」）。高さは kinxs.js の tbFit が合わせる */
+  #vTask:not([hidden]){display:flex;flex-direction:column;min-height:0;}
+  #vTask > .tb-bar, #vTask > .tb-legend{flex:none;}
+  #vTask > #tbBody{flex:1;min-height:0;overflow:auto;padding-right:4px;padding-bottom:20px;}
+  /* 待ちの期日（素材・確認・ブレインバース）。お客さまへの期日の下に、ステータスと同じ色の印で出す（2026-12-23） */
+  .tb-wdl{font-size:10.5px;color:#6A7A72;font-weight:700;padding:3px 4px 0;}
+  .tb-wd{display:flex;flex-direction:column;align-items:flex-start;border-top:1px dashed #D7E5DE;margin-top:3px;padding:5px 0 4px;}
+  .tb-wd b.tb-st{width:auto;min-height:0;height:auto;border-radius:99px;font-size:10.5px;font-weight:800;padding:1px 8px;margin-left:3px;cursor:default;color:#fff;} .tb-wd .tb-sub{padding:0 4px;}
+  /* 見出しの行（No.・企業名…）は、下へ送っても上に残す。企業ごとのときは会社名も一緒に残す（2026-12-23 鶴川さん）。
+     表の箱（.tb-t）が自分で送る作りだと見出しが留まらないので、横の送りも外側（#tbBody）にまとめる */
+  #tbBody .tb-g{min-width:1105px;}
+  #tbBody .tb-t{overflow:visible;}
+  #tbBody .tb-r.hd{position:sticky;top:0;z-index:6;box-shadow:0 2px 5px rgba(11,59,46,.10);border-radius:0 8px 0 0;}
+  #tbBody .tb-r.hd>div:last-child{border-radius:0 8px 0 0;}
+  #tbBody .tb-gh{position:sticky;top:0;z-index:7;box-sizing:border-box;height:34px;margin:0;padding:0 0 4px;background:#f3f6f4;}
+  #tbBody .tb-t.grp .tb-r.hd{top:34px;}
+  /* 対応者の絞り込み：いくつでも選べる（2026-12-17 田中さん「複数選択できるようにしたい」） */
+  .tb-whobtn{display:inline-flex;align-items:center;gap:8px;cursor:pointer;text-align:left;min-width:150px;justify-content:space-between;}
+  .tb-whobtn::after{content:"";width:7px;height:7px;border-right:2px solid #14302A;border-bottom:2px solid #14302A;transform:rotate(45deg) translateY(-2px);}
+  .tb-whobtn.on{border-color:#1d9e75 !important;color:#0d5b47;font-weight:700;}
+  .tb-whof{position:fixed;z-index:800;background:#fff;border:1px solid #D7E5DE;border-radius:12px;box-shadow:0 10px 28px rgba(11,59,46,.18);padding:6px;min-width:190px;font-size:13px;}
+  .tb-whof label{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;cursor:pointer;} .tb-whof label:hover{background:#F2F8F5;}
+  .tb-whof input{accent-color:#1d9e75;width:15px;height:15px;} .tb-whof .ft{display:flex;justify-content:space-between;border-top:1px solid #EEF2F0;margin-top:4px;padding:6px 8px 2px;}
+  .tb-whof .ft button{border:0;background:transparent;color:#1d9e75;font:inherit;font-size:12px;font-weight:700;cursor:pointer;}
+  .tb-tedit{flex:none;display:grid;place-items:center;width:22px;height:22px;border:0;border-radius:6px;background:transparent;color:#9AABA3;cursor:pointer;padding:0;opacity:0;transition:opacity .12s;}
+  .tb-ttl:hover .tb-tedit{opacity:1;} .tb-tedit:hover{background:#5DCAA5;color:#fff;}
+  .tb-tinp{flex:1 1 60%;min-width:0;border:1.5px solid #5DCAA5;border-radius:8px;padding:5px 8px;font:inherit;font-size:13px;font-weight:700;line-height:1.45;resize:none;overflow:hidden;background:#fff;color:#14302A;outline:none;}
 </style>
 </head>
   <body>
@@ -1781,6 +1987,8 @@
         <!-- メニューは親子でまとめる（2026-11-17 田中さん「メニューの項目が多くなってきたからまとめたい」。2026-11-18：ユーザー・フォローを親にして、ユーザー一覧・年間施策も子に）。
              子は、親か子のページにいるときと、右の矢印で開いたときだけ出す -->
         <a class="kx-nav" data-view="home" href="/kinxs?p=home"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></svg>ホーム</a>
+        <!-- タスク（2026-12-17 田中さん「タスクのメニューバーをいれてほしい、monday みたいな」）：みんなのタスクを表で見て、状況・期日をその場で変える -->
+        <a class="kx-nav" data-view="task" href="/kinxs?p=task"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M7.5 9h2M12 9h4.5M7.5 13h2M12 13h4.5M7.5 17h2M12 17h4.5"/></svg>タスク</a>
         <div class="kx-grp" data-grp="list">
           <div class="kx-grp-h"><a class="kx-nav kx-grp-only" href="/kinxs?p=list"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V5.5A1.5 1.5 0 0 1 5.5 4h7A1.5 1.5 0 0 1 14 5.5V21"/><path d="M14 10h4.5a1.5 1.5 0 0 1 1.5 1.5V21"/><path d="M2.5 21h19"/><path d="M7.5 8h3M7.5 11.5h3M7.5 15h3M16.5 14h1M16.5 17h1"/></svg>ユーザー</a><button type="button" class="kx-grp-tg" aria-label="下の項目を開く・閉じる" aria-expanded="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></div>
           <div class="kx-sub">
@@ -1817,9 +2025,15 @@
         <!-- PS 管理（2026-11-30 田中さん）：メディアの部署（社内代理店）が売る DOC の商談 -->
         <a class="kx-nav" data-view="ps" href="/kinxs?p=ps"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><circle cx="16.5" cy="9" r="2.5"/><path d="M3 19c.6-3 2.7-4.8 5-4.8s4.4 1.8 5 4.8"/><path d="M13.5 15.2c.9-.8 1.9-1.2 3-1.2 2 0 3.7 1.5 4.2 4"/></svg>PS管理</a>
         <a class="kx-nav" data-view="cs" href="/kinxs?p=cs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/><path d="M8 10h8M8 13h5"/></svg>CS連携</a>
+        <a class="kx-nav" data-view="rec" href="/kinxs?p=rec"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/></svg>レコーディング</a>
         <a class="kx-nav" data-view="mail" href="/kinxs?p=mail" hidden style="display:none"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 6.5l8.5 6 8.5-6"/></svg>メール配信</a>
         <a class="kx-nav kx-back" href="/home.html"><img src="/kinbot.svg" alt="" width="18" height="18" style="border-radius:5px" />kinbot<span class="kx-back-tag">戻る</span></a>
         <div class="kx-stools" aria-label="ほかのツール">
+          <!-- kincloud と Editor は、kinbot・kincall と同じ「アプリのボタン」に（2026-12-17 田中さん：Editor は虹色のネオン、kincloud は緑のネオンのグラデーション） -->
+          <a class="kx-stool kx-neo kx-neo-green" data-view="docs" href="/kinxs?p=docs"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.6 9.1 4.7 4.7 0 0 0 7 18.5z"/></svg><span>kincloud</span></a>
+          <a class="kx-stool kx-neo kx-neo-rainbow" id="kxEditorBtn" href="/spaceedit.html?embed=1&amp;tab=1" target="_blank" rel="noopener" title="空間の Editor（別のタブで大きく開きます）"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8 20 7.2v9.6L12 21.2 4 16.8V7.2z"/><path d="M4 7.2l8 4.4 8-4.4M12 11.6v9.6"/></svg><span>Editor</span><b class="kx-soon">準備中</b></a>
+          <!-- kinbot・kincall は、上の kincloud・Editor と別の枠として少し離す（2026-12-17 田中さん） -->
+          <div class="kx-stool-gap" aria-hidden="true"></div>
           <a class="kx-stool" href="/home.html" title="kinbotに戻る"><img src="/kinbot.svg" alt="" width="22" height="22" /><span>kinbot</span><em>戻る</em></a>
           <a class="kx-stool" href="/kincall"><img src="/kincall.svg" alt="" width="22" height="22" /><span>kincall</span></a>
         </div>
@@ -1875,6 +2089,20 @@
             <div class="kx-board-wrap"><div class="kx-board" id="bdCols"><div class="kx-empty">読み込み中…</div></div></div>
           </div>
           <div id="vSet" hidden style="height:calc(100vh - 66px)"><iframe id="kxSetFrame" title="設定" style="width:100%;height:100%;border:0;border-radius:16px;background:#F3F6F4"></iframe></div>
+          <div id="vRec" hidden style="height:calc(100vh - 66px)"><iframe id="kxRecFrame" title="レコーディング" allow="clipboard-read; clipboard-write; autoplay; fullscreen" style="width:100%;height:100%;border:0;border-radius:16px;background:#F3F6F4"></iframe></div>
+          <div id="vDocs" hidden style="height:calc(100vh - 136px);min-height:420px"><iframe id="kxDocsFrame" title="kincloud" allow="clipboard-read; clipboard-write; fullscreen" style="width:100%;height:100%;border:0;border-radius:16px;background:#F3F6F4"></iframe></div>
+          <div id="vTask" hidden><div class="tb-bar">
+            <div class="tb-seg" id="tbGroupSeg"><button type="button" data-g="0">一覧</button><button type="button" data-g="1" class="on">企業ごと</button></div>
+            <div class="tb-seg" id="tbBall"><button type="button" data-ball="" class="on">すべて</button><button type="button" data-ball="自分たち">自分たちボール</button><button type="button" data-ball="お客さん">お客さんボール</button><button type="button" data-ball="ブレインバース">ブレインバースボール</button></div>
+            <div class="tb-seg" id="tbKind"><button type="button" data-kind="" class="on">種別すべて</button><button type="button" data-kind="AI">AI</button><button type="button" data-kind="空間">空間</button><button type="button" data-kind="SNS">SNS</button><button type="button" data-kind="動画">動画</button></div>
+            <button type="button" id="tbWho" class="tb-sel tb-whobtn">対応者すべて</button>
+            <label class="tb-chk"><input type="checkbox" id="tbDone" />完了も出す</label>
+            <input id="tbQ" class="tb-q" placeholder="企業・依頼内容で探す" /><span class="tb-n" id="tbN"></span><span style="flex:1"></span><span data-gt-slot></span>
+            <button type="button" class="tb-add" id="tbAddBtn"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>依頼を足す</button></div>
+            <div class="tb-legend">自分たちボール：<i class="s0"></i>対応前 <i class="s1"></i>対応中 <i class="s2"></i>提出中（社内チェック中） <i class="s3"></i>完了　／　お客さんボール：<i class="s4"></i>素材待ち <i class="s5"></i>確認待ち（お客さまの確認待ち）　／　ブレインバースボール：<i class="s6"></i>ブレインバース待ち（ブレインバースでないと直せないもの）</div>
+            <datalist id="tbCos"></datalist>
+            <div id="tbBody" class="tb-body"><div class="kx-empty">読んでいます…</div></div></div>
+          <div id="vSpace" hidden style="height:calc(100vh - 66px)"><iframe id="kxSpaceFrame" title="Editor" allow="fullscreen; xr-spatial-tracking" style="width:100%;height:100%;border:0;border-radius:16px;background:#F3F6F4"></iframe></div>
           <div id="vCs" hidden style="height:calc(100vh - 66px)"><iframe id="kxCsFrame" title="CS連携" style="width:100%;height:100%;border:0;border-radius:16px;background:#F3F6F4"></iframe></div>
           <div class="kx-wrap" id="vImport" hidden>
             <div class="kx-head"><div><h1 class="kx-title">CS管理ボードから取り込む</h1><div class="kx-sub">今のCS管理ボード（スプレッドシート）の更新月・確度・CS担当などを、kinXsの会社に反映します。会社名で照らし合わせます</div></div></div>
@@ -1910,8 +2138,8 @@
           <div class="kx-wrap" id="vTrend" hidden><div class="kx-head"><div><h1 class="kx-title">傾向分析</h1></div></div><div id="vTrendBody"></div></div>
           <div class="kx-wrap" id="vMissing" hidden>
             <div class="kx-ms-top"><div id="msSum" class="kx-ms-sum"></div><button type="button" class="kx-btn" id="msReload">読み直す</button></div>
-            <details class="kx-ms-set"><summary>必須の項目を変える（FSにSFへ入れてもらう情報）</summary><div id="msReq" class="kx-msreq"></div></details>
-            <div style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="search" id="msQ" placeholder="企業名・FSで探す" style="min-width:220px" /><select id="msFs"></select><span class="kx-note" id="msSt" style="margin-left:auto"></span></div>
+            <details class="kx-ms-set"><summary>必須の項目を変える（SFに入れてもらう情報）</summary><div id="msReq" class="kx-msreq"></div></details>
+            <div style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="search" id="msQ" placeholder="企業名・担当で探す" style="min-width:220px" /><select id="msFs"></select><span class="kx-note" id="msSt" style="margin-left:auto"></span></div>
             <div id="msList"><div class="kx-empty">読み込み中…（SFを読むので、少しかかります）</div></div>
           </div>
           <div class="kx-wrap" id="vRenew">
@@ -1935,8 +2163,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261214c" defer></script>
-    <script src="kinxs.js?v=20261214c"></script>
+    <script src="kbchat.js?v=20261224f" defer></script>
+    <script src="kinxs.js?v=20261224f"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {

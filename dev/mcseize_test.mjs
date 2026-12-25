@@ -133,13 +133,13 @@ const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
 const NM = "没収 一郎", NB = "没収 三郎", REJ = "担当者接触：お断り", APO = "担当者接触：アポ獲得";
 let seq = 0;
 const put = (lk, run, k, d, { asg = null, sf = null } = {}) => q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot, assign_name, seq, sf) VALUES ($1,$2,$3,$4,1,$5,$6,$7)`,
-  [lk, k, JSON.stringify({ companyName: `株式会社 ${k}`, companyTel1: `03-${String(5000 + seq).padStart(4, "0")}-${String(1000 + seq).slice(-4)}`, lastLeadStageName: "01：新規", numberOfEmployees: "300", ...d }), run, asg, seq++, sf ? JSON.stringify(sf) : null]);
+  [lk, k, JSON.stringify({ companyName: `株式会社 ${k}`, companyTel1: `03-${String(5000 + seq).padStart(4, "0")}-${String(1000 + seq).slice(-4)}`, lastLeadStageName: "01：新規", numberOfEmployees: "300", ...d }), run, asg, seq++, sf || d.callResult === REJ ? JSON.stringify(sf || { sum: { status: "アーカイブ" } }) : null]);   // 2026-12-23：お断りだけでは外さなくなったので、お断りの見本は SF もアーカイブにして「かけられない会社」にする
 // 一郎さん（BALES の所有者）：残りの架け先20・お断り6（r5 は BALES の予定・r6 は MOCHICALL の掛け直しで追いかけ）・SF でアーカイブ3（s3 はジャッジ）・アポ2・
 //   今日かけた t1・今日の分の t2（どちらもお断り）・コネクト情報でお断りの n1・kinbot で一郎さんに割り振ったお断りの x1（BALES の所有者は別の人）・リサイクル1（数えない）
 for (let i = 1; i <= 20; i++) await put(LK, RUN, `c${i}`, { operatorName: NM });
 for (let i = 1; i <= 6; i++) await put(LK, RUN, `r${i}`, { operatorName: NM, callResult: REJ, ...(i === 5 ? { "nextActions.0.id": "na5", "nextActions.0.reservedAt": new Date(Date.now() + 3 * 86400e3).toISOString(), "nextActions.0.isDone": "false" } : {}) });
 for (let i = 1; i <= 3; i++) await put(LK, RUN, `s${i}`, { operatorName: NM, ...(i === 3 ? { lastLeadStageName: "ジャッジ" } : {}) }, { sf: { sum: { status: "アーカイブ" } } });
-for (let i = 1; i <= 2; i++) await put(LK, RUN, `a${i}`, { operatorName: NM, callResult: APO });
+for (let i = 1; i <= 2; i++) await put(LK, RUN, `a${i}`, { operatorName: NM, callResult: APO }, { sf: { sum: { status: "アーカイブ" } } });
 await put(LK, RUN, "t1", { operatorName: NM, callResult: REJ, lastCalledAt: `${day}T10:00:00+09:00` });
 await put(LK, RUN, "t2", { operatorName: NM, callResult: REJ });
 await put(LK, RUN, "n1", { operatorName: NM, callResult: REJ, lastLeadStageName: "コネクト情報獲得" });
@@ -176,8 +176,8 @@ await t("1. かけるリスト（人の画面）＝表の件数＝残りの架�
     db.mcBalesFactsUse(fx);
     const s = await stg(NM);
     assert.equal(s.call, 39, `かけるリスト ${s.call}（写し ${fx}）`);
-    assert.deepEqual({ can: s.can, cant: s.cant, apo: s.cant_apo, rej: s.cant_rej, sf: s.cant_sf }, { can: 22, cant: 17, apo: 2, rej: 12, sf: 3 }, `内訳（写し ${fx}）`);
-    assert.equal(s.cant_apo + s.cant_rej + s.cant_sf, s.cant, "内訳を足すとかけられない件数");
+    assert.deepEqual({ can: s.can, cant: s.cant, sf: s.cant_sf, flow: s.cant_flow }, { can: 22, cant: 17, sf: 17, flow: 0 }, `内訳（写し ${fx}）`);
+    assert.equal(s.cant_sf + s.cant_flow, s.cant, "内訳を足すとかけられない件数");
     assert.equal(s.added, 4, "ほかのリストの担当（SF の補充2・CSV の渡した印2）");
     assert.equal(await rowsN(NM, "call"), s.call, `表の件数とカードが違う（写し ${fx}）`);
     const c = await splitOf(NM);
@@ -306,7 +306,7 @@ await t(`5. 重さ：リード ${SCALE.leads}件・${SCALE.users}人（1人280�
         'operatorName', CASE WHEN g <= $3::int * $4::int THEN ($2::text[])[1 + (g - 1) / $4::int] ELSE '' END,
         'lastLeadStageName', CASE WHEN g % 20 = 3 THEN 'ジャッジ' WHEN g % 50 = 7 THEN 'リサイクル' ELSE '01：新規' END,
         'callResult', CASE WHEN g % 10 = 1 THEN '${REJ}' WHEN g % 50 = 2 THEN '${APO}' ELSE '' END),
-      $5, 1, 100000 + g, CASE WHEN g % 20 = 5 THEN '{"sum":{"status":"アーカイブ"}}'::jsonb END
+      $5, 1, 100000 + g, CASE WHEN g % 20 = 5 OR g % 10 = 1 OR g % 50 = 2 THEN '{"sum":{"status":"アーカイブ"}}'::jsonb END
     FROM generate_series(1, $6::int) g`, [BIG, people, people.length, per, run, SCALE.leads]);
   await q(`ANALYZE`);
   await call(A, "PUT", "/api/mochica/bales/members", { members: people });
@@ -325,6 +325,11 @@ await t(`5. 重さ：リード ${SCALE.leads}件・${SCALE.users}人（1人280�
   assert.equal(done.released, all.n, "下見と外れた件数が違う");
   const u0 = await perf(`戻す下見 全員`, () => db.mcBalesSeizeUndo({ all: true, dry: true }), { ms: 15000 });
   assert.equal(u0.n, all.n);
+  //   時刻と追いかけ・ナーチャリングで絞って戻す（2026-12-15）：先の時刻なら0件・前からなら全部・keep は追いかけ・ナーチャリングの分だけ
+  assert.equal((await db.mcBalesSeizeUndo({ all: true, dry: true, since: Date.now() + 3600e3 })).n, 0, "先の時刻から外した会社は無い");
+  assert.equal((await db.mcBalesSeizeUndo({ all: true, dry: true, since: Date.now() - 3600e3, until: Date.now() + 3600e3 })).n, all.n);
+  const uk = await perf(`戻す下見 追いかけ・ナーチャリングだけ`, () => db.mcBalesSeizeUndo({ all: true, dry: true, keep: true, since: Date.now() - 3600e3 }), { ms: 15000 });
+  assert.ok(uk.n <= all.n, "keep は外した分より多くならない");
   const u = await perf(`戻す 全員（${u0.n}件）`, () => db.mcBalesSeizeUndo({ all: true, expect: u0.n }), { ms: 30000, runs: 1 });
   assert.equal(u.n, all.n);
   //   全部抜く（wide・2026-12-08）：1人280件のほぼ全部を見るので、没収より重い。全員分の下見→確定→戻す

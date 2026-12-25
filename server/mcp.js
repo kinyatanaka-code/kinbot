@@ -33,6 +33,7 @@ import { mcMiitelList, mcMiitelGet, updateMeetingMeta, mcBalesLists, mcBalesRows
 import { neoenGet, neoenOverview, neoenRecent, neoenCompare, neoenStats, neoenRequest } from "./db.js";
 // index.js から MOCHICA の道具（文字起こしの読み方・SF の項目の中身など）を受け取る（2026-11-14）
 import { auditMcpCall } from "./mcaudit.js";
+import { countMcpTool, kbUsageReport } from "./kbusage.js";   // ツールごとの使われ方を数える（2026-12-16 田中さん）
 import { getProposalLibrary } from "./proposal_library.js";
 export const mcpHooks = {};
 // 案件の状況は、kinbot の判定（進行中／失注）ではなく、SF の商談のステージで返す（2026-11-22 田中さん「失注か進行中かの判定はいらない。SFのステージのタグだけでいい」）。
@@ -229,6 +230,17 @@ const TOOLS = [
     description: "Salesforceにレコードを新規作成する（書き込み）。オブジェクトAPI名と作成フィールドを指定。kinbot で Salesforce を連携している人は本人として、連携していない人は代理アカウントで作る（活動の説明に記録した人を残す）。対象は主要オブジェクトに限定。リード（Lead）と取引先（Account）を作るとき、商談（Opportunity）を作るとき（その取引先）は業種（Industry）が必須：Industry を入れていなければ、kinbot がネットで事業内容を調べて SF の選択肢から入れる（分からなければ作らずに選択肢を返すので、その中から選んで Industry に入れてやり直す）。商談（Opportunity）を作る・更新するときは、その取引先の従業員数（NumberOfEmployees）も必須：空なら kinbot が kincall のリストや会社の情報から入れる（分からなければ止まるので、調べて先に Account に入れてからやり直す）。",
     inputSchema: { type: "object", properties: { sobject: { type: "string", description: "オブジェクトのAPI名" }, fields: { type: "object", description: "作成するフィールド {API名: 値}" } }, required: ["sobject", "fields"] },
   },
+  {
+    // 管理者が「どの機能がどれくらい・何人に使われているか」を読む（2026-12-16 田中さん）。MOCHICALL の分は mochicall_usage
+    name: "kinbot_usage",
+    description: "【管理者だけ】kinbot 本体（商談・Salesforce・MOCHICA）の使われ方の数え（読み取り）。コネクタ経由で Claude から呼ばれた MCP のツールごとの回数・使った人数・失敗の回数・よく使う人、一度も呼ばれていないツール、画面などから呼ばれた API の道ごとの回数・人数、区分ごと・人ごとのまとめ。数え始めた日（since）より前は 0。MOCHICALL のくわしい使われ方は mochicall_usage。",
+    inputSchema: { type: "object", properties: {
+      from: { type: "string", description: "期間の始め YYYY-MM-DD（省くと直近7日）" },
+      to: { type: "string", description: "期間の終わり YYYY-MM-DD（両端を含む。省くと今日）" },
+      scope: { type: "string", enum: ["kinbot", "all"], description: "kinbot＝商談・Salesforce・MOCHICA だけ（既定）／all＝kincall・kinXs・MOCHICALL（SHOBO）のコネクタと API も" },
+      limit: { type: "number", description: "API の道を多い順に何件まで出すか（既定60）" },
+    } },
+  },
 
 ];
 
@@ -380,6 +392,12 @@ export async function callTool(name, args, req) {
   const isAdmin = !!req.isAdmin;
   const owner = isAdmin ? (args && args.owner) || null : req.user;
   switch (name) {
+    case "kinbot_usage": {
+      // 人ごとの使い方が見えるので管理者だけ
+      if (!isAdmin && String(req.user || "").toLowerCase() !== String(process.env.AI_OWNER_EMAIL || "kinya.tanaka@neo-career.co.jp").toLowerCase()) throw new Error("使われ方は管理者だけが見られます");
+      return kbUsageReport({ from: args && args.from, to: args && args.to, scope: args && args.scope, limit: args && args.limit,
+        registered: [{ server: "kinbot", tools: TOOLS }, { server: "kincall", tools: CALL_TOOLS }] });
+    }
     case "list_deals": {
       const rows = await listDeals({
         owner: (args && args.owner) || undefined,
@@ -855,9 +873,11 @@ async function handleRpc(body, req, opts = {}) {
       try {
         const data = await (opts.call ? opts.call(name, args, req) : callTool(name, args, req));
         auditMcpCall(name, args, req, { ok: true, ms: Date.now() - t0 });   // MOCHICA の監査ログ（書き込みツールだけ残る）
+        countMcpTool(serverInfo.name, name, req, true);   // どのツールがよく呼ばれているか（kinbot_usage で読む）
         return ok({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
       } catch (e) {
         auditMcpCall(name, args, req, { ok: false, error: e.message, ms: Date.now() - t0 });
+        countMcpTool(serverInfo.name, name, req, false);
         // ツール実行エラーはプロトコルエラーではなく、isError付きの結果として返すのがMCP流
         return ok({ content: [{ type: "text", text: `エラー: ${e.message}` }], isError: true });
       }

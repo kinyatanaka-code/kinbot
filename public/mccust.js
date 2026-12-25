@@ -142,7 +142,8 @@
     try { await editCust({ op: "undo", id }); } catch (e) { alert("戻せませんでした：" + e.message); }
   }
   async function stopCsv() {
-    if (!confirm("取り込んだ CSV を顧客リストに使うのをやめます（CSV の記録は消えません。もう一度取り込めば戻ります）。")) return;
+    // やめると SF の有効な会社に切りかわり、CSV にしか無い項目が消える。知らずに押さないよう、はっきり書く
+    if (!confirm("取り込んだ CSV を顧客リストに使うのをやめます。\nやめると、顧客リストと CS管理は SF で有効な会社になり、ID・プラン・有料終了月は出なくなります。\nCSV の記録は消えません（「前に取り込んだ CSV に戻す」か、取り込み直せば戻ります）。")) return;
     try { await sendCsv({ off: true }); S.data = null; await view(false); } catch (e) { alert("やめられませんでした：" + e.message); }
   }
 
@@ -373,7 +374,7 @@
           <td class="mcu-actc"><button type="button" class="mcu-act add" data-undo="${e.id}" data-name="${esc(e.name)}" title="外したのを取り消して、顧客リストに戻す">${icAdd}<span>戻す</span></button></td></tr>`).join("")}</tbody></table></div>`
       : '<p class="mca-empty">手で外した会社はありません。</p>');
     // CSV が無いとき（SF で有効な会社が元）は、SF との突き合わせ①〜⑤は同じものを比べるだけになるので出さない
-    box.innerHTML = custMode ? custCards(csv) + (csv.sfBase ? "" : csvSection(csv)) + bar() + (S.only === "removed" ? removedBox(csv) : tableOrEmpty()) + note() : `<div class="mcu-cards">
+    box.innerHTML = custMode ? custCards(csv) + (csv.sfBase || csv.noCsv ? "" : csvSection(csv)) + bar() + (S.only === "removed" ? removedBox(csv) : tableOrEmpty()) + note() : `<div class="mcu-cards">
         ${card("all", "過去利用ユーザー（全件）", cnt.all, "")}
         ${card("active", "今の有効ユーザー", cnt.active, "key")}
         <button type="button" class="mcu-card${goneN ? " warn" : ""}" data-only="gone" aria-pressed="${S.only === "gone"}"><small>解約・更新を過ぎた会社</small><b>${goneN.toLocaleString("ja-JP")}</b><span>社</span>
@@ -396,7 +397,7 @@
     function tableOrEmpty() {
       return list.length ? `<div class="mcu-wrap"><table class="mcu-tbl"><thead><tr>${cols.map(([c, l]) => `<th${c === "emp" ? ' class="num"' : ""}><button type="button" data-sort="${c}" aria-label="${l}で並べかえ">${l}${S.sort === c ? (S.dir > 0 ? " ▲" : " ▼") : ""}</button></th>`).join("")}${custMode ? "<th></th>" : ""}</tr></thead>
         <tbody>${list.map(row).join("")}</tbody></table></div>`
-        : `<p class="mca-empty">${(custMode ? cust.length : all.length) ? "条件に合う会社はありません。探す言葉や担当の絞り込みを変えてください。" : custMode ? "顧客リストに会社がありません。MOCHICA の管理画面で企業一覧を書き出し、「CSV を取り込む」で入れてください。" : "SF に「ユーザー」の Mochica の取引先がありませんでした。"}</p>`;
+        : `<p class="mca-empty">${(custMode ? cust.length : all.length) ? "条件に合う会社はありません。探す言葉や担当の絞り込みを変えてください。" : custMode ? `顧客リストに会社がありません。${csv.noCsv ? "CSV が入っていないためです（顧客リストは CSV の会社だけです）。" : ""}MOCHICA の管理画面で企業一覧を書き出し、「CSV を取り込む」で入れてください。${csv.noCsv && csv.prev ? `<br><button type="button" class="mcc-btn primary" id="mcuRestore" style="margin-top:10px;height:32px">前に取り込んだ CSV に戻す（${esc(csv.prev.file || "名前なし")}・${Number(csv.prev.n).toLocaleString("ja-JP")}行・${esc(new Date(csv.prev.at).toLocaleDateString("ja-JP"))}）</button>` : ""}` : "SF に「ユーザー」の Mochica の取引先がありませんでした。"}</p>`;
     }
     function note() {
       const sfRule = "SF の状態（有効など）＝SF の取引先（レコードタイプ Mochica・状態「ユーザー」）の商談から決めたもの。<b>有効</b>＝①完了予定日が今日以降の、閉じていない更新の商談（リピート用）がある、または ②12か月以内に受注（新規・更新〔07：更新〕・追加）がある会社。ただし、最後の受注より後に MOCHICA（キャンセル）が確定し、閉じていない更新の商談も無い会社は除きます。状態の札にマウスを乗せると、どの条件に当たったかが出ます。次の更新＝閉じていない更新の商談のうち、今日以降でいちばん近い完了予定日（今日以降が無ければ、過ぎたままのもの）、直近の受注＝新規・更新（07：更新）・追加の受注のうち3年以内でいちばん新しいもの。";
@@ -417,6 +418,10 @@
     $("mcuCsv").addEventListener("click", () => fi.click());
     fi.addEventListener("change", () => { const f = fi.files && fi.files[0]; fi.value = ""; if (f) importCsv(f); });
     const off = $("mcuCsvOff"); if (off) off.addEventListener("click", stopCsv);
+    const back = $("mcuRestore"); if (back) back.addEventListener("click", async () => {
+      back.disabled = true;
+      try { await sendCsv({ restore: true }); S.data = null; await view(false); } catch (e) { alert("戻せませんでした：" + e.message); back.disabled = false; }
+    });
     $("mcuExport").addEventListener("click", exportCsv);
 
     box.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => delCust(list[+b.dataset.del])));

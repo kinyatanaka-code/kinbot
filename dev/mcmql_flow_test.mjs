@@ -74,7 +74,10 @@ globalThis.__mcFakeSf = {
     throw new Error(`偽の SF が知らない SOQL：${soql.slice(0, 120)}`);
   },
   async sfQueryAll(owner, soql) {
-    if (/acount_status__c IN/.test(soql)) { FAKE.calls.busy++; return FAKE.busy; }
+    if (/acount_status__c = 'ユーザー'/.test(soql)) return FAKE.busy.filter((r) => r.acount_status__c === "ユーザー");
+    //   「商談進行中」は、商談の条件が付いていれば、進行中・受注の商談がある会社だけを返す（本番の SF と同じ）
+    if (/acount_status__c = '商談進行中'/.test(soql)) { FAKE.calls.busy++; const open = /Id IN \(SELECT AccountId FROM Opportunity WHERE IsClosed = false OR IsWon = true\)/.test(soql);
+      return FAKE.busy.filter((r) => r.acount_status__c === "商談進行中" && (!open || !r._lost)); }
     if (/FROM Lead WHERE RecordType\.Name/.test(soql)) { FAKE.calls.idxLead++; return FAKE.mochicaLeads; }
     if (/FROM Account/.test(soql)) { FAKE.calls.idxAcct++; return FAKE.accts; }
     throw new Error(`偽の SF が知らない SOQL：${soql.slice(0, 120)}`);
@@ -194,14 +197,16 @@ for (let i = 0; i < idsA.length - 1; i++) FAKE.leads.set(sfId(i), { Id: sfId(i),
 const special = {
   1: { Mochica_optout_check__c: true },                 // オプトアウト：2026-11-30 の8つの定義では外さない
   2: { Retire_check__c: true },                         // 退職：同じく外さない
-  3: { Status: "アーカイブ" },                           // 出す（オーナー決定）
   4: { LeadSource: "HR-EXPO" },                         // M6 実績ゼロ帯
   5: { Lostopp_reason1__c: "価格", LostOpp_lostdate__c: ago(200) },   // 失注理由：同じく外さない
   6: { relationacctID__c: "001000000000BSY" },          // M5 商談中の取引先
+  3: { Status: "アーカイブ", relationacctID__c: "001000000000LST" },   // 失注したのに取引先が「商談進行中」のまま：出す（2026-12-24）
   7: { Lostopp_reason1__c: "タイミング・検討時期", LostOpp_lostdate__c: ago(40) },   // 出す・並びの点が上がる
 };
 for (const [i, o] of Object.entries(special)) Object.assign(FAKE.leads.get(sfId(+i)), o);
-FAKE.busy = [{ Id: "001000000000BSYAAA", Name: "株式会社 商談中", acount_status__c: "商談進行中" }];
+FAKE.busy = [{ Id: "001000000000BSYAAA", Name: "株式会社 商談中", acount_status__c: "商談進行中" },
+  { Id: "001000000000LSTAAA", Name: "株式会社 失注済み", acount_status__c: "商談進行中", _lost: true },
+  { Id: "001000000000USRAAA", Name: "株式会社 利用中", acount_status__c: "ユーザー" }];
 FAKE.mochicaLeads = [
   { Id: "00Q900000000001", Company: "株式会社結び先", Phone: "0611112222", IsConverted: false, LastModifiedDate: "2026-11-01T00:00:00Z" },
   { Id: "00Q900000000002", Company: "株式会社 別の会社", Phone: "06-5555-6666", IsConverted: false, LastModifiedDate: "2026-11-01T00:00:00Z" },
@@ -223,6 +228,21 @@ await t("夜の読み直し：SF に結びついた203件を200件ずつ（SF �
   assert.equal(+r.read, 203); assert.equal(+r.judged, 203);
 });
 const mqlOfId = async (id) => (await q(`SELECT mql FROM mc_call_leads WHERE id=$1`, [id])).rows[0].mql;
+await t("商談中の取引先：進行中・受注の商談がある会社と「ユーザー」だけ入る。失注した会社は入らない。片方が0件・途中で失敗なら前の名簿のまま（2026-12-24）", async () => {
+  const names = async () => (await q(`SELECT name FROM mc_sf_accts ORDER BY name`)).rows.map((r) => r.name);
+  const want = ["株式会社 利用中", "株式会社 商談中"].sort(), same = async (m) => assert.deepEqual((await names()).sort(), want, m);
+  await same("読み直しのあと");
+  const keep = FAKE.busy;
+  try {
+    for (const st of ["ユーザー", "商談進行中"]) { FAKE.busy = keep.filter((r) => r.acount_status__c !== st); assert.equal((await mq.refreshBusyAccts("x")).replaced, false); await same(`${st}が0件`); }
+    FAKE.busy = null; await assert.rejects(() => mq.refreshBusyAccts("x")); await same("読み取りに失敗");
+    //   重さ：現場は約1,200社。その10倍でも、読み終えてからの入れ替えが2秒以内
+    FAKE.busy = Array.from({ length: 12000 }, (_, i) => ({ Id: `0019${String(i).padStart(11, "0")}AAA`, Name: `株式会社量の試し${i}`, acount_status__c: i % 5 ? "ユーザー" : "商談進行中" }));
+    const t0 = Date.now(); assert.equal((await mq.refreshBusyAccts("x")).n, 12000); const ms = Date.now() - t0;
+    out.push(`    （12,000社の入れ替え ${ms}ms）`); assert.ok(ms < 2000, `${ms}ms`);
+  } finally { FAKE.busy = keep; await mq.refreshBusyAccts("x"); }
+  await same("元に戻したあと");
+});
 await t("印：実績ゼロ帯のリード元・商談中の会社は外れる。オプトアウト・退職・失注理由・アーカイブ・時期の失注・SF で見つからないものは出す（2026-11-30 の8つの定義）", async () => {
   const want = { 0: [], 1: [], 2: [], 3: [], 4: ["source"], 5: [], 6: ["account"], 7: [], 202: [] };
   for (const [i, why] of Object.entries(want)) { const m = await mqlOfId(idsA[+i]); assert.deepEqual(m.why, why, `#${i}：${JSON.stringify(m)}`); assert.equal(m.ok, !why.length, `#${i}`); }

@@ -166,7 +166,9 @@ await t("証拠がそろう会社だけを、3人に同じ件数ずつ配る（�
 await t("未割り振りのカードの見込み：残っているのは証拠の無い会社だけなので0件（補充と同じ決まりで数える）", async () => {
   const j = await call(A, "GET", `/api/mochica/bales/lists/${enc(LK)}/today?col=operatorName&blank=1`);
   assert.equal(j.n, 0, JSON.stringify(j.free_out));
-  assert.ok(j.free_out.must >= 40, `証拠がそろわないので数えなかった会社 ${JSON.stringify(j.free_out)}`);
+  //   2026-12-14 から、証拠の無い会社は流れの判定でかけるリストの外になり、補充の候補（must の判定の前）に入らない。流れの判定で外れていることを見る
+  const fo = +(await q("SELECT count(*) FROM mc_flow_rows WHERE list_key=$1 AND st < 4 AND row_key ~ '^[nswr]'", [LK])).rows[0].count;
+  assert.ok(j.free_out.must >= 40 || fo >= 40, `証拠がそろわないので数えなかった会社 ${JSON.stringify(j.free_out)}・流れで外れた ${fo}`);
 });
 await t("森さんの手持ちのうち、証拠が無い会社は今日の分に入れない（担当は付けたまま）・数を info.must に出す", async () => {
   const t0 = await todayOf(P3[0]);
@@ -175,8 +177,42 @@ await t("森さんの手持ちのうち、証拠が無い会社は今日の分�
   assert.ok(!t0.keys.includes("u001"), "従業員数の証拠の無いナーチャリングが入っている");
   assert.ok(t0.keys.includes("u002"), "従業員300名のナーチャリングは残す");
   assert.equal(t0.info.must.hold, 11);
-  assert.ok(t0.info.must.refill >= 45, `補充の候補から外した数 ${t0.info.must.refill}`);
+  //   補充の候補の証拠の無い会社は、2026-12-14 から流れの判定（かけるリストの外）で先に外れる。どちらかで外れていればよい
+  const fo = +(await q("SELECT count(*) FROM mc_flow_rows WHERE list_key=$1 AND st < 4 AND row_key ~ '^[nswr]'", [LK])).rows[0].count;
+  assert.ok(t0.info.must.refill >= 45 || fo >= 45, `補充の候補から外した数 ${t0.info.must.refill}・流れで外れた ${fo}`);
   assert.equal((await held(P3[0])).filter((k) => k.startsWith("m")).length, 10, "担当は消さない");
+});
+// 2026-12-23 福井さん：管理者の例外（条件に関係なくかける）の会社は、従業員数の証拠が無くても今日の分から外さない
+await t("管理者の例外に登録した会社は、従業員数の証拠が無くても今日の分に入れる。例外を外すと元に戻る", async () => {
+  const recount = () => call(A, "GET", "/api/mccall/flow?fresh=1");
+  await recount();
+  await q("INSERT INTO mc_flow_force (ckey, company) VALUES ($1,'株式会社 u001商事')", [dbm.normCompanyKey("株式会社 u001商事")]);
+  await recount();
+  assert.equal(+(await q("SELECT count(*) FROM mc_flow_forced WHERE row_key='u001'")).rows[0].count, 1, "数え直しで例外の印が付かない");
+  await rebuild(P3[0]); const a = await todayOf(P3[0]);
+  await q("DELETE FROM mc_flow_force");
+  await recount();
+  await rebuild(P3[0]); const b = await todayOf(P3[0]);
+  assert.ok(a.keys.includes("u001"), "例外の会社が外れている"); assert.equal(a.info.must.hold, 0, "数え直したあと、証拠で外れる会社は手前の流れの判定で外れるので、ここで外すのは0件");
+  assert.ok(!a.keys.some((k) => k.startsWith("m")), "例外でない会社まで入った");
+  assert.ok(!b.keys.includes("u001"), "例外を外したのに残っている");
+});
+// 2026-12-22 福井さん「断り以外は30日に」：断りの90日は、最後の結果が不在でも架電記録から読む（mustCheck の rejAt・posAt）
+await t("断られた日・前向きに話せた日を90日分読む。30日の断りの印は31日目に消える", async () => {
+  const { mustCheck } = await import(pathToFileURL(path.join(ROOT, "server", "mcmust.js")).href);
+  const logs = { z001: [["reject", 60], ["absent", 40]], z002: [["blocked", 60], ["follow", 45]], z003: [["reject", 100]], z004: [["reject", 80], ["blocked", 10]] };
+  for (const [k, ls] of Object.entries(logs)) {
+    await co(k, { emp: "200", grad: true, ap: 0.001 });
+    const id = (await q("SELECT id FROM mc_call_leads WHERE src_key = $1", [`${LK}|${k}`])).rows[0].id;
+    for (const [o, d] of ls) await q("INSERT INTO mc_call_logs (lead_id, caller, outcome, created_at) VALUES ($1, 'iwanami@test.local', $2, now() - $3::int * interval '1 day')", [id, o, d]);
+  }
+  const r = await mustCheck(dbm.dbPool(), Object.keys(logs).map((k) => ({ l: LK, k })), { on: { rej30: true, evGrad: true, evEmp: true } });
+  const v = (k) => r.get(`${LK}|${k}`), days = (ms) => Math.round((Date.now() - ms) / 86400e3);
+  assert.equal(days(v("z001").rejAt), 60); assert.equal(v("z001").posAt, 0); assert.ok(v("z001").ok, "60日前の断りは30日の印には当たらない");
+  assert.equal(days(v("z002").rejAt), 60); assert.equal(days(v("z002").posAt), 45);
+  assert.equal(v("z003").rejAt, 0, "90日より前の断りは見ない");
+  assert.equal(days(v("z004").rejAt), 10); assert.deepEqual(v("z004").flags, ["rej30"]); assert.match(v("z004").ev.rej.how, /受付/);
+  await q("DELETE FROM mochica_bales_rows WHERE list_key=$1 AND row_key LIKE 'z%'", [LK]);
 });
 await t("証拠の一覧：人ごとの件数（全部 OK）・1社ずつの媒体の URL と従業員数の出どころ・CSV・管理者だけ", async () => {
   const j = await call(A, "GET", `/api/mccall/must?member=${enc(P3[0])}`);
@@ -207,6 +243,36 @@ await t("抜いたのは「戻す」で元の担当に戻せる", async () => {
   assert.equal(u.n, 10);
   await call(A, "POST", "/api/mccall/seize", { undo: true, member: P3[0], confirm: true, expect: u.n });
   assert.equal((await held(P3[0])).filter((k) => k.startsWith("m")).length, 10);
+});
+//   2026-12-15 福井さん「従業員数100名以下を全件、小賀坂から条件を見直して抜いて」：small は 99名以下と読めた会社を、ナーチャリングでも抜く。
+//   従業員数が分からないだけの会社（u001・x003）は抜かない。must のままならナーチャリングは残す
+await t("従業員99名以下を抜く（small）：ナーチャリングでも抜く・分からないだけの会社と100名以上は残す・戻せる", async () => {
+  await co("x001", { emp: "50", grad: true, owner: P3[0], nur: true });
+  await co("x002", { emp: "10～50人", owner: P3[0], nur: true });
+  await co("x003", { grad: true, owner: P3[0], nur: true });
+  await co("x004", { emp: "300", grad: true, owner: P3[0], nur: true });
+  const mp = await call(A, "GET", `/api/mccall/seize?member=${enc(P3[0])}&must=1`);
+  assert.equal(mp.n, 10, "must ではナーチャリングの x は抜かない（m の10件だけ）");
+  const pv = await call(A, "GET", `/api/mccall/seize?member=${enc(P3[0])}&small=1`);
+  assert.equal(pv.small, true); assert.equal(pv.n, 2, "x001・x002 の2件 " + JSON.stringify(pv));
+  assert.equal(pv.unknown, 2, "分からないのは u001・x003"); assert.equal(pv.hit.nurture, 2);
+  assert.ok(pv.sample.every((s) => /^従業員 /.test(s.mw)), "見本に従業員数の証拠を出す");
+  const r = await call(A, "POST", "/api/mccall/seize", { member: P3[0], small: true, confirm: true, expect: pv.n });
+  assert.equal(r.released, 2);
+  const h = await held(P3[0]);
+  assert.ok(!h.includes("x001") && !h.includes("x002"), "99名以下が抜けていない");
+  assert.ok(h.includes("x003") && h.includes("x004") && h.includes("u001"), "分からない・100名以上は残す");
+  const u = await call(A, "GET", `/api/mccall/seize?undo=1&member=${enc(P3[0])}`);
+  assert.equal(u.n, 2);
+  await call(A, "POST", "/api/mccall/seize", { undo: true, member: P3[0], confirm: true, expect: u.n });
+  assert.ok((await held(P3[0])).includes("x001"), "戻すで元の担当に戻る");
+});
+await t("重さ：1人 1,000社の持ち（本番の小賀坂さん 992社）で、small の下見が Node を長く止めない", async () => {
+  const { perf } = await import("./mcperf.mjs");
+  for (let i = 1; i <= 1000; i++) await q("INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at, hot, apo_p, assign_name) VALUES ($1,$2,$3,$4,1,0.01,$5)",
+    [LK, `p${String(i).padStart(4, "0")}`, JSON.stringify({ companyName: `株式会社 p${i}`, companyTel1: `06-4444-${String(i).padStart(4, "0")}`, operatorName: P3[2], numberOfEmployees: i % 3 ? "300" : "40" }), RUN, P3[2]]);
+  const pv = await perf(`従業員99名以下を抜くの下見 1人（1,000社）`, () => dbm.mcBalesSeize({ name: P3[2], small: true, dry: true }), { ms: 15000 });
+  assert.equal(pv.n, 333, JSON.stringify({ ...pv, people: 0 }));
 });
 await t("条件を切る（MC_MUST_OFF=1）と、前と同じく証拠の無い会社も配る", async () => {
   process.env.MC_MUST_OFF = "1";

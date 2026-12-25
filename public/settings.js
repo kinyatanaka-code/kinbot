@@ -3745,6 +3745,40 @@ function showExtDetail(k) {
   load();
 })();
 
+// ===== Musu でつなぐ（2026-12-21 田中さん「外部連携に musu を追加して。MCP リンクとベアラーキーを作って」）=====
+//   URL（合言葉なし）3つと、その人専用のベアラーキー1つを出す。キーは作ったときだけ見せる（あとから見直せない）
+(function () {
+  const mk = document.getElementById("musuMake"); if (!mk) return;
+  const off = document.getElementById("musuOff"), st = document.getElementById("musuSt"), box = document.getElementById("musuOut");
+  const fmt = (t) => { if (!t) return ""; const d = new Date(t); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`; };
+  const esc = (t) => String(t || "").replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c]));
+  const load = async () => {
+    try { const d = await (await fetch("/api/me/musu-link")).json(); off.hidden = !d.active; if (typeof setIntegState === "function") setIntegState("musu", d.active ? "接続済み" : "未設定", !!d.active); if (!box.hidden) return; st.textContent = d.active ? `いまのキー：${fmt(d.createdAt)} に作成・${fmt(d.expiresAt)} まで` : ""; } catch {}
+  };
+  const copyBtn = (k, label) => `<button class="btn" type="button" data-musu-copy="${k}">${label}</button>`;
+  mk.addEventListener("click", async () => {
+    if (!off.hidden && !confirm("作り直すと、いま Musu に入れているキーは使えなくなります。作り直しますか？")) return;
+    mk.disabled = true; st.textContent = "作っています…";
+    try {
+      const r = await fetch("/api/me/musu-link", { method: "POST" }); const d = await r.json(); if (!r.ok) throw new Error(d.error || "作れませんでした");
+      const vals = { key: d.key, kinbot: d.urls.kinbot, kincall: d.urls.kincall, kinxs: d.urls.kinxs };
+      const rows = [["kinbot", "商談・議事録・Salesforce"], ["kincall", "架電・アポ・リスト"], ["kinxs", "導入企業・更新・やること"]];
+      box.innerHTML = `<div class="cc-conn"><div class="cc-conn-h"><b>ベアラーキー</b><span>3つとも同じキー（Authorization: Bearer キー）</span></div><pre class="apidoc-code"><code>${esc(d.key)}</code></pre>${copyBtn("key", "キーをコピー")}</div>`
+        + rows.map(([k, l]) => `<div class="cc-conn"><div class="cc-conn-h"><b>${k === "kinxs" ? "kinXs" : k}</b><span>${l}</span></div><pre class="apidoc-code"><code>${esc(vals[k])}</code></pre>${copyBtn(k, "URLをコピー")}</div>`).join("");
+      box.hidden = false;
+      box.querySelectorAll("[data-musu-copy]").forEach((b) => b.addEventListener("click", async () => { try { await navigator.clipboard.writeText(vals[b.dataset.musuCopy]); b.textContent = "コピーしました"; } catch { b.textContent = "コピーできませんでした"; } }));
+      off.hidden = false; st.textContent = "作りました。キーはこの画面を閉じると見られません。いま Musu に入れてください。";
+      if (typeof setIntegState === "function") setIntegState("musu", "接続済み", true);
+    } catch (e) { st.textContent = e.message; }
+    mk.disabled = false;
+  });
+  off.addEventListener("click", async () => {
+    if (!confirm("Musu 用のキーを無効にします。Musu に入れた kinbot・kincall・kinXs は使えなくなります。よいですか？")) return;
+    try { await fetch("/api/me/musu-link", { method: "DELETE" }); box.hidden = true; box.innerHTML = ""; await load(); st.textContent = "無効にしました"; } catch (e) { st.textContent = e.message; }
+  });
+  load();
+})();
+
 // ===== Gemini と GitHub でつなぐ（2026-11-18）=====
 //   みんな：スキル（SKILL.md）をダウンロードして Gemini に入れる。管理者：リポジトリ・GitHub の合言葉・書き出す人・GitHub アカウントの登録
 async function gbLoad() {

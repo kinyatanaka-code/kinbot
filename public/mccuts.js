@@ -417,7 +417,7 @@
   const linkfix = (() => {
     let d = null, busy = false, err = "", el = null, open = false, msg = "";
     const pick = {};   // リードの id → 選んだ動き
-    const ACT = { relink: "候補に付け替える", link: "候補に結びつける", unlink: "外す（立ち上げの対象に戻す）", ok: "このままでよい", dup: "重複として止める（あとから入った方）", fixid: "ID を直す" };
+    const ACT = { relink: "候補に付け替える", link: "候補に結びつける", unlink: "外す（立ち上げの対象に戻す）", ok: "このままでよい", dup: "重複として止める（あとから入った方）", fixid: "ID を直す", recreate: "SF で同じ会社のリードを探し、無ければ作って付け替える" };
     async function load(fresh) {
       busy = true; err = ""; draw(el);
       try { d = await api(`/api/mccall/sf-link${fresh ? "?fresh=1" : ""}`, { ask: true }); } catch (e) { err = e.message; }   // SF を数十万件読むので、業務時間中は確かめてから
@@ -437,14 +437,14 @@
       const L = d.labels || {}; const c = d.count || {};
       const kinds = Object.keys(L).map((k) => ({ k, a: c[`${k}:auto`] || 0, r: c[`${k}:review`] || 0 })).filter((x) => x.a || x.r);
       const review = (d.items || []).filter((x) => !x.auto); const auto = (d.items || []).filter((x) => x.auto);
-      const opts = (x) => { const a = []; if (x.to) a.push(x.kind === "unlinked" ? "link" : "relink"); if (x.cur && x.kind !== "dup") a.push("unlink"); if (x.kind === "dup") a.push("dup"); a.push("ok");
+      const opts = (x) => { const a = []; if (x.to) a.push(x.kind === "unlinked" ? "link" : "relink"); if (x.cur && x.kind !== "dup") a.push("unlink"); if (x.kind === "dup") a.push("dup"); if (x.kind === "converted") a.push("recreate"); a.push("ok");
         return `<select class="ct-inp" data-kpick="${x.id}" aria-label="${esc(x.company)} の直し方"><option value="">選ぶ</option>${a.map((v) => `<option value="${v}"${pick[x.id] === v ? " selected" : ""}>${esc(ACT[v])}</option>`).join("")}</select>`; };
       const runs = (d.runs || []).filter((r) => r.n);
       box.innerHTML = `${head}
         <div class="ct-row"><span class="mc-note">調べた時刻 ${esc(jst(d.at))}・MOCHICALL のリード ${nf(d.leads)}件・SF の Mochica リード ${nf(d.sf && d.sf.leads)}件と取引先 ${nf(d.sf && d.sf.accts)}件で照合</span><span style="flex:1"></span>
           <button type="button" class="mt-btn ghost" data-kre ${busy ? "disabled" : ""}>${busy ? "調べ直しています…" : "調べ直す"}</button></div>
         <div class="ct-lgrid">${kinds.map((x) => `<div class="ct-lc ${x.r ? "part" : "ok"}"><span>${esc(L[x.k])}</span><b>${nf(x.a + x.r)}</b><small style="white-space:nowrap">${x.a ? `自動 ${nf(x.a)}` : ""}${x.a && x.r ? "・" : ""}${x.r ? `要確認 ${nf(x.r)}` : ""}</small></div>`).join("") || '<div class="mc-note">直すものはありません。</div>'}</div>
-        ${auto.length ? `<div class="ct-row"><button type="button" class="mt-btn" data-kauto>自動で直せるもの ${nf(auto.length)}件を直す</button><span class="mc-note">電話と会社名が同じ SF の Mochica リードが1つに決まるもの・ID の形がおかしいものだけ。コンバート済み・アプローチ禁止のリードには結びつけません。あとから元に戻せます</span></div>
+        ${auto.length ? `<div class="ct-row"><button type="button" class="mt-btn" data-kauto>自動で直せるもの ${nf(auto.length)}件を直す</button><span class="mc-note">電話と会社名が同じ SF の Mochica リードが1つに決まるもの・ID の形がおかしいもの・商談が終わったコンバート済みのリード（同じ会社のコンバートしていないリードへ付け替え、無ければ SF に新しく作ります。1回 200件まで）。コンバート済み・アプローチ禁止のリードには結びつけません。結びつきは元に戻せます（作った SF のリードは残ります）</span></div>
           <details class="ct-ldet"><summary>自動で直す中身（先頭 50件）</summary><div class="ct-tbl"><table><thead><tr><th>会社名</th><th>リスト</th><th>いま</th><th>直し方</th></tr></thead><tbody>${auto.slice(0, 50).map((x) => `<tr><td>${esc(x.company)}</td><td>${esc(x.list)}</td><td>${sfId(x.cur) || "なし"}</td><td>${esc(x.why)}${x.to ? `（${sfId(x.to)}）` : ""}</td></tr>`).join("")}</tbody></table></div></details>` : ""}
         ${review.length ? `<div class="ct-sub">要確認 ${nf(review.length)}件（1件ずつ選んで「選んだものを直す」）${d.more ? `・ほか ${nf(d.more)}件は直したあとに出ます` : ""}</div>
           <div class="ct-tbl"><table><thead><tr><th>会社名</th><th>リスト</th><th>いまの SF</th><th>わけ・候補</th><th>直し方</th></tr></thead><tbody>${review.slice(0, 300).map((x) => `<tr><td>${esc(x.company)}<br><small>${esc(x.phone)}</small></td><td>${esc(x.list)}</td><td>${sfId(x.cur) || "なし"}${x.now ? `<br><small>${esc(x.now.company)}</small>` : ""}</td>
@@ -457,9 +457,10 @@
       const sync = () => { if (mb) mb.disabled = !Object.values(pick).some(Boolean); };
       box.querySelectorAll("[data-kpick]").forEach((s) => s.addEventListener("change", () => { pick[s.dataset.kpick] = s.value; sync(); })); sync();
       box.querySelector("[data-kauto]")?.addEventListener("click", async (e) => {
-        if (!confirm(`${auto.length}件の結びつきを自動で直します（MOCHICALL の中だけ。SF には書きません）。あとから「この回を元に戻す」で戻せます。よろしいですか？`)) return;
+        const mk = auto.filter((x) => x.action === "recreate").length;
+        if (!confirm(`${auto.length}件の結びつきを自動で直します。${mk ? `うち ${mk}件はコンバート済みのリードで、同じ会社のコンバートしていないリードが SF に無ければ新しく作ります（1回 200件まで）。` : "MOCHICALL の中だけで、SF には書きません。"}あとから「この回を元に戻す」で結びつきを戻せます${mk ? "（作った SF のリードは残ります）" : ""}。よろしいですか？`)) return;
         e.currentTarget.disabled = true;
-        try { const r = await post("/api/mccall/sf-link/fix", { auto: true }); msg = `直しました：${r.done}件${r.skipped ? `（調べたあとに変わっていた ${r.skipped}件は触りませんでした）` : ""}`; await load(false); }
+        try { const r = await post("/api/mccall/sf-link/fix", { auto: true }); msg = `直しました：${r.done}件${r.created ? `（SF にリードを新しく作った ${r.created}件）` : ""}${r.skipped ? `・直さなかった ${r.skipped}件${r.left ? `（うち ${r.left}件は1回の上限なので、もう一度押すと続きを直します）` : ""}${(r.errors || []).length ? `：${r.errors.slice(0, 3).join("／")}` : ""}` : ""}`; await load(false); }
         catch (er) { alert("直せませんでした：" + er.message); draw(el); }
       });
       mb?.addEventListener("click", async () => {
@@ -727,7 +728,7 @@
         <div class="ct-row"><span class="ct-st ${paid ? "ok" : "none"}">${paid ? "Google から取れる状態" : "Google からの取得は止めている"}</span>
           <span class="mc-note">見込み：1社 約 ${K.perCompany ? `${K.perCompany[0]}〜${K.perCompany[1]}` : "—"}円（Google を1〜${nf(P.maxQ)}回）・1日の上限 ${nf(P.daily)}社＝最大 約 ${yen(K.perDayMax)}・まだ分からない ${nf(C.todo)}社を全部で 約 ${K.allTodo ? `${yen(K.allTodo[0])}〜${yen(K.allTodo[1])}` : "—"}。今日 ${nf(T.companies)}社・${nf(T.queries)}回（約 ${yen(T.yen)}）</span></div>
         <div class="ct-row"><input class="ct-inp" data-fpn type="number" min="1" max="500" value="50" aria-label="何社調べるか" style="width:90px"><button type="button" class="mt-btn ghost" data-fprun ${R.running ? "disabled" : ""}>${R.running ? `取っています… ${nf(R.done)}/${nf(R.total)}社` : paid ? "営業時間をまとめて取る" : "kincall の控えから写す（0 円）"}</button>
-          <span class="mc-note">${paid ? "結果が「営業時間外」だった会社から先に調べます" : `お金のかかる取得は、田中さんの許可のあと Railway に MCCALL_HOURS=1 ${h.keyOn ? "" : "と GOOGLE_PLACES_API_KEY "}を入れると動きます。いまは kincall が前に取った営業時間がある会社だけ写します`}</span></div>
+          <span class="mc-note">${paid ? "結果が「営業時間外」だった会社から先に調べます" : `お金のかかる取得は、田中さんの許可のあと Railway に MCCALL_HOURS=1 ${h.keyOn ? "" : "と MOCHICA_PLACES_API_KEY "}を入れると動きます。いまは kincall が前に取った営業時間がある会社だけ写します`}</span></div>
         ${msg ? `<div class="mc-note">${esc(msg)}</div>` : ""}${R.note ? `<div class="ct-lerr">${esc(R.note)}</div>` : ""}
         ${!R.running && R.at ? `<div class="mc-note">前回：${nf(R.done)}/${nf(R.total)}社を見て ${nf(R.found)}社で分かりました（うち kincall の控え ${nf(R.free)}社・Google ${nf(R.queries)}回）</div>` : ""}
         <div class="ct-row"><button type="button" class="mt-btn ghost" data-fpclose>閉じる</button></div>`;

@@ -13,16 +13,17 @@ export function googleConfigured() {
 }
 
 // state にユーザー識別子（署名済み）を載せて、コールバックで誰の連携かを判別
-export function authUrl(redirectUri, state) {
+export function authUrl(redirectUri, state, { extraScope = "", loginHint = "" } = {}) {
   const p = new URLSearchParams({
     client_id: CLIENT_ID,
     redirect_uri: redirectUri,
     response_type: "code",
-    scope: SCOPE,
+    scope: extraScope ? `${SCOPE} ${extraScope}` : SCOPE,
     access_type: "offline",
     prompt: "consent",
     state: state || "",
   });
+  if (loginHint) p.set("login_hint", loginHint);
   return `https://accounts.google.com/o/oauth2/v2/auth?${p}`;
 }
 
@@ -117,6 +118,8 @@ async function accessToken(owner) {
   return data.access_token;
 }
 
+// ほかのファイル（Google ToDo など）から、その人の一時の鍵を使う。つながっていなければ null
+export async function googleAccessToken(owner) { return accessToken(owner); }
 export async function getPrimaryEmail(owner) {
   const row = await getGoogleToken(owner);
   if (row && row.google_email) return row.google_email;
@@ -1850,7 +1853,7 @@ export async function writeSheetNewTab(owner, spreadsheetId, title, rows) {
 export async function googleDirectorySearch(owner, query, max = 10) {
   const token = await accessToken(owner);
   if (!token) { const e = new Error("Google未連携です"); e.needScope = true; throw e; }
-  const u = `https://people.googleapis.com/v1/people:searchDirectoryPeople?query=${encodeURIComponent(String(query || "").trim())}&readMask=names,emailAddresses&sources=DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE&pageSize=${max}`;
+  const u = `https://people.googleapis.com/v1/people:searchDirectoryPeople?query=${encodeURIComponent(String(query || "").trim())}&readMask=names,emailAddresses,organizations&sources=DIRECTORY_SOURCE_TYPE_DOMAIN_PROFILE&pageSize=${max}`;
   const r = await fetch(u, { headers: { Authorization: `Bearer ${token}` } });
   if (!r.ok) {
     const t = await r.text(); const e = new Error(`Googleのアドレス帳 ${r.status}: ${t.slice(0, 200)}`);
@@ -1859,7 +1862,9 @@ export async function googleDirectorySearch(owner, query, max = 10) {
     throw e;
   }
   const d = await r.json();
-  return (d.people || []).map((p) => ({ name: ((p.names || [])[0] || {}).displayName || "", email: ((p.emailAddresses || [])[0] || {}).value || "" })).filter((x) => x.email);
+  //   所属（部署・役職）も一緒に返す（2026-12-24 田中さん「所属まで表示されるようにしたい」）。会社の Google に入っている人だけ
+  const orgOf = (p) => { const o = (p.organizations || []).find((x) => x.current || (x.metadata || {}).primary) || (p.organizations || [])[0] || {}; return { dept: String(o.department || o.name || "").trim(), title: String(o.title || "").trim() }; };
+  return (d.people || []).map((p) => ({ name: ((p.names || [])[0] || {}).displayName || "", email: ((p.emailAddresses || [])[0] || {}).value || "", ...orgOf(p) })).filter((x) => x.email);
 }
 
 // 会社の Google のアドレス帳を全部読む（名前とアドレス）（2026-12-02 kinbot for PS：メモの参加者が社内の人かを見分けるため）
@@ -2073,6 +2078,29 @@ export async function gmailFindSentRequests(owner, { subjectWord = "kinbot依頼
 
 // メールを1通ずつ（件名・差出人・日付・冒頭）並べる。スレッドにまとめず、同じ件名の知らせを会社ごとに拾うため
 //   （2026-12-06 kinXs PS管理の「サーカス送付」を Sarcus の知らせメールから拾う）。本文は読まず、既読にもしない
+// 検索に当たったメールの番号だけを、古いページまでたどって返す（中身は gmailReadMessage で読む）
+export async function gmailMessageIds(owner, query, max = 1000) {
+  const token = await accessToken(owner);
+  if (!token) throw new Error("Google未連携です");
+  const ids = []; let page = "";
+  do {
+    const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${encodeURIComponent(query)}&maxResults=500${page ? `&pageToken=${encodeURIComponent(page)}` : ""}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!r.ok) { const t = await r.text(); const e = new Error(`Gmail検索 ${r.status}: ${t.slice(0, 160)}`); if (r.status === 403) e.needScope = true; throw e; }
+    const d = await r.json(); ids.push(...(d.messages || []).map((m) => m.id)); page = d.nextPageToken || "";
+  } while (page && ids.length < max);
+  return ids.slice(0, max);
+}
+// メールを1通、本文と「返信かどうか・自動返信かどうか」が分かる見出しつきで読む
+export async function gmailReadMessage(owner, id) {
+  const token = await accessToken(owner);
+  if (!token) throw new Error("Google未連携です");
+  const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=full`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!r.ok) throw new Error(`Gmail ${r.status}`);
+  const d = await r.json(); const h = d.payload && d.payload.headers;
+  return { id, date: d.internalDate ? new Date(Number(d.internalDate)).toISOString() : null, from: headerVal(h, "From"), to: headerVal(h, "To"), cc: headerVal(h, "Cc"), replyTo: headerVal(h, "Reply-To"),
+    subject: headerVal(h, "Subject"), inReplyTo: headerVal(h, "In-Reply-To"), references: headerVal(h, "References"), autoSubmitted: headerVal(h, "Auto-Submitted"),
+    autoReply: !!(headerVal(h, "X-Autoreply") || headerVal(h, "X-Autorespond")), body: extractBody(d.payload).slice(0, 8000) };
+}
 export async function gmailListMessages(owner, query, max = 100) {
   const token = await accessToken(owner);
   if (!token) throw new Error("Google未連携です");

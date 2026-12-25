@@ -62,7 +62,7 @@ document.querySelectorAll(".ap-tab").forEach((t) =>
 
 // ───────── 資料の登録 ─────────
 // 預かれるファイル（2026-11-27 田中さん「zip・画像・テキスト・動画・音声も」）。サーバーでも中身を確かめる
-const DOC_OK_EXT = /\.(pdf|zip|png|jpe?g|gif|webp|txt|csv|tsv|md|mp4|mov|webm|mp3|m4a|wav|ogg|aac)$/i;
+const DOC_OK_EXT = /\.(pdf|pptx|ppt|xlsx|xls|zip|png|jpe?g|gif|webp|txt|csv|tsv|md|mp4|mov|webm|mp3|m4a|wav|ogg|aac)$/i;
 async function loadDocs() {
   try {
     const d = await (await fetch("/api/docs")).json();
@@ -596,7 +596,7 @@ function deOpenPicker(btn) {
          <option value="">＋ テンプレ資料から足す</option>
          ${opts.map((f) => `<option value="${f.id}">${esc(f.name)}</option>`).join("")}
        </select>
-       <label class="btn ghost dp-upbtn">＋ 別の資料を足す<input type="file" class="dp-file" accept=".pdf,.zip,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.tsv,.md,.mp4,.mov,.webm,.mp3,.m4a,.wav,.ogg,.aac" multiple hidden /></label>
+       <label class="btn ghost dp-upbtn">＋ 別の資料を足す<input type="file" class="dp-file" accept=".pdf,.xlsx,.xls,.zip,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.tsv,.md,.mp4,.mov,.webm,.mp3,.m4a,.wav,.ogg,.aac" multiple hidden /></label>
      </div>
      <div class="dp-line">
        <input type="text" class="dp-contact" placeholder="担当者名（任意）" />
@@ -631,7 +631,7 @@ function dpPickerInner() {
          <option value="">＋ テンプレ資料から足す</option>
          ${opts.map((f) => `<option value="${f.id}">${esc(f.name)}</option>`).join("")}
        </select>
-       <label class="btn ghost dp-upbtn">＋ 別の資料を足す<input type="file" class="dp-file" accept=".pdf,.zip,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.tsv,.md,.mp4,.mov,.webm,.mp3,.m4a,.wav,.ogg,.aac" multiple hidden /></label>
+       <label class="btn ghost dp-upbtn">＋ 別の資料を足す<input type="file" class="dp-file" accept=".pdf,.xlsx,.xls,.zip,.png,.jpg,.jpeg,.gif,.webp,.txt,.csv,.tsv,.md,.mp4,.mov,.webm,.mp3,.m4a,.wav,.ogg,.aac" multiple hidden /></label>
      </div>`;
 }
 // 選ぶ欄・ファイル：選んだら一覧に足す（「＋送付」の窓と「URLを発行する」で同じ）
@@ -645,7 +645,7 @@ function dpOnChange(ev) {
   const fi = ev.target.closest && ev.target.closest(".dp-file");
   if (fi) {
     const wrap = fi.closest(".de-picker");
-    for (const f of [...(fi.files || [])]) { if (!DOC_OK_EXT.test(f.name)) { alert(`「${f.name}」は預かれない種類のファイルです（PDF・zip・画像・テキスト・動画・音声が使えます）`); continue; } if (f.size > 1024 * 1024 * 1024) { alert(`「${f.name}」は1GBを超えています`); continue; } dpItems(wrap).push({ file: f, name: f.name.replace(/\.[a-z0-9]{1,5}$/i, "") }); }
+    for (const f of [...(fi.files || [])]) { if (!DOC_OK_EXT.test(f.name)) { alert(`「${f.name}」は預かれない種類のファイルです（PDF・PowerPoint・Excel・zip・画像・テキスト・動画・音声が使えます）`); continue; } if (f.size > 1024 * 1024 * 1024) { alert(`「${f.name}」は1GBを超えています`); continue; } dpItems(wrap).push({ file: f, name: f.name.replace(/\.[a-z0-9]{1,5}$/i, "") }); }
     fi.value = ""; dpPaint(wrap); return true;
   }
   return false;
@@ -815,7 +815,7 @@ if ($("deList")) {
     const fi = ev.target.closest(".dp-file");
     if (fi) {
       const wrap = fi.closest(".de-picker");
-      for (const f of [...(fi.files || [])]) { if (!DOC_OK_EXT.test(f.name)) { alert(`「${f.name}」は預かれない種類のファイルです（PDF・zip・画像・テキスト・動画・音声が使えます）`); continue; } if (f.size > 1024 * 1024 * 1024) { alert(`「${f.name}」は1GBを超えています`); continue; } dpItems(wrap).push({ file: f, name: f.name.replace(/\.[a-z0-9]{1,5}$/i, "") }); }
+      for (const f of [...(fi.files || [])]) { if (!DOC_OK_EXT.test(f.name)) { alert(`「${f.name}」は預かれない種類のファイルです（PDF・PowerPoint・Excel・zip・画像・テキスト・動画・音声が使えます）`); continue; } if (f.size > 1024 * 1024 * 1024) { alert(`「${f.name}」は1GBを超えています`); continue; } dpItems(wrap).push({ file: f, name: f.name.replace(/\.[a-z0-9]{1,5}$/i, "") }); }
       fi.value = ""; dpPaint(wrap);
     }
   });

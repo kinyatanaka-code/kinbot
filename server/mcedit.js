@@ -18,7 +18,7 @@
 //
 // AI・有料のサービスは使わない（SF と Google のカレンダー・Chat だけ）。表は列と表の追加だけ（mccall.js の ensure）。
 import { getCalendarEventState, patchCalendarEvent } from "./google.js";
-import { notifyPerson } from "./chat.js";
+import { notifyPerson } from "./mcchat.js";
 import { sfUpdateRecord } from "./salesforce.js";
 import { HEAR_KEYS, HEAR_ITEMS, cleanHearing, apoCheck, apoContact } from "./mchearing.js";
 import { WHY_HUMAN, PAUSE_REASONS } from "./mccadence.js";

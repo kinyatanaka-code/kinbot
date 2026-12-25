@@ -22,7 +22,7 @@
       .sub { font-size: 13px; color: var(--muted); margin: 2px 0 0; }
       .note { font-size: 13px; color: var(--muted); margin: 12px 0 0; }
       .step { font-size: 13px; font-weight: 700; color: var(--g1); margin: 20px 0 8px; }
-      .days { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+      .days { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }   /* 横に流すと先の日に気づけないので、折り返して全部見せる */
       .dayb { flex: none; white-space: nowrap; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 12px;
         padding: 8px 10px; font-family: inherit; font-size: 13px; cursor: pointer; text-align: center; line-height: 1.4; }
       .dayb small { display: block; color: var(--muted); font-size: 11px; }
@@ -102,7 +102,8 @@
         $("sub").textContent = `${who ? `${who}　` : ""}${d.from ? `${d.from}より` : ""}`;
         if (d.booked) { only(doneHtml("ご予約をいただいています", d.booked, "担当より、オンライン会議のご案内をお送りします。日程を変えたいときは、メールの送り主までご連絡ください。")); return; }
         if (d.expired) { only(`<p class="msg">この URL の使える期間が過ぎました。お手数ですが、メールの送り主までご連絡ください。</p>`); return; }
-        if (!d.days || !d.days.length) { only(`<p class="note">申し訳ありません。いまお選びいただける時間がありません。お手数ですが、メールにご返信いただくか、送り主までご連絡ください。</p>`); return; }
+        if (!d.days || !d.days.length) { only(`<p class="note">申し訳ありません。いまお選びいただける時間がありません。お手数ですが、${d.personal ? "担当者" : "メールにご返信いただくか、送り主"}までご連絡ください。</p>`); return; }
+        dayIx = Math.min(dayIx, d.days.length - 1);   // 読み直しで日にちが減っても、画面が止まらないように
         draw();
       }
 
@@ -116,6 +117,7 @@
           <div class="slots" role="group" aria-label="時間">${day.slots.map((s) => `<button type="button" class="slot" data-at="${esc(s.at)}" aria-pressed="${picked === s.at}">${esc(s.time)}</button>`).join("")}</div>
           <div class="form" id="form" ${picked && day.slots.some((s) => s.at === picked) ? "" : "hidden"}>
             <p class="picked">${CLOCK}<span id="pk">${picked ? esc(when(picked, D.minutes)) : ""}</span></p>
+            ${D.personal ? `<label>会社名<b>必須</b><input id="co" autocomplete="organization" maxlength="80" /></label>` : ""}
             <label>お名前<b>必須</b><input id="nm" autocomplete="name" value="${esc(D.person || "")}" /></label>
             <label>メールアドレス<b>必須</b><input id="em" type="email" autocomplete="email" inputmode="email" /></label>
             <label>ご質問・ご要望（なくて構いません）<textarea id="nt" maxlength="500"></textarea></label>
@@ -134,15 +136,18 @@
 
       async function book() {
         const go = $("go"), msg = $("msg");
+        // 会社名は、人ごとの URL のときだけ聞く（会社ごとの URL は、どの会社か分かっている）
+        const company = $("co") ? $("co").value.trim() : "";
         const name = $("nm").value.trim(), email = $("em").value.trim(), note = $("nt").value.trim();
         const fail = (t) => { msg.textContent = t; msg.hidden = false; go.disabled = false; };
         if (!picked) return fail("時間をお選びください。");
+        if ($("co") && !company) return fail("会社名を入れてください。");
         if (!name) return fail("お名前を入れてください。");
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("メールアドレスの形をご確認ください。");
         go.disabled = true; msg.hidden = true;
         let r, d;
-        try { r = await fetch(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ at: picked, name, email, note }) }); d = await r.json(); } catch { d = null; }
-        if (r && r.ok && d && d.ok) { only(doneHtml("ご予約を承りました", d.at, "担当より、オンライン会議のご案内をメールでお送りします。当日はどうぞよろしくお願いいたします。")); return; }
+        try { r = await fetch(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ at: picked, company, name, email, note }) }); d = await r.json(); } catch { d = null; }
+        if (r && r.ok && d && d.ok) { only(doneHtml("ご予約を承りました", d.at, D.personal ? "ご入力のメールアドレスに、カレンダーの招待をお送りしました。当日はどうぞよろしくお願いいたします。" : "担当より、オンライン会議のご案内をメールでお送りします。当日はどうぞよろしくお願いいたします。")); return; }
         // 埋まってしまったときは、最新の空きを読み直して選び直してもらう
         if (r && r.status === 409 && !(d && d.booked)) {
           const t = (d && d.error) || "その時間は埋まってしまいました。";

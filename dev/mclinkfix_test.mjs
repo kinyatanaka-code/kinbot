@@ -131,11 +131,15 @@ const RECS = [
   { type: "lead", id: id("00Q", 7), company: "株式会社かえで", phones: ["03-1111-0007"] },            // I・J が両方結びついている
   { type: "lead", id: id("00Q", 8), company: "株式会社きく", phones: ["03-1111-0008"], conv: true, convAcct: id("001", 8) },   // M：コンバート済み
   { type: "lead", id: id("00Q", 9), company: "株式会社さくら", phones: ["03-1111-0009"] },            // レポートの ID なしの行の結びつけ先
+  { type: "lead", id: id("00Q", 10), company: "株式会社こけ", phones: ["03-7777-0010"], conv: true, convAcct: id("001", 10), oppOpen: true },   // H：コンバート済み・商談が進行中（2026-12-21）
   { type: "acct", id: id("001", 20), company: "株式会社とりひき", phones: [] },
 ];
 LF._test.setIndex(async () => ({ at: Date.now(), leads: RECS.filter((r) => r.type === "lead").length, accts: 1, recs: RECS, index: buildIndex(RECS, approachKeys) }));
 const QUERIES = [];
-LF._test.setQuery(async (owner, soql) => { QUERIES.push(soql); const m = /Id = '([0-9A-Za-z]+)'/.exec(soql); const x = RECS.find((r) => r.id === (m && m[1]));
+LF._test.setQuery(async (owner, soql) => { QUERIES.push(soql);
+  //   コンバート先の商談の状態（2026-12-21）：コンバート済みの索引の行だけ返す。oppOpen なら進行中
+  if (/Id IN \(/.test(soql)) return { records: RECS.filter((r) => r.conv && soql.includes(r.id)).map((r) => ({ Id: r.id, ConvertedOpportunityId: id("006", 1), ConvertedOpportunity: { IsClosed: !r.oppOpen } })) };
+  const m = /Id = '([0-9A-Za-z]+)'/.exec(soql); const x = RECS.find((r) => r.id === (m && m[1]));
   return { records: x ? [{ Id: x.id, IsConverted: !!x.conv, Ban_Type__c: null, RecordType: { Name: "Mochica（リード）" } }] : [] }; });
 
 // ---------- 準備 ----------
@@ -223,6 +227,44 @@ await t("回ごとに元に戻す：そのあと変わったものは戻さな�
   const row = (await q(`SELECT id, sf_lead_id, sf_acct_id FROM mc_call_leads WHERE id = ANY($1)`, [[L.B, L.C, L.D, L.G]])).rows; const g = (k) => row.find((x) => x.id === L[k]);
   assert.equal(g("B").sf_lead_id, id("001", 20)); assert.equal(g("B").sf_acct_id, null); assert.equal(g("C").sf_lead_id, "あいうえお"); assert.equal(g("D").sf_lead_id, id("00Q", 99));
   assert.equal(g("G").sf_lead_id, id("00Q", 1), "人が変えたものはそのまま");
+});
+
+await t("コンバート済みのリード：商談が終わったものだけ見つけ、SF で探して（無ければ作って）付け替える・元に戻せる（2026-12-21）", async () => {
+  await q(`UPDATE mc_call_leads SET sf_lead_id=$2 WHERE id=$1`, [L.M, id("00Q", 8)]);    // 商談が終わったコンバート済み
+  await q(`UPDATE mc_call_leads SET sf_lead_id=$2 WHERE id=$1`, [L.H, id("00Q", 10)]);   // 商談が進行中のコンバート済み
+  const calls = []; LF._test.setResolve(async (_o, old, opt) => { calls.push([old, opt.by]); return { id: id("00Q", 60), how: "created" }; });
+  const s1 = await call(A, "GET", "/api/mccall/sf-link?fresh=1");
+  assert.equal(by(s1, "M") && `${by(s1, "M").kind}:${by(s1, "M").action}:${by(s1, "M").auto}`, "converted:recreate:true");
+  assert.equal(by(s1, "H"), undefined, "商談が進行中のものは触らない");
+  const r = await call(A, "POST", "/api/mccall/sf-link/fix", { items: [{ id: L.M, action: "recreate" }] });
+  assert.equal(r.done, 1); assert.equal(r.created, 1); assert.deepEqual(calls, [[id("00Q", 8), A]]);
+  const row = async (k) => (await q(`SELECT sf_lead_id FROM mc_call_leads WHERE id=$1`, [L[k]])).rows[0].sf_lead_id;
+  assert.equal(await row("M"), id("00Q", 60)); assert.equal(await row("H"), id("00Q", 10));
+  const f = (await q(`SELECT kind, action, old_lead, new_lead FROM mc_sf_link_fix WHERE run_id=$1`, [r.run])).rows[0];
+  assert.deepEqual(f, { kind: "converted", action: "recreate", old_lead: id("00Q", 8), new_lead: id("00Q", 60) });
+  // SF に断られたら、理由を返して何も書き換えない
+  LF._test.setResolve(async () => { throw new Error("業種が空なので新しいリードを自動で作れませんでした"); });
+  await q(`UPDATE mc_call_leads SET sf_lead_id=$2 WHERE id=$1`, [L.M, id("00Q", 8)]);
+  await call(A, "GET", "/api/mccall/sf-link?fresh=1");
+  const r2 = await call(A, "POST", "/api/mccall/sf-link/fix", { items: [{ id: L.M, action: "recreate" }] });
+  assert.equal(r2.done, 0); assert.match(r2.errors.join(), /業種が空/); assert.equal(await row("M"), id("00Q", 8));
+  // 元に戻す（1回目の付け替え）：いまは人が戻した値なので戻さない＝そのあと変わったものは触らない
+  const u = await call(A, "POST", "/api/mccall/sf-link/undo", { run: r.run }); assert.equal(u.skip, 1);
+  LF._test.setResolve(null);
+  // 架電の記録で SF に断られたとき（server/mccall.js leadTask）の付け替え：同じコンバート済みに結びついたリードを全部、既存のリードへ。控えに how='call' で残す
+  const CV = await import(pathToFileURL(path.join(ROOT, "server", "mcsfconv.js")).href);
+  CV._test.set({ q: async (_o, soql) => /WHERE Id=/.test(soql)
+      ? { records: [{ Id: id("00Q", 8), IsConverted: true, Company: "株式会社きく", Phone: "03-1111-0008", ConvertedOpportunityId: id("006", 8), ConvertedOpportunity: { IsClosed: true } }] }
+      : { records: [{ Id: id("00Q", 61), Company: "株式会社きく", Phone: "03-1111-0008", IsConverted: false, LastModifiedDate: "2026-12-01" }] },
+    mk: async () => { throw new Error("作らないはず"); } });
+  await q(`UPDATE mc_call_leads SET sf_lead_id=$2 WHERE id = ANY($1)`, [[L.M, L.H], id("00Q", 8)]);
+  const sw = await CV.swapConverted("o", id("00Q", 8), { by: A });
+  assert.equal(sw.how, "relink"); assert.deepEqual(sw.leadIds.sort(), [L.M, L.H].sort());
+  assert.equal(await row("M"), id("00Q", 61)); assert.equal(await row("H"), id("00Q", 61));
+  assert.equal((await q(`SELECT how, n FROM mc_sf_link_runs WHERE id=$1`, [sw.run])).rows[0].how, "call");
+  const u2 = await call(A, "POST", "/api/mccall/sf-link/undo", { run: sw.run }); assert.equal(u2.ok, 2); assert.equal(await row("M"), id("00Q", 8));
+  CV._test.set({});
+  await q(`UPDATE mc_call_leads SET sf_lead_id=NULL WHERE id = ANY($1)`, [[L.M, L.H]]);
 });
 
 // ---------- SF のレポートから ----------

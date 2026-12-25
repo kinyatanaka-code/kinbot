@@ -15,6 +15,9 @@ import { digitsOnly as digits } from "./mcmodel_text.js";   // 数字だけに�
 // +81 の国番号を 0 に直す（Zoom は +81… で返すため、リード側の 03… とそろえる）
 import { phoneKey as telKey } from "./mcnormalize.js";   // 中身は server/mcnormalize.js（正規化の入口。決まりは前と同じ）
 const clip = (v, n = 400) => String(v ?? "").replace(/<[^>]*>/g, "").trim().slice(0, n);
+// 履歴の本文（メモ）は長くても全部渡す（2026-12-15 福井さん「文字数がオーバーしているものを全文読めるように」）。
+//   前は 600 字で黙って切っていて、画面で開いても続きが読めなかった。重くならないよう 3000 字までにし、切ったときは「…（以下略）」と分かるようにする
+const clipMemo = (v, n = 3000) => { const s = clip(v, n + 1); return s.length > n ? s.slice(0, n) + "…（以下略）" : s; };
 const SFID = /^[0-9A-Za-z]{15,18}$/;
 const LEAD_ID = /^00Q(?:[0-9A-Za-z]{12}|[0-9A-Za-z]{15})$/, ACC_ID = /^001(?:[0-9A-Za-z]{12}|[0-9A-Za-z]{15})$/;
 // SF のエラーは問い合わせ文を先に繰り返すので、理由の行（ERROR at Row の次の行）だけを画面に出す
@@ -142,7 +145,7 @@ export function balesItems(detail, data = {}, sf = null) {
   if (detail && typeof detail === "object") {
     for (const v of Object.values(detail)) if (Array.isArray(v)) for (const o of v.slice(0, 30)) {
       if (!o || typeof o !== "object") continue; const at = dateOf(o); if (!at) continue;
-      out.push({ at, src: "Bales", who: clip(o.userName || (o.user && o.user.name) || o.operatorName || "", 40), title: clip(typeOf(o) || "活動", 60), text: clip(textOf(o), 600) });
+      out.push({ at, src: "Bales", who: clip(o.userName || (o.user && o.user.name) || o.operatorName || "", 40), title: clip(typeOf(o) || "活動", 60), text: clipMemo(textOf(o)) });
     }
   }
   const actAt = data && (data.lastActivityAt || data.last_activity_at || data.lastCalledAt);
@@ -162,7 +165,7 @@ export function balesItems(detail, data = {}, sf = null) {
       src: "Bales",
       who: clip(nx.owner || data?.operatorName || "", 40),
       title: clip(`次回アクション${nx.name ? "：" + nx.name : ""}${nx.isDone ? "（完了）" : ""}`, 60),
-      text: clip(nx.comment || "", 600)
+      text: clipMemo(nx.comment || "")
     });
   }
   //   商談は失注理由も本文に入れる（過去失注の会社で「なぜ失注したか」を時系列でも読めるように。2026-11-30）
@@ -216,7 +219,7 @@ export async function pastApproach(ctx) {
     for (const g of rs) {
       if (g.sf_task_id) skip.add(g.sf_task_id);
       if (SFID.test(String(g.lead_id || "")) && String(g.lead_id).startsWith("00Q")) sfLeads.add(g.lead_id);
-      items.push({ at: g.at, src: "DOC", who: nm(g.caller), title: clip(`架電：${g.result || ""}`, 60), text: [g.list ? `DOC のリスト「${g.list}」` : "", clip(g.memo, 600)].filter(Boolean).join("\n"), memo: g.memo || "" });
+      items.push({ at: g.at, src: "DOC", who: nm(g.caller), title: clip(`架電：${g.result || ""}`, 60), text: [g.list ? `DOC のリスト「${g.list}」` : "", clipMemo(g.memo)].filter(Boolean).join("\n"), memo: g.memo || "" });
     }
     status.doc = { ok: true, n: rs.length };
   } catch (e) { status.doc = { ok: false, err: clip(e.message, 120) }; }
@@ -300,8 +303,8 @@ export async function pastApproach(ctx) {
     const tasks = tasks0 || [], events = events0 || [], opps = opps0 || [];
     const out = [];
     for (const t of tasks) if (!skip.has(t.Id)) out.push({ at: t.CreatedDate || t.ActivityDate, src: "SF", who: clip((t.Owner && t.Owner.Name) || "", 40),
-      title: clip(`${t.TaskSubtype === "Call" || /架電|コール|電話|call/i.test(t.Subject || "") ? "架電" : t.TaskSubtype === "Email" || /メール|mail/i.test(t.Subject || "") ? "メール" : "活動"}：${t.Subject || ""}`, 80), text: clip(t.Description || "", 600) });
-    for (const ev of events) out.push({ at: ev.StartDateTime, src: "SF", who: clip((ev.Owner && ev.Owner.Name) || "", 40), title: clip(`予定：${ev.Subject || ""}`, 80), text: clip(ev.Description || "", 600) });
+      title: clip(`${t.TaskSubtype === "Call" || /架電|コール|電話|call/i.test(t.Subject || "") ? "架電" : t.TaskSubtype === "Email" || /メール|mail/i.test(t.Subject || "") ? "メール" : "活動"}：${t.Subject || ""}`, 80), text: clipMemo(t.Description || "") });
+    for (const ev of events) out.push({ at: ev.StartDateTime, src: "SF", who: clip((ev.Owner && ev.Owner.Name) || "", 40), title: clip(`予定：${ev.Subject || ""}`, 80), text: clipMemo(ev.Description || "") });
     for (const o of opps) out.push({ at: o.appointment__c || o.CreatedDate, src: "SF", who: clip((o.Owner && o.Owner.Name) || "", 40), title: clip(`商談：${o.StageName || ""}`, 80), text: clip(o.Name, 200) });
     return { items: out, n: out.length, warn };
   })();

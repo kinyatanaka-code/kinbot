@@ -5,7 +5,13 @@
 import { dbPool, listUsers, mcMiitelGet, getSettings, caseSharePrefillLocal } from "./db.js";
 import { callTool, mcpHooks } from "./mcp.js";
 import { sfQuery } from "./salesforce.js";
+import { KB_TOOLS, kbCall } from "./mckb.js";   // MOCHICA ナレッジ（vault を GitHub から読む。2026-12-14 福井さん）
 import { INDUSTRY_INFER_TOOL, industryInferTool } from "./mcindustryinfer.js";   // 業種の見立て（2026-12-14 福井さん：市場ナレッジ。AI を使う）
+import { allocCheck, restoreConnect, restoreConnectOnce, gateSweep, gateUndo, noneAudit } from "./mcalloccheck.js";
+import { relinkRun, relinkUndo } from "./mcrelink.js";   // 古いリードをいまの行につなぎ直す（2026-12-22）
+import { roleDealPreview, roleDealRun, roleDealUndo } from "./mcroledeal.js";   // 役割で配り直す（2026-12-15）   // かけるリストの配り方の確かめ（2026-12-14）
+import { DEAL_TOOLS, dealMcpCall } from "./mcdealmcp.js";   // 配る・グループ・記録（実績）を動かす（2026-12-21 福井さん。管理者だけ・既定は下見）
+import { LEAD_IMPORT_TOOL, leadImportCall } from "./mcleadimpmcp.js";   // 元リードを取り込み、グループにして配れるところまで（2026-12-21 福井さん）
 
 const P = () => dbPool();
 const jstDay = (s, def) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "")); return m ? `${m[1]}-${m[2]}-${m[3]}` : def; };
@@ -18,6 +24,9 @@ async function nameMap() {
   for (const u of await listUsers().catch(() => [])) if (u && u.email) m.set(String(u.email).toLowerCase(), u.name || u.email);
   return m;
 }
+
+// はがされたコネクト情報の会社を1回だけ元の担当へ戻す（2026-12-14。本番の DB があるときだけ。mcalloccheck.js）
+if (process.env.DATABASE_URL) restoreConnectOnce();
 
 export const SHOBO_TOOLS = [
   // ---- 商談（MiiTel の会議）・Bales のリスト：kinbot のコネクタにあるものと同じ中身 ----
@@ -74,9 +83,33 @@ export const SHOBO_TOOLS = [
   { name: "mochica_sf_stage_fill", description: "SHOBO の商談（MiiTel の会議）に結びついた SF の商談を、次のステージへ進め、そのステージで入れる項目を埋める（ステージ移行の埋め作業）。stage（移るステージ。02・SS02 など番号で）を渡し、values を省くと、そのステージの項目（API 名・型・選択肢・いまの値・必須か）と、まだ空の必須を返す（読み取り）。項目の値は mochica_get_meeting の文字起こし・議事録だけを根拠に決め、話に出ていないことは入れない（昇格日は商談の日）。values（{API名: 値}）を渡すと、入れたあとの姿と、まだ足りない必須を返す。confirm=true で SF に書く（画面の「SF に記録」と同じ処理：必須が空なら書かずに止め、SF に止められた項目は次から必須として覚える）。書く前に、入れる値を人に見せて確かめてもらう。",
     inputSchema: { type: "object", properties: { id: { type: "string", description: "MiiTel の会議の ID（mochica_list_meetings の id）" }, stage: { type: "string", description: "移るステージ（01〜06・08・99。SS02 や「02：有効商談」でもよい）" }, values: { type: "object", description: "入れる値 {API名: 値}。選択肢の項目は選択肢の文字そのまま、日付は YYYY-MM-DD、複数選択は ; でつなぐ" }, confirm: { type: "boolean", description: "true で SF に書く。省くと書かずに確かめるだけ" } }, required: ["id", "stage"] } },
   { name: "mochicall_rebuild_check", description: "【管理者だけ】リスト管理のデータの作り直し（段階0）の調べ（読み取り。何も書かない）。①今の統合（会社名の鍵か電話が同じなら同じ会社）と、新しい決まり（会社名・電話・会社URLのドメイン・SFのリードIDのどれか1つでも合えば同じ会社。3社以上で共有の鍵は使わない・1回でつながる社数に上限）の両方で数えた会社の数と差、新しくつながった上位20組（会社名と、つないだ鍵の種類）、分かれた会社、除外した鍵、上限で止めた数。②持ち越し（hold）と渡し（handoff）が別の人を指している会社の数（0なら「1社1人」で確定）。重い計算は裏で作り、夜の窓（21:00〜翌7:00）に自動で作る。窓の外では前回の結果を返す（今すぐ作り直すなら fresh=true と force=true）。shareMax（共有の上限社数・既定3）と cap（1回でつながる社数の上限・既定5）を変えて試せる（試すときは fresh と同じ扱い）。段階1：check=row_id で「行に番号を付ける作業」の進み具合と、新旧（文字 src_key／番号 row_id）の結合の件数が一致しているか（rows_no_id・key_not_id・id_not_key・lead_to_row_old/new・row_to_lead_old/new）を1本で返す（番号は夜の窓に自動で付く）。rowLink=id または src_key と confirm=true で、行とリードの読み先のフラグを切り替える（これだけは書き込み。id にできるのは check が ok のときだけ・src_key（旧）にはいつでも戻せる）。段階2（2026-12-14 オーナー決定で①の新しい決まりは 会社名・電話・会社URLのドメインの3つ。SFのリードIDは使わない。求人サイト・ホームページの貸し場所のドメインは除外。支店・親会社・子会社・グループは1社にまとめず関係として残す）：check=company_id で「会社に番号を付ける作業」（夜の窓で自動）の新旧の確かめ（会社の数の新旧と差・分かれた会社の上位・関係として残した数と上位・除外した鍵・hold と handoff が別の人の会社と、その担当の決め）と、いまの表の様子（番号の無い行・なくなった会社を指す行）を返す。companyRead=company または uni と confirm=true で、統合リードを会社の番号で作るかのフラグを切り替える（company にできるのは check=company_id が ok のときだけ・uni（旧）にはいつでも戻せる）。ownerPrefer=handoff または hold と confirm=true で、hold と handoff が別の人を指す会社の担当の決めを変える（既定は handoff・hold の人は履歴として残す）。",
-    inputSchema: { type: "object", properties: { check: { type: "string", enum: ["row_id", "company_id"], description: "row_id：行に番号を付ける作業の進み具合と、新旧の結合の件数の一致／company_id：会社に番号を付ける作業の新旧の確かめ" }, rowLink: { type: "string", enum: ["id", "src_key"], description: "行とリードを結ぶ読み先のフラグ（id＝番号／src_key＝文字。既定は src_key）" }, companyRead: { type: "string", enum: ["company", "uni"], description: "統合リードのまとめ方のフラグ（company＝会社の番号／uni＝今の統合。既定は uni）" }, ownerPrefer: { type: "string", enum: ["handoff", "hold"], description: "hold と handoff が別の人を指す会社の担当（既定は handoff）" }, confirm: { type: "boolean", description: "rowLink・companyRead・ownerPrefer を変えるときに true" }, fresh: { type: "boolean", description: "新しく作り直す（重い。夜の窓の中だけ。窓の外では前回の結果を返す）" }, force: { type: "boolean", description: "夜の窓の外でも今すぐ作る（重いので、オーナーが確かめたときだけ）" }, shareMax: { type: "number", description: "この社数以上で共有されている鍵は使わない（既定3）" }, cap: { type: "number", description: "1回のまとめでつながる社数の上限（既定5）" } } } },
+    inputSchema: { type: "object", properties: { check: { type: "string", enum: ["row_id", "company_id", "normalize", "edinet"], description: "row_id：行に番号を付ける作業の進み具合と、新旧の結合の件数の一致／company_id：会社に番号を付ける作業の新旧の確かめ／normalize：会社データの正規化（法人番号が付いた割合・1番号に複数社の番号の数の前後・電話の持ち主を決めた数と決めきれない数と例・事業所の数・関係の数〔種類別・出どころ別〕・会社数の前後・正規化ルールの要約）。fresh=true で法人番号の取り込み（合った法人と候補だけにしぼって置き直す）と組み立て（SF の取引先も読む。SF の API を約100回使う）を裏で始める（夜の窓の外は force=true が要る）／edinet：有価証券報告書の親会社・子会社の読み込みの様子。fresh=true で裏で読み始める（環境変数 EDINET_API_KEY が要る）" }, rowLink: { type: "string", enum: ["id", "src_key"], description: "行とリードを結ぶ読み先のフラグ（id＝番号／src_key＝文字。既定は src_key）" }, companyRead: { type: "string", enum: ["company", "uni"], description: "統合リードのまとめ方のフラグ（company＝会社の番号／uni＝今の統合。既定は uni）" }, ownerPrefer: { type: "string", enum: ["handoff", "hold"], description: "hold と handoff が別の人を指す会社の担当（既定は handoff）" }, confirm: { type: "boolean", description: "rowLink・companyRead・ownerPrefer を変えるときに true" }, fresh: { type: "boolean", description: "新しく作り直す（重い。夜の窓の中だけ。窓の外では前回の結果を返す）" }, force: { type: "boolean", description: "夜の窓の外でも今すぐ作る（重いので、オーナーが確かめたときだけ）" }, shareMax: { type: "number", description: "この社数以上で共有されている鍵は使わない（既定3）" }, cap: { type: "number", description: "1回のまとめでつながる社数の上限（既定5）" } } } },
+  { name: "mochicall_alloc_check", description: "【管理者だけ】かけるリストの配り方の確かめ（読み取り。何も書かない・今日の分を作らない）。今日の分を作った人ごとに、件数・リードソース別・過去失注・コネクト情報獲得の件数、並び（上から順にアポ確率→同じきざみの中は接続率で下がっていくか。約束の日の会社は数えない）、何人おきに配ったか。spread に、リードソース・過去失注の割合のメンバー間の最小・最大・差（今日の分が20件以上の人）。connect に、コネクト情報を獲得した会社のうち担当あり・BALES の所有者あり・はがされた（担当を外した印があるのに担当も所有者も空）・はじめから担当なしの件数と、はがされた会社の内訳（外した処理 why・日・元の担当）・担当なしの内訳。alias に、書き方違いで2つに分かれた持ち主の名前。redeal=true で配り直しの下見。",
+    inputSchema: { type: "object", properties: { redeal: { type: "boolean", description: "すでに持っている分を配り直したらどう動くかの下見（何も動かさない）。人ごとの前後の件数・だれからだれへ何件・ソースと過去失注の差の前後" },
+      restoreConnect: { type: "boolean", description: "はがされたコネクト情報の会社を元の担当へ戻す。既定は下見（件数・人ごと・戻せない理由）。confirm=true のときだけ書く（これだけは書き込み）" },
+      confirm: { type: "boolean", description: "restoreConnect で本当に戻す／roleDeal で本当に配り直す" },
+      roleDeal: { type: "boolean", description: "役割で配り直す（足立＝過去失注・小賀坂＝担当者名なし・重永＝アポ確率の上から片寄らず・ほか＝均等・約500件）。既定は下見。confirm=true で実行（担当の付け替え。前の担当は控えて undo で戻せる）" },
+      roleMode: { type: "string", description: "roleDeal と一緒に。top＝重永さんの分だけ、ソース×過去失注を母集団の割合に近づけ、その中でアポ確率の高い会社に入れ替える（ほかの人は触らない）" },
+      roleUndo: { type: "string", description: "役割の配り直しを戻す：実行のときに返った runId" },
+      gate: { type: "boolean", description: "関所（2026-12-15）：いま持ちに混ざっている条件外の会社を、関所と同じ判定で数える下見（人ごと・理由ごと・外さない会社＝keep）。confirm=true と expect（下見の n）で外す（19:30〜翌9:00 だけ。元の担当は控える）" },
+      gateHard: { type: "boolean", description: "gate と一緒に。追いかけ・ナーチャリングも残さず抜く（アポ済み・今日かけた会社は残す）" },
+      gateAnytime: { type: "boolean", description: "gate・confirm と一緒に。架電中（9:00〜19:30）でも外す。現場の画面がその場で変わるので、福井さんが決めたときだけ" },
+      undoSince: { type: "string", description: "gateUndo と一緒に。この時刻（ISO）以降に外した会社だけ戻す" },
+      undoUntil: { type: "string", description: "gateUndo と一緒に。この時刻（ISO）までに外した会社だけ戻す" },
+      undoKeep: { type: "boolean", description: "gateUndo と一緒に。追いかけ・ナーチャリングの会社だけ戻す" },
+      gateUndo: { type: "boolean", description: "関所で外した会社（没収の控え）を元の担当へ戻す。既定は下見・confirm=true で戻す" },
+      expect: { type: "number", description: "gate を確定するときの下見の件数（n）" },
+      relink: { type: "boolean", description: "古いリード（gateNone に出るもの。担当なし・保管のリストも）を、リスト管理のいまの行につなぎ直す。既定は下見（件数・つなぎ方・つながない理由・つないだら関所を通る数）。confirm=true と expect（下見の n）で実行。担当・履歴は変えない" },
+      relinkUndo: { type: "string", description: "つなぎ直しを戻す：実行のときに返った runId（既定は下見・confirm=true で戻す）" },
+      gateNone: { type: "boolean", description: "「かける」の関所で止まる古いリード（none＝リスト管理のいまの取り込みに行が無い）の調べ（読むだけ）。なぜ行が無いか・人ごと・リードソース・最後に触った日・守る印・いまの行につなぎ直せるか・選択肢ごとの件数" },
+      noneRows: { type: "boolean", description: "gateNone と一緒に。1件ずつの一覧も返す（offset・limit で分けて読む）" },
+      noneTsv: { type: "boolean", description: "gateNone と一緒に。一覧を短い形（タブ区切り・くり返す文字は dict の番号）で返す。offset・limit（最大1500）で分けて読む" },
+      noneOnlyQ: { type: "boolean", description: "noneTsv と一緒に。いま「かける」に出うるリードだけ" },
+      offset: { type: "number", description: "noneRows の読み始め" }, limit: { type: "number", description: "noneRows の件数（最大1000）" } } } },
   { name: "mochicall_flow", description: "【管理者だけ】リードの流れ7段（読み取り）。段ごとの件数・落ちた件数と理由の上位、ICP（点の付け方・帯）とアポ獲得条件のいまの設定、アポ確率の当たり具合（学び直しの結果・予測の帯ごとの実際のアポ率・これまでの学び直し）。",
-    inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "覚えている数を使わずに数え直す" } } } },
+    inputSchema: { type: "object", properties: { fresh: { type: "boolean", description: "覚えている数を使わずに数え直す" },
+      where: { type: "string", description: "SF のリードの条件（SOQL の WHERE の中身。例：Status = 'アーカイブ' AND IsConverted = false）。入れると流れの件数の代わりに、そのリードを取り込まずにかけるリストの条件へ当て、何社かけられるか・条件ごとの落ちた会社数・1件ごとの落ちた理由を返す。5,000件まで" },
+      offset: { type: "number", description: "where と一緒に。1件ごとの一覧の読み始め" }, limit: { type: "number", description: "where と一緒に。1件ごとの一覧の件数（既定0＝まとめだけ・最大1500）" } } } },
 ];
 
 // ---- MOCHICALL の管理の道具で使う ----
@@ -103,11 +136,51 @@ export function hideAll(v, nm, depth = 0) {
 }
 async function safe(v) { return hideAll(v, await nameMap()); }
 
+// 通話の文字起こしから、まだ分かっていない項目を埋める（2026-12-15 福井さん「トークの文字起こしから SF を自動で埋める。夕方に自動で」）。
+//   読むのはこの道具を呼んだ Claude。kinbot のサーバーは AI を呼ばない。中身は server/mcfill.js（trFillList・trFillApply）
+SHOBO_TOOLS.push({ name: "mochicall_transcript_fill", description: "【管理者だけ】MOCHICALL の通話の文字起こしから、リードのまだ分かっていない項目（選考開始時期・採用目標人数・採用区分・採用管理ツール・採用での LINE・採用担当者名）を埋め、SF のリードにも書く。"
+  + "log を省くと一覧（読み取り）：days 日前から今までの、録音のある通話でまだ読んでいないもの。1件ずつ log・会社名・かけた人・ask（埋めてよい項目と、選べる値 opts／無いときの値 none）・transcript（文字起こし）。"
+  + "log と values を渡すと書く：values は {項目の k: 値}。ask にある項目だけ・opts の文字そのまま（hires は数字、segments は配列）。文字起こしで相手がはっきり言ったことだけを入れ、推測はしない。分からない項目は入れない。"
+  + "evidence に {k: 根拠になった発言の短い引用} を添える。既定は下見で何も書かない。confirm=true で書く。何も分からなかった通話も values={}・confirm=true で呼ぶと「読んだ」印が付き、次から一覧に出ない。"
+  + "すでに分かっている項目・SF にすでに値がある項目は書き換えない。",
+  inputSchema: { type: "object", properties: {
+    days: { type: "number", description: "一覧：何日前からの通話を見るか（既定3・最大14）" },
+    limit: { type: "number", description: "一覧：何件返すか（既定10・最大20）" },
+    log: { type: "number", description: "書く：架電の記録の id（一覧の log）" },
+    values: { type: "object", description: "書く：{k: 値}。例 {\"when\":\"6月\",\"hires\":3,\"segments\":[\"新卒\"],\"competitor\":\"利用している\"}" },
+    evidence: { type: "object", description: "書く：{k: 根拠の発言の引用（200字まで）}" },
+    confirm: { type: "boolean", description: "true のときだけ書く（既定は下見）" } } } });
+
+// コール分析の「定性面」（2026-12-18 餌取さん「定性面の分析は自分の Claude で、Zoom Phone の分析内容のクオリティで出したい」）。
+//   読むのはこの道具を呼んだ Claude。kinbot のサーバーは AI を呼ばない。中身は server/mccallqual.js（書いた分析は画面のコール分析→定性面に出る）
+SHOBO_TOOLS.push({ name: "mochicall_callqual", description: "【管理者だけ】MOCHICALL のコール分析の「定性面」を作る道具。アポにならなかった通話の Zoom Phone の文字起こしを読み、人ごとに「①担当者につながるまで（phase=gate）」「②担当者につながったあと（phase=person）」で、アポにつながっていない行動を分析して書く。"
+  + "期間は月（from・to は YYYY-MM。省くと今月）。使い方：(1) who を省くと一覧＝期間にかけた人（name・calls・段ごとの録音のある通話の数 recorded）。"
+  + "(2) who（一覧の name）と phase を渡すと、その人・その段の、アポにならなかった通話の文字起こしを新しい順に返す（limit 既定15・最大30、chars は1通話の字数の上限 既定2500）。guide に見るところと書き方があるので、それに従って読む。"
+  + "(3) who・phase・analysis を渡し confirm=true で書く。analysis は {overview: 全体のまとめ2〜3文, items: [{act: アポにつながっていない行動, why: なぜアポにつながらないか, fix: 次はこうする（言い方の例は「」で）, n: 当てはまった通話のおよその本数}]}（items は多いものから最大5つ）。n には読んだ通話の本数を入れる。"
+  + "文字起こしに書かれていることだけを根拠にし、相手の会社名・人名は書かない。同じ人・段を書き直すと上書きされ、ほかの人・段はそのまま残る。全員分を作るときは、一覧の人ごとに gate と person の両方を読んで書く。",
+  inputSchema: { type: "object", properties: {
+    from: { type: "string", description: "開始月 YYYY-MM（省くと今月）" },
+    to: { type: "string", description: "終了月 YYYY-MM（省くと開始月と同じ。12か月まで）" },
+    who: { type: "string", description: "かけた人（一覧の name。メールでもよい）。省くと一覧" },
+    phase: { type: "string", enum: ["gate", "person"], description: "gate＝①担当者につながるまで、person＝②担当者につながったあと" },
+    limit: { type: "number", description: "読む：返す通話の数（既定15・最大30）" },
+    chars: { type: "number", description: "読む：1通話の文字起こしの字数の上限（既定2500・500〜4000）" },
+    analysis: { type: "object", description: "書く：{overview, items:[{act, why, fix, n}]}" },
+    n: { type: "number", description: "書く：読んだ通話の本数" },
+    confirm: { type: "boolean", description: "true のときだけ書く（既定は下見で何も書かない）" } } } });
+
 SHOBO_TOOLS.push(INDUSTRY_INFER_TOOL);   // 例外：AI を使う（SHOBO の月の上限の残りを見て止まる）。SHOBO の人ならだれでも
+
+SHOBO_TOOLS.push(...KB_TOOLS);
+SHOBO_TOOLS.push(...DEAL_TOOLS);   // リスト分配の変更・グループの追加・グループから配った会社の実績を読む／直す／足す（server/mcdealmcp.js）   // MOCHICA ナレッジ（vault を読むだけ・SF にも書かない）。SHOBO の人ならだれでも
+SHOBO_TOOLS.push(LEAD_IMPORT_TOOL);
 
 export async function shoboMcpCall(name, args, req) {
   const a = args || {};
+  if (name.startsWith("kb_")) return kbCall(name, a);   // MOCHICA ナレッジ（2026-12-14 福井さん）
   if (["mochica_list_meetings", "mochica_get_meeting", "mochica_bales_leads", "mochica_sf_form", "sf_query"].includes(name)) return callTool(name, a, req);
+  if (DEAL_TOOLS.some((t) => t.name === name)) return safe(await dealMcpCall(name, a, req));
+  if (name === LEAD_IMPORT_TOOL.name) return safe(await leadImportCall(a, req));   // 電話・メールは伏せて返す
   if (name === "mochicall_sf_launch") return sfLaunchTool(a, req);
   if (name === "mochicall_case_share") return caseShareTool(a, req);
   if (name === "mochica_sf_stage_fill") return stageFillTool(a, req);
@@ -149,6 +222,20 @@ export async function shoboMcpCall(name, args, req) {
       ${a.closed ? "" : "WHERE NOT c.closed"} GROUP BY c.id ORDER BY c.id`);
     return { count: rows.length, items: rows };
   }
+  if (name === "mochicall_transcript_fill") {
+    if (a.log != null) return safe(await mcApi("POST", "/api/mccall/fill/transcript", req, { body: { log: a.log, values: a.values || {}, evidence: a.evidence || {}, confirm: a.confirm === true } }));
+    return safe(await mcApi("GET", "/api/mccall/fill/transcript", req, { query: { days: String(a.days || 3), limit: String(a.limit || 10) } }));
+  }
+  if (name === "mochicall_callqual") {
+    const from = String(a.from || "").trim(), to = String(a.to || a.from || "").trim();
+    if (a.analysis != null) {
+      if (a.confirm !== true) return { note: "下見です。まだ書いていません。confirm=true を付けて呼ぶと、画面のコール分析→定性面に出ます", who: a.who, phase: a.phase, analysis: a.analysis };
+      return safe(await mcApi("PUT", "/api/mccall/callqual/member", req, { body: { from, to, who: a.who, phase: a.phase, analysis: a.analysis, n: a.n } }));
+    }
+    const q = { from, to };
+    if (a.who) Object.assign(q, { who: String(a.who), phase: String(a.phase || ""), limit: String(a.limit || 15), chars: String(a.chars || 2500) });
+    return safe(await mcApi("GET", "/api/mccall/callqual/source", req, { query: q }));
+  }
   if (name === "mochicall_fill_stats") {
     return safe(await mcApi("GET", "/api/mccall/fill/stats", req, { query: { scope: a.scope === "all" ? "all" : "call", ...(a.fresh ? { fresh: "1" } : {}) } }));
   }
@@ -184,6 +271,20 @@ export async function shoboMcpCall(name, args, req) {
       return safe(await mcApi("PUT", "/api/mccall/company/owner-prefer", req, { body: { prefer: a.ownerPrefer } }));
     }
     if (a.check === "company_id") return safe(await mcApi("GET", "/api/mccall/company", req, { query: { check: "1" } }));
+    //   会社データの正規化（2026-12-14）：数字を返すだけ。fresh=true なら、法人番号の取り込み（今週まだなら）と組み立てを裏で始める
+    if (a.check === "edinet") {
+      const started = a.fresh ? await mcApi("POST", "/api/mccall/edinet/import", req, { query: a.force ? { force: "1" } : {}, body: {} }) : null;
+      return safe({ ...(started ? { started } : {}), ...(await mcApi("GET", "/api/mccall/edinet", req, {})) });
+    }
+    if (a.check === "normalize") {
+      if (a.fresh) {
+        const q = a.force ? { force: "1" } : {};
+        const h = await mcApi("GET", "/api/mccall/houjin", req, {});
+        const started = (h && h.needImport) ? await mcApi("POST", "/api/mccall/houjin/import", req, { query: q, body: { thenNormalize: true } }) : await mcApi("POST", "/api/mccall/normalize/step", req, { query: q, body: {} });
+        return safe({ started, check: await mcApi("GET", "/api/mccall/normalize", req, { query: { check: "1" } }) });
+      }
+      return safe(await mcApi("GET", "/api/mccall/normalize", req, { query: { check: "1" } }));
+    }
     const q = {}; if (a.fresh) q.fresh = "1"; if (a.force) q.force = "1"; if (a.shareMax != null) q.shareMax = String(a.shareMax); if (a.cap != null) q.cap = String(a.cap);
     return safe(await mcApi("GET", "/api/mccall/rebuild-check", req, { query: q }));
   }
@@ -230,6 +331,22 @@ export async function shoboMcpCall(name, args, req) {
     const r = await mcApi("GET", "/api/mccall/sf-launch/run/preview", req, {});
     return safe({ ...r, note: "これは下見です。SF にも DB にも何も書いていません。実行は confirm=true（limit で件数）、止めるのは stop=true" });
   }
+  if (name === "mochicall_alloc_check") {
+    await mcApi("GET", "/api/mccall/people", req, {});   // 管理者かどうかを画面の API と同じ決まりで確かめる（管理者でなければここで断られる）
+    if (a.roleUndo) return safe(await roleDealUndo(String(a.roleUndo)));
+    if (a.gateUndo) return safe(await gateUndo({ confirm: a.confirm === true, since: a.undoSince || null, until: a.undoUntil || null, keep: a.undoKeep === true, expect: a.expect }));
+    //   道具の引数の一覧が古いと、一覧に無い引数は文字（"true"・"700"）で届くので、文字でも受ける（2026-12-16）
+    const on = (v) => v === true || v === "true";
+    if (on(a.gateNone)) return safe(await noneAudit({ rows: on(a.noneRows), offset: Number(a.offset) || 0, limit: Number(a.limit) || undefined, tsv: on(a.noneTsv), onlyQ: on(a.noneOnlyQ) }));
+    if (a.relinkUndo) return safe(await relinkUndo({ runId: String(a.relinkUndo), confirm: a.confirm === true, by: String(req.user || "") }));
+    if (on(a.relink)) return safe(await relinkRun({ confirm: a.confirm === true, expect: a.expect, by: String(req.user || "") }));
+    if (a.gate) return safe(await gateSweep({ confirm: a.confirm === true, expect: a.expect, by: String(req.user || ""), hard: a.gateHard === true, anytime: a.gateAnytime === true }));
+    if (a.roleDeal) { const opt = a.roleMode === "top" ? { mode: "top" } : {};   // roleMode=top：重永さんの分だけ、母集団の割合に近づけてアポ確率の高い会社に入れ替える（2026-12-15）
+      return safe(a.confirm === true ? await roleDealRun({ by: String(req.user || ""), opt }) : await roleDealPreview(opt)); }
+    if (a.restoreConnect) return safe(await restoreConnect({ confirm: a.confirm === true }));
+    if (a.redeal === true) return safe({ ...(await allocCheck({ redeal: true })), roleDeal: await roleDealPreview().catch((e) => ({ error: e.message })) });   // 道具の引数の一覧が古くても役割の下見を読めるように
+    return safe(await allocCheck({ redeal: a.redeal !== false }));
+  }
   if (name === "mochicall_usage") {
     const q = {};
     if (a.from) q.from = jstDay(a.from, ""); if (a.to) q.to = jstDay(a.to, "");
@@ -262,6 +379,7 @@ export async function shoboMcpCall(name, args, req) {
     }
     return { done: out.filter((x) => x.done).length, skipped: out.filter((x) => !x.done).length, rows: out };
   }
+  if (name === "mochicall_flow" && String(a.where || "").trim()) return safe(await flowJudgeTool(a, req));
   if (name === "mochicall_flow") {
     const [f, m] = await Promise.all([
       mcApi("GET", "/api/mccall/flow", req, { query: a.fresh ? { fresh: "1" } : {} }),
@@ -272,6 +390,33 @@ export async function shoboMcpCall(name, args, req) {
     return safe({ at: f.at, total: f.total, uni: f.uni, steps: f.steps, defs: f.defs, cfgErr: f.cfgErr, cfg: f.cfg, cfgBy: f.cfgBy, cfgAt: f.cfgAt, apo });
   }
   throw new Error(`道具が見つかりません: ${name}`);
+}
+
+// ---- SF のリードをかけるリストの条件に当てる（mochicall_flow の where。2026-12-22 福井さん）----
+//   読むだけ。SF を読む権限は sf_query と同じ道を通す。一覧は文字が多いので、理由を番号（dict）にした短い形で分けて返す
+async function flowJudgeTool(a, req) {
+  const where = String(a.where).trim();
+  if (/\b(order\s+by|limit|offset|group\s+by)\b/i.test(where.replace(/'(?:[^'\\]|\\.)*'/g, "''"))) throw new Error("where には条件だけを入れてください（ORDER BY・LIMIT などは付けられません）");
+  const leads = []; let last = "";
+  for (let i = 0; i < 4; i++) {
+    const q = await callTool("sf_query", { soql: `SELECT Id, Company FROM Lead WHERE (${where})${last ? ` AND Id > '${last}'` : ""} ORDER BY Id LIMIT 2000` }, req);
+    const rs = q.records || []; if (!rs.length) break;
+    for (const r of rs) leads.push({ id: r.Id, company: r.Company });
+    last = rs[rs.length - 1].Id;
+    if (rs.length < 2000) break;
+  }
+  if (!leads.length) return { leads: 0, note: "条件に当たるリードが SF にありません" };
+  if (leads.length > 5000) throw new Error("条件に当たるリードが 5,000件を超えています。条件を足して絞ってください");
+  const r = await mcApi("POST", "/api/mccall/flow/judge", req, { body: { leads } });
+  if (r.waiting) return r;
+  const { rows, ok, ...sum } = r;
+  const lim = Math.min(Math.max(parseInt(a.limit, 10) || 0, 0), 1500), off = Math.max(parseInt(a.offset, 10) || 0, 0);
+  if (!lim) return sum;
+  const dict = [], no = (w) => { let i = dict.indexOf(w); if (i < 0) i = dict.push(w) - 1; return i; };
+  const one = (s) => String(s || "").replace(/[\t\r\n]+/g, " ");
+  return { ...sum, cols: "SFのリードID・会社名・判定した行の会社名（同じなら空）・かけられる=1／見つからない=?・最初の理由（dict の番号）・当たった条件の全部（dict の番号）", dict,
+    rows: rows.slice(off, off + lim).map((x) => [x.id, one(x.company), x.cn && x.cn !== x.company ? one(x.cn) : "", !x.found ? "?" : x.callable ? 1 : 0, x.drop ? no(x.drop) : "", x.all.map(no).join(",")].join("\t")),
+    next: off + lim < rows.length ? off + lim : null };
 }
 
 // ---- SF の商談の立ち上げ（mochicall_sf_launch）----

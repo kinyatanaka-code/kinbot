@@ -22,6 +22,8 @@ async function main() {
   });
 
   let log = "";
+  //   文字として受け取る（バイトのまま toString すると、日本語の1文字が区切りで割れて「間隔」が化け、起動を見落とすため。2026-12-14）
+  server.stdout.setEncoding("utf8"); server.stderr.setEncoding("utf8");
   server.stdout.on("data", (d) => { log += d.toString(); });
   server.stderr.on("data", (d) => { log += d.toString(); });
 

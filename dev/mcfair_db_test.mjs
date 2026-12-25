@@ -310,6 +310,24 @@ await t("同じ電話番号の会社は、同じ日の今日の分に1社だけ�
   await rebuild(P3[0], LK3);
   assert.ok(!ks(await ordOf(P3[0])).includes("a1"), JSON.stringify((await ordOf(P3[0])).order.filter((s) => s.startsWith(LK3))));
 });
+await t("担当を外して未割り振りに戻した会社は、BALES の元の所有者が残っていても配る・作り直しで取り上げない。外していない人の会社は配らない（2026-12-22 福井さん）", async () => {
+  const LK4 = "bales:外した会社";
+  await q(`INSERT INTO mochica_bales_lists (list_key, name, status, cols, run_at) VALUES ($1,'外した会社','done',$2,now())`, [LK4, JSON.stringify([{ key: "companyName" }, { key: "companyTel1" }, { key: "operatorName" }])]);
+  for (const m of P3) await q(`INSERT INTO mochica_bales_today (list_key, owner_key, day, keys, info) VALUES ($1,$2,$3,'[]','{}')`, [LK4, `operatorName|${m}`, yday]);
+  const tel = (h) => (i) => `03-${h}-${String(i).padStart(4, "0")}`;
+  await insRows(LK4, 1, 30, { key: (i) => `rel${String(i).padStart(3, "0")}`, owner: "大沢 瑛太", assign: dbm.BALES_NONE, pf: () => 0.05, tel: tel("8801") });
+  await q(`UPDATE mochica_bales_rows SET assign_prev = '{"n":"","why":"clear","m":"大沢 瑛太"}' WHERE list_key=$1 AND row_key LIKE 'rel%'`, [LK4]);
+  await insRows(LK4, 1, 12, { key: (i) => `own${String(i).padStart(3, "0")}`, owner: "本田 花子", pf: () => 0.09, tel: tel("8802") });   // 担当を外していない人の会社
+  const cnt = async (like) => (await q(`SELECT COALESCE(assign_name,'') AS a, count(*)::int AS n FROM mochica_bales_rows WHERE list_key=$1 AND row_key LIKE $2 GROUP BY 1 ORDER BY 1`, [LK4, like])).rows;
+  assert.equal((await blank(LK4)).n, 30, "未割り振りの見込みに、外した会社が入っていない");
+  for (const m of P3) await rebuild(m, LK4);
+  const a = await cnt("rel%");
+  assert.deepEqual(a.map((x) => x.n), [10, 10, 10], JSON.stringify(a)); assert.ok(a.every((x) => P3.includes(x.a)), JSON.stringify(a));
+  assert.deepEqual(await cnt("own%"), [{ a: "", n: 12 }], "外していない人の会社を配ってしまった");
+  //   もう一度作り直しても、配った会社はその人のまま（元の所有者の会社として取り上げない）
+  for (const m of P3) await rebuild(m, LK4);
+  assert.deepEqual(await cnt("rel%"), a, "作り直したら担当が変わった");
+});
 await t(`重さ：配れる会社 ${SCALE.leads.toLocaleString()}件を5人で分ける朝（1人ずつ順に作る）`, async () => {
   const LK2 = "bales:重さ";
   await q(`INSERT INTO mochica_bales_lists (list_key, name, status, cols, run_at) VALUES ($1,'重さ','done',$2,now())`, [LK2, JSON.stringify([{ key: "companyName" }, { key: "companyTel1" }, { key: "operatorName" }])]);

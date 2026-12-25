@@ -196,6 +196,19 @@ tr.grp td{background:#1b2430;color:#fff;font-weight:700;font-size:12px;padding:5
 .op{display:flex;align-items:center;font-size:18px;color:var(--ink3)}
 .two{display:grid;gap:12px;grid-template-columns:1fr 1fr}
 @media (max-width:1100px){.two{grid-template-columns:1fr}}
+/* インサイド（2026-12-22）：コール → 接続 → 話の中身 → アポ を1本の流れで見せる */
+.ispane{display:none}.ispane.on{display:block}
+.isf{display:grid;gap:12px;grid-template-columns:1.2fr .8fr 1.7fr 1.1fr;margin-bottom:18px}
+.isf[hidden]{display:none}
+.isb{display:grid;grid-template-columns:104px 1fr 92px;gap:10px;align-items:center;font-size:12px;margin:5px 0}
+.isb .t{height:8px;border-radius:4px;background:var(--soft);overflow:hidden}.isb .t i{display:block;height:100%;border-radius:4px;background:#1d9e75}
+.isb .n{text-align:right;white-space:nowrap}.isb .n small{color:var(--ink3)}
+.isb.wide{grid-template-columns:minmax(120px,38%) 1fr 92px}
+.is-more{margin:0 0 18px;font-size:13px}.is-more summary{cursor:pointer;color:var(--ink2);padding:4px 0}.is-more[open] summary{margin-bottom:8px}
+#caPeople tbody tr,#isPace tbody tr{cursor:pointer}
+#v-is tr.sel td:first-child{box-shadow:inset 3px 0 0 #1d9e75;font-weight:700}
+@media (max-width:1100px){.isf{grid-template-columns:1fr 1fr}}
+@media (max-width:620px){.isf{grid-template-columns:1fr}}
 </style>
 <body>
 <header class="top"><div class="top-inner">
@@ -331,20 +344,45 @@ tr.grp td{background:#1b2430;color:#fff;font-weight:700;font-size:12px;padding:5
   </div>
 </div>
 
-<!-- ============ インサイド（2026-11-30 架電分析をまとめた） ============ -->
+<!-- ============ インサイド（2026-12-22 重なりをなくして1つにまとめた） ============ -->
 <div class="view" id="v-is">
-  <section><div class="sec-h"><h2>インサイド</h2><span class="sub" id="caSub"></span>
-    <div class="right"><div class="seg-ctrl" id="caQuick"><button data-v="today">今日</button><button data-v="week">今週</button><button data-v="month" class="on">今月</button><button data-v="last">先月</button></div>
+  <!-- 期間と人の選択はここだけ。前は上と下に2組あり、同じ数字が違う期間・違う数え方で何度も出ていた -->
+  <section style="margin-bottom:14px"><div class="sec-h"><h2>インサイド</h2><span class="sub" id="caSub"></span>
+    <div class="right"><select id="isWho" title="表示する人"></select>
+      <div class="seg-ctrl" id="caQuick"><button data-v="today">今日</button><button data-v="week">今週</button><button data-v="month" class="on">今月</button><button data-v="last">先月</button><button data-v="last2" title="先月と今月を月ごとに比べる">先月から</button></div>
       <label class="muted" style="font-size:12px"><input type="date" id="caFrom"> 〜 <input type="date" id="caTo"></label><button class="btn" id="caLoad">集計</button></div></div>
-    <div class="notice" id="caNote">読み込んでいます…</div></section>
-  <div id="caBody" hidden>
-    <section><div class="sec-h"><h2>人別の数</h2><span class="sub">小さい字：接続数はコールのうち、ヒアリング〜日程打診は接続のうちの割合。行を押すと、下の内訳がその人だけになります</span></div>
+    <div class="notice" id="caNote" hidden></div></section>
+  <section class="isf" id="caSum" hidden></section>
+  <div class="subtabs" id="isTabs"><a href="#is" data-t="people">人別</a><a href="#is-talk" data-t="talk">話の中身</a><a href="#is-pace" data-t="pace">ペース</a><a href="#is-days" data-t="days">日ごと・月ごと</a><a href="#is-quality" data-t="quality">アポの質</a></div>
+  <div class="ispane" id="isp-people">
+    <section><div class="sec-h"><h2>人別の数</h2><span class="sub">行を押すと、その人だけの表示になります（もう一度押すと全体）。</span>
+      <div class="right legend"><span><i class="dot m0"></i>低い</span><span><i class="dot m2"></i>高い</span><span class="muted">率はチーム全体と、1時間あたりとアポは目標と比べた色</span></div></div>
       <div class="panel scroll"><table class="bwm" id="caPeople"></table></div></section>
-    <section><div class="two">
-      <div><div class="sec-h"><h2>ヒアリングできた項目</h2><span class="sub" id="caDimSub"></span></div><div class="panel scroll"><table class="bwm" id="caDims"></table></div></div>
-      <div><div class="sec-h"><h2>断り理由</h2><span class="sub">断られた電話に対して（1件に複数つくことがあります）</span></div><div class="panel scroll"><table class="bwm" id="caReasons"></table></div></div>
-    </div></section>
   </div>
+  <div class="ispane" id="isp-talk">
+    <section><div class="two">
+      <div class="panel pad"><div class="sec-h"><h2>聞けたこと</h2><span class="sub" id="caDimSub"></span></div><div id="caDims"></div></div>
+      <div class="panel pad"><div class="sec-h"><h2>断られた理由</h2><span class="sub" id="caReasonSub"></span></div><div id="caReasons"></div></div>
+      <div class="panel pad"><div class="sec-h"><h2>電話の結果</h2><span class="sub">記録した電話の内訳</span></div><div id="caStatus"></div></div>
+      <div class="panel pad"><div class="sec-h"><h2>話した長さ</h2><span class="sub" id="caLenSub"></span></div><div id="caBins"></div><div class="basis" id="caLen"></div></div>
+    </div></section>
+    <details class="is-more"><summary>標準手順の指標 K1〜K6 と分かれ道（基準と目標のみ・今期は未計測）</summary><div class="panel scroll"><table id="isK"></table></div></details>
+  </div>
+  <div class="ispane" id="isp-pace">
+    <section><div class="sec-h"><h2>コールのペース</h2><span class="sub" id="paceSub"></span></div>
+      <div class="kpis" id="paceKpis"></div>
+      <div class="panel scroll" style="margin-top:12px"><table class="bwm" id="isPace"></table></div></section>
+    <details class="is-more"><summary>ペースの数え方</summary><div class="basis" id="paceNote"></div></details>
+  </div>
+  <div class="ispane" id="isp-days">
+    <section><div class="sec-h"><h2>日ごとのコール数</h2><span class="sub" id="heatSub"></span></div><div class="panel pad scroll"><div class="heat" id="isHeat"></div></div></section>
+    <section><div class="sec-h"><h2>月ごと</h2><span class="sub" id="caMonthSub"></span></div><div class="panel scroll" id="caMonthBox"><table class="bwm" id="caMonths"></table></div></section>
+  </div>
+  <div class="ispane" id="isp-quality">
+    <section><div class="sec-h"><h2>アポの記録と SF の商談</h2><span class="sub" id="apoSub"></span></div><div class="kpis" id="isApo"></div></section>
+    <section><div class="sec-h"><h2>アポの質と ICP（直近6か月）</h2><span class="sub" id="icpSub"></span></div><div class="panel scroll"><table id="isQuality"></table></div></section>
+  </div>
+  <details class="is-more" id="caHow" hidden><summary>数え方とデータの出どころ</summary><div class="basis" id="caHowBody"></div></details>
 </div>
 <p class="note" id="footNote" style="max-width:1400px;margin:0 auto;padding:0 20px 30px"></p>
 </main>
@@ -865,7 +903,7 @@ function renderBizSum(){
 }
 
 /* ================= セールス ================= */
-const state={view:'biz',sales:'all',is:'all',bw:Math.max(0,BW.findIndex(b=>AS_OF>=b.start&&AS_OF<=b.end)),dim:'leadSource',period:6,dOrigin:'all',dStage:'all',dStatus:'open',dFlag:'all',dSearch:'',bizTab:'sum',salesTab:'sum',sTotGran:'week',sTotMode:'count',totGran:'week',totMode:'count',conPer:'month',conWeek:Math.max(0,WEEKS.findIndex(w=>w.days.includes(AS_OF)||w.days[0]>AS_OF)),conDay:WORKDAYS.filter(d=>d<=AS_OF).pop()};
+const state={view:'biz',sales:'all',is:'all',bw:Math.max(0,BW.findIndex(b=>AS_OF>=b.start&&AS_OF<=b.end)),isTab:'people',dim:'leadSource',period:6,dOrigin:'all',dStage:'all',dStatus:'open',dFlag:'all',dSearch:'',bizTab:'sum',salesTab:'sum',sTotGran:'week',sTotMode:'count',totGran:'week',totMode:'count',conPer:'month',conWeek:Math.max(0,WEEKS.findIndex(w=>w.days.includes(AS_OF)||w.days[0]>AS_OF)),conDay:WORKDAYS.filter(d=>d<=AS_OF).pop()};
 const salesSc=()=>state.sales==='all'?{t:'salesAll'}:{t:'sales',k:state.sales};
 const scForSales=()=>state.sales==='all'?TEAM:{t:'sales',k:state.sales};
 const DIMS=[
@@ -965,13 +1003,83 @@ function renderSalesSum(){
 }
 
 /* ================= インサイド ================= */
-/* 2026-11-30 福井さん「インサイドと架電分析は重なりがあり、現場で使われていない。コール数・接続数・ヒヤリング・2分以上トーク・ホットリスト化数・日程打診・アポ数を一覧で」
-   → 架電分析（Zoom Phone の発信 × 架電メモ・MOCHICALL の記録。server/mccallana.js）を土台に、7つの数を人別の一覧にまとめた。
-     構造方程式・コールのペース・日次の推移・K指標（未計測）・アポの質は外した（同じ数を別の数え方で何度も出していたため）。
+/* 2026-12-22 福井さん「ダッシュボードのインサイドを情報の重なりをさけて、見やすいものに」
+   → 前は、人別の一覧・架電分析・テレアポ科学モデルの3つが縦に並び、コール数だけで9か所、期間と人の選択も2組あった。
+     しかも上は「記録した電話」、下は「記録＋Zoom からの推定」で数えていて、同じ名前の数字が食い違っていた。
+     数字は記録ベース（/api/mcdash/callana）にそろえ、上に全体の流れを1本、くわしい中身はタブに1回ずつだけ出す。
+     前月のチーム実績との色分けは、前月が Zoom の推定まじりで比べられないため、チーム全体・目標との比較に替えた（前月は「先月から」で月ごとに見る）。
    アポ数だけは SF の「アポ獲得者」つきの新規商談（今月は商談設定日・前月より前は作成日。上の LOG と同じ分け方）。架電メモからは数えない */
 function sfApo(sf,from,to){let n=0;
   deals.forEach(x=>{const d=x.reach['01'];if(x.apo===sf&&d&&d>=M_START&&d>=from&&d<=to)n++;});
   histDeals.forEach(x=>{const d=x.created;if(x.apo===sf&&d&&d<M_START&&d>=from&&d<=to)n++;});return n;}
+/* テレアポ科学モデル v1（kinbot/docs/teleapo-science-model.md）の標準手順の指標。文字起こしの読み取りが未接続なので基準と目標だけ */
+const TSM={  kpis:[['K1','2分超の会話の打診率',.578,.80,'高いほど良い'],['K2','打診の前に相手が「問題ない」と言った割合',.234,.15,'低いほど良い'],['K3','打診の前に課題を決めつける問いをした割合',.432,.20,'低いほど良い'],
+        ['K4','時期の返事に日付を出し直した割合',.52,.90,'高いほど良い'],['K5','最初の返事が「時期」か「受諾」だった割合',.369,null,'高いほど良い'],['K6','アポなしの担当者通話で日付つきの次回を約束した割合',.24,.60,'高いほど良い']],
+  points:[['1','打診したか','2分話したら打診する','打診時の率 − 0.3%','B'],['2','打診の前の掘り方','課題を決めつけて聞かない。「問題ない」の前に打診','「問題ない」でアポ半分','B'],
+          ['3','「時期」の返事への返し','その場で週をずらした日付か2択を出し直す','27.7% − 2%','B'],['3','「要否」の返事への返し','切り口を軽くして1回だけ言い直す','4% − 2%','C'],['4','アポなしの終わり方','決める時期の2〜4週前の週を2択で決めて終える','8.2% − 1%','C']]};
+/* コールのペース：Zoom Phone の通話から、実通話時間とコール間隔を出す。
+   集計の元は server/mcdashpace.js（同じ式。テストで画面の数字とサーバーの計算が一致することを確かめている）。
+   - 実通話時間＝応答があった通話の秒数（呼び出し音は含めない）。平均は応答した通話1本あたり
+   - コール間隔＝前の通話が終わってから次の発信まで。中央値が主役。30分より空いたものは休憩として平均・中央値から外す */
+const paceBreak=()=>(DATA.pace?.breakMin||30)*60;
+const fmtDur=s=>{if(s==null||!isFinite(s))return '—';s=Math.round(s);if(s<60)return `${s}秒`;const m=Math.floor(s/60),r=s%60;if(m<60)return `${m}分${String(r).padStart(2,'0')}秒`;return `${Math.floor(m/60)}時間${String(m%60).padStart(2,'0')}分`;};
+function paceSummary(names,from,to){const o={calls:0,answered:0,talkSec:0,rePress:0,eg:[],sg:[]};
+  names.forEach(n=>Object.entries(DATA.pace?.byOwnerDay?.[n]||{}).forEach(([d,v])=>{if(d<from||d>to)return;o.calls+=v.calls;o.answered+=v.answered;o.talkSec+=v.talkSec;o.rePress+=v.rePress;o.eg.push(...v.endGaps);o.sg.push(...v.startGaps);}));
+  const limit=paceBreak(),work=a=>a.filter(x=>x<=limit),mean=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:null;
+  const median=a=>{if(!a.length)return null;const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2;};
+  const ew=work(o.eg),sw=work(o.sg);
+  return {calls:o.calls,answered:o.answered,talkSec:o.talkSec,rePress:o.rePress,avgTalk:o.answered?o.talkSec/o.answered:null,talkPerCall:o.calls?o.talkSec/o.calls:null,
+    endMedian:median(ew),endMean:mean(ew),startMedian:median(sw),startMean:mean(sw),gaps:ew.length,breaks:o.eg.length-ew.length};}
+const isSel=k=>CA.person===k?'sel':'';
+function renderPace(D,from,to){
+  const zn=who=>IS.filter(p=>who==='all'||p.name===who).map(p=>p.zoom);
+  // 名簿にいない人（営業など）を選んでいるときは、ペースの元データが無いので全体を出す
+  const who=IS.some(p=>p.name===CA.person)?CA.person:'all';
+  $('paceSub').textContent=`${who==='all'?'インサイド全体':who}｜Zoom Phone の通話記録より`;
+  if(!DATA.pace){$('paceKpis').innerHTML='<div class="notice">Zoom Phone の通話を読めなかったため、ペースは出せません。時間をおいて右上の「更新」を押してください。</div>';$('isPace').innerHTML='';$('paceNote').textContent='';return;}
+  const BM=paceBreak()/60,pm=addMonths(M_START,-1),sel=paceSummary(zn(who),from,to);
+  // 前月と比べるのは今月の中を見ているときだけ（先月を見ているときに「前月」を出すと同じ数になる）
+  const pv=from>=M_START?paceSummary(zn(who),pm,pm.slice(0,7)+'-31'):null,j=k=>pv&&pv[k]!=null?`前月 ${fmtDur(pv[k])}`:'';
+  if(from<pm)$('paceSub').textContent+=`｜通話は ${md(pm)} の分からあります`;
+  $('paceKpis').innerHTML=kpi('平均通話時間',fmtDur(sel.avgTalk),`応答した1本あたり　${j('avgTalk')}`)+
+    kpi('コール間隔（中央値）',fmtDur(sel.endMedian),`切ってから次にかけるまで　${j('endMedian')}`)+
+    kpi('発信ペース（中央値）',fmtDur(sel.startMedian),`発信から次の発信まで${sel.startMedian?`　つづけて約 ${fmt1(3600/sel.startMedian)}本/時`:''}`);
+  $('isPace').innerHTML=`<thead><tr><th>担当</th><th class="r">発信（Zoom）</th><th class="r">記録率</th><th class="r">通話成立</th><th class="r">通話時間の合計</th><th class="r">平均通話時間</th><th class="r">コール間隔</th><th class="r">発信ペース</th><th class="r">休憩</th><th class="r">押し直し</th></tr></thead><tbody>`+
+    IS.map(p=>{const x=paceSummary([p.zoom],from,to),a=D?.byPerson?.[p.name];
+      return `<tr data-ca="${esc(p.name)}" class="${isSel(p.name)}"><td>${esc(p.name)}</td><td class="r num">${x.calls.toLocaleString()}</td><td class="r num">${a?caPct(a.calls,a.zoom):'—'}</td><td class="r num">${caPct(x.answered,x.calls)}</td>
+      <td class="r num">${x.talkSec?fmtDur(x.talkSec):'—'}</td><td class="r num"><b>${fmtDur(x.avgTalk)}</b><br><small class="muted">発信あたり ${fmtDur(x.talkPerCall)}</small></td>
+      <td class="r num"><b>${fmtDur(x.endMedian)}</b><br><small class="muted">平均 ${fmtDur(x.endMean)}</small></td><td class="r num">${fmtDur(x.startMedian)}</td><td class="r num">${x.breaks}回</td><td class="r num">${x.rePress}回</td></tr>`;}).join('')+'</tbody>';
+  $('paceNote').innerHTML=`<b>記録率</b>：Zoom Phone の発信のうち、結果を記録した割合。低い人は、ほかのタブのコール数・接続が実際より少なく出ます。<br>
+    <b>通話時間</b>：応答があった通話の秒数（呼び出し音は含めません）。<br>
+    <b>コール間隔</b>：前の通話が終わってから次の発信まで。${BM}分より空いたものは「休憩」に数え、中央値・平均から外します。担当者・日をまたぐ間隔は数えません。応答しなかった発信は、呼び出し音の時間も間隔に入ります。<br>
+    <b>押し直し</b>：同じ番号へ${DATA.pace.rePressSec||20}秒以内に掛け直したもの。間隔には入れません。`;
+}
+function renderIsK(){
+  $('isK').innerHTML=`<thead><tr><th>ID</th><th>指標（標準手順 v1）</th><th class="r">基準（10/1〜11/5）</th><th class="r">目標</th></tr></thead><tbody>`+
+    TSM.kpis.map(k=>`<tr><td><b>${k[0]}</b></td><td>${k[1]} <span class="muted">（${k[4]}）</span></td><td class="r num">${pctS(k[2])}</td><td class="r num">${k[3]==null?'—':pctS(k[3])}</td></tr>`).join('')+
+    `<tr class="total"><td colspan="4">分かれ道（問題の場所）：推奨の動きと、失ったアポの見込み</td></tr>`+
+    TSM.points.map(p=>`<tr><td>${p[0]}</td><td><b>${p[1]}</b>：${p[2]}</td><td class="r">${p[3]}</td><td class="r">根拠 ${p[4]}</td></tr>`).join('')+'</tbody>';
+}
+function renderIsQuality(from,to){
+  // 記録したアポ（架電画面）と SF の商談のずれ。Zoom からの推定で埋めた日は記録ではないので数えない
+  const ps=IS.some(p=>p.name===CA.person)?IS.filter(p=>p.name===CA.person):IS,pm=addMonths(M_START,-1);
+  let rec=0;ps.forEach(p=>Object.entries(REC[p.zoom]||{}).forEach(([d,v])=>{if(d>=from&&d<=to)rec+=lg(v,'apo');}));
+  const sf=ps.reduce((s,p)=>s+sfApo(p.sf,from,to),0);
+  const all=[...deals.filter(d=>d.reach['01']>=M_START&&d.reach['01']>=from&&d.reach['01']<=to),...histDeals.filter(d=>d.created<M_START&&d.created>=from&&d.created<=to)],filled=all.filter(d=>d.apo).length;
+  $('apoSub').textContent=`${ps.length===1?ps[0].name:'インサイド全体'}｜${md(from)}〜${md(to)}`;
+  $('isApo').innerHTML=(from<pm?kpi('記録したアポ','—',`架電画面の記録は ${md(pm)} の分から出せます`):
+    kpi('記録したアポ → SF の商談',`${rec}<small> → </small>${sf}<small> 件</small>`,rec>sf?`${rec-sf}件少ない。商談の作り忘れか、アポ獲得者の入力もれを確かめてください`:'記録したアポより少なくはありません'))+
+    kpi('SF のアポ獲得者の入力率',pctS(filled/all.length),`この期間の新規商談 ${all.length}件のうち ${filled}件に入力あり（営業全員のアポ）`);
+  const base=histDeals.filter(x=>x.created>=addMonths(M_START,-6));
+  $('icpSub').textContent='ICP＝採用人数（目標）6名以上・学生接触50人以上・従業員100名以上・新卒採用あり（IT系・官公庁は除外）。SF に未入力の条件があるものは「情報不足」';
+  const qrow=(name,xs,team)=>{if(!xs.length)return `<tr><td>${esc(name)}</td><td class="r num">0</td><td colspan="7" class="muted">アポ獲得者の入力なし</td></tr>`;
+    const ic={ok:0,ng:0,unknown:0};xs.forEach(x=>ic[icpEval(x)]++);const okx=xs.filter(x=>icpEval(x)==='ok');
+    return `<tr class="${team?'total':isSel(name)}"><td>${esc(name)}</td><td class="r num">${xs.length}</td><td class="r num">${pctS(ic.ok/xs.length)}</td><td class="r num">${ic.ng}</td><td class="r num muted">${ic.unknown}</td>
+      <td class="r num">${pctS(xs.filter(x=>x.reached('02')).length/xs.length)}</td><td class="r num">${okx.length?pctS(okx.filter(x=>x.reached('02')).length/okx.length):'—'}</td><td class="r num">${xs.filter(x=>x.won).length}</td><td class="r num">${pctS(xs.filter(x=>x.won).length/xs.length)}</td></tr>`;};
+  $('isQuality').innerHTML=`<thead><tr><th>アポ獲得者</th><th class="r">アポ数</th><th class="r">ICP適合率</th><th class="r">ICP外</th><th class="r">情報不足</th><th class="r">案件化率（02+）</th><th class="r">うちICP適合の案件化率</th><th class="r">受注</th><th class="r">受注率</th></tr></thead><tbody>`+
+    qrow('チーム全体',base.filter(x=>IS.some(p=>p.sf===x.apo)),1)+IS.map(p=>qrow(p.name,base.filter(x=>x.apo===p.sf))).join('')+
+    qrow('（参考）セールス3名の全アポ',base,0)+'</tbody>';
+}
 
 /* ================= 設定・切替 ================= */
 function renderSettings(){
@@ -995,11 +1103,12 @@ const isoDay=d=>d.toISOString().slice(0,10);
 function caQuickRange(v){const t=new Date(AS_OF+'T00:00:00Z');
   if(v==='today')return [AS_OF,AS_OF];
   if(v==='week'){const m=new Date(t);m.setUTCDate(t.getUTCDate()-(t.getUTCDay()+6)%7);return [isoDay(m),AS_OF];}
+  if(v==='last2')return [addMonths(M_START,-1),AS_OF];
   if(v==='last'){const e=new Date(M_START+'T00:00:00Z');e.setUTCDate(0);return [addMonths(M_START,-1),isoDay(e)];}
   return [M_START,AS_OF];}
 async function loadCall(refresh){
   // 読んでいる間に期間を変えたら、読み終わってからもう一度読む（古い期間の数が新しい期間の見出しで出ないように）
-  if(CA.loading){CA.again=true;return;}CA.loading=true;CA.again=false;CA.err='';$('caBody').hidden=true;$('caNote').textContent='読み込んでいます（Zoom Phone の発信・SF の架電メモ・MOCHICALL の記録）… 期間が長いと1分ほどかかることがあります。';
+  if(CA.loading){CA.again=true;return;}CA.loading=true;CA.again=false;CA.err='';CA.data=null;if(state.view==='is')renderIs();
   try{
     const q=new URLSearchParams({from:$('caFrom').value||M_START,to:$('caTo').value||AS_OF});if(refresh)q.set('refresh','1');
     const r=await fetch('/api/mcdash/callana?'+q,{credentials:'include'});const j=await r.json().catch(()=>({}));
@@ -1012,40 +1121,115 @@ async function loadCall(refresh){
   }catch(e){CA.err=e.message;CA.data=null;}
   CA.loading=false;if(CA.again){CA.again=false;return loadCall();}renderIs();
 }
-const CA_KEYS=['calls','zoom','ok','matched','reached','rHear','r2min','rHot','rSched','rSchedCall','refusals'];
-function caSum(list){const o={dims:{},reasons:{}};CA_KEYS.forEach(k=>o[k]=0);
-  list.forEach(a=>{CA_KEYS.forEach(k=>o[k]+=a[k]||0);['dims','reasons'].forEach(g=>Object.entries(a[g]||{}).forEach(([k,n])=>o[g][k]=(o[g][k]||0)+n));});return o;}
+// 下の架電分析の表（2026-12-15 戻した）でも合計するので、深い・長さ別・状態・出どころ・長さの区切りも足し合わせる
+// sfFill・sfLeads＝SF を埋めた項目・会社、rRebut・rRefCall・rRebJudged＝通話で判定した切り返し・断られた・判定できた数（2026-12-15 福井さん）
+const CA_KEYS=['calls','zoom','ok','min2All','matched','reached','reachedZoom','rHear','rDeep','r2min','rHot','rSched','rSchedCall','r2Hear','r2Sched','rU2','rU2Hear','rU2Sched','rHearSched','talkSec','refusals','sfFill','sfLeads','rRebut','rRefCall','rRebJudged'];
+function caSum(list){const o={dims:{},reasons:{},status:{},src:{},durBins:[0,0,0,0,0]};CA_KEYS.forEach(k=>o[k]=0);
+  list.forEach(a=>{CA_KEYS.forEach(k=>o[k]+=a[k]||0);['dims','reasons','status','src'].forEach(g=>Object.entries(a[g]||{}).forEach(([k,n])=>o[g][k]=(o[g][k]||0)+n));(a.durBins||[]).forEach((n,i)=>o.durBins[i]+=n||0);});return o;}
+/* 横棒の一覧：[名前, 件数]… と、割合の分母 */
+const isBars=(list,base,wide)=>list.length?list.map(([k,n])=>`<div class="isb ${wide?'wide':''}"><span>${esc(k)}</span><span class="t"><i style="width:${base?Math.min(100,n/base*100):0}%"></i></span><span class="n num"><b>${caPct(n,base)}</b> <small>${n.toLocaleString()}件</small></span></div>`).join(''):'<div class="muted">まだありません</div>';
+const hrs=h=>String(Math.round(h*10)/10);
+const byN=o=>Object.entries(o||{}).sort((x,y)=>y[1]-x[1]);
+/* シフトから出す計画。シフト表は今月の分だけなので、先月を含む期間では出さない */
+function isPlan(ps,from,to){if(from<M_START)return null;const h=ps.reduce((s,p)=>s+hoursBetween(p,from,to<AS_OF?to:AS_OF),0);return h?{h,call:h*S.callsPerHour,apo:h/S.apoHours}:null;}
+/* 上の流れ：選んだ人（または全体）の数はここだけに出す */
+function renderIsSum(r){const a=r.a,R=a.reached,p=r.plan,j=x=>{const [c,l]=judge(x);return pill(c,l);};
+  $('caSum').innerHTML=
+    kpi('コール数',`${a.calls.toLocaleString()}<small>${p?` / 計画 ${Math.round(p.call).toLocaleString()}`:' 件'}</small>`,p?`${j(a.calls/p.call)} 1時間あたり ${fmt1(a.calls/p.h)}件（目標 ${S.callsPerHour}）・シフト ${hrs(p.h)}時間`:'記録した電話の数',p?bar(a.calls,0,p.call,1):'')+
+    kpi('接続数（担当者と話せた）',`${R.toLocaleString()}<small> 件</small>`,`コールの <b>${caPct(R,a.calls)}</b>`)+
+    `<div class="panel kpi"><div class="lbl">話せた電話でできたこと（接続数に対して）</div>${isBars([['ヒアリング',a.rHear],['2分以上トーク',a.r2min],['ホットリスト化',a.rHot],['日程打診',a.rSched]],R)}</div>`+
+    (r.apo==null?kpi('アポ数','—','インサイドの名簿にいない人は数えていません'):
+      kpi('アポ数（SF）',`${r.apo}<small>${p?` / 計画 ${fmt1(p.apo)}`:' 件'}</small>`,`${p?j(r.apo/p.apo)+' ':''}接続の <b>${caPct(r.apo,R)}</b>${p?`・シフト${S.apoHours}時間に1件が目標`:''}`,p?bar(r.apo,0,p.apo,1):''));
+}
+/* アポを増やすのにいちばん効くところ：1時間あたりは目標、率はチーム全体に届いたら、アポが何件増えるか */
+// 記録が少ない人（記録率が半分未満・接続10件未満）は、アポだけ全部数えて率が跳ね上がり「+59件」のような見込みになるので出さない
+const isLowRec=a=>a.zoom>=20&&a.calls/a.zoom<0.5;
+function isWeak(r,T){const a=r.a;if(!a.calls||r.apo==null||isLowRec(a)||a.reached<10)return null;
+  const x={c:a.calls,k:a.reached/a.calls,v:a.reached?r.apo/a.reached:0},E=y=>y.c*y.k*y.v,e=E(x);
+  const c=[['接続率',{...x,k:T.k}],['接続からアポ',{...x,v:T.v}]];if(r.plan)c.push(['コールの量',{...x,c:r.plan.call}]);
+  const top=c.map(([l,y])=>({l,g:E(y)-e})).sort((p,q)=>q.g-p.g)[0];return top.g>=0.5?top:null;}
+function renderIsPeople(rows,others,team){
+  const t=team.a,T={k:t.calls?t.reached/t.calls:0,v:t.reached?team.apo/t.reached:0};
+  // 件数が少ない人の率は1件で大きく動くので、分母が10件に満たないときは色を付けない
+  const cell=(n,b,tn,tb,o)=>{const q=!o&&b>=10&&tb&&tn?(n/b)/(tn/tb):null;return `<td class="cell ${q==null?'':q<0.8?'m0':q>=1.2?'m2':''}"><b>${(n||0).toLocaleString()}</b><small>${caPct(n,b)}</small></td>`;};
+  const goal=q=>q==null?'':q<0.8?'m0':q>=1?'m2':'';
+  const tr=r=>{const a=r.a,R=a.reached,p=r.plan,w=isWeak(r,T),low=isLowRec(a);
+    return `<tr data-ca="${esc(r.key)}" class="${isSel(r.key)}" ${r.other?'style="color:var(--ink3)"':''}><td>${esc(r.name)}${r.other?' <small>（インサイド以外）</small>':''}${low?`<br><small style="color:var(--bad)">記録率 ${caPct(a.calls,a.zoom)}</small>`:''}</td>
+      <td class="cell"><b>${a.calls.toLocaleString()}</b></td><td class="cell ${p?goal(a.calls/p.call):''}">${p?`<b>${fmt1(a.calls/p.h)}</b><small>シフト ${hrs(p.h)}h</small>`:'—'}</td>
+      ${cell(R,a.calls,t.reached,t.calls,r.other)}${cell(a.rHear,R,t.rHear,t.reached,r.other)}${cell(a.r2min,R,t.r2min,t.reached,r.other)}${cell(a.rHot,R,t.rHot,t.reached,r.other)}${cell(a.rSched,R,t.rSched,t.reached,r.other)}
+      <td class="cell ${p&&r.apo!=null?goal(r.apo/p.apo):''}">${r.apo==null?'—':`<b>${r.apo}</b>${p?`<small>計画 ${fmt1(p.apo)}</small>`:''}`}</td>
+      <td class="cell">${a.rRefCall?`<b>${a.rRebut||0}</b><small>断られた ${a.rRefCall}件中</small>`:'—'}</td><td class="cell"><b>${(a.sfFill||0).toLocaleString()}</b>${a.sfLeads?`<small>${a.sfLeads.toLocaleString()}社</small>`:''}</td>
+      <td>${w?`${w.l} <span class="muted">アポ +${fmt1(w.g)}件</span>`:`<span class="muted">${low&&!r.other?'記録が少なく出せません':'—'}</span>`}</td></tr>`;};
+  $('caPeople').innerHTML=`<thead><tr><th>担当</th><th class="c">コール数</th><th class="c">1時間あたり</th><th class="c">接続</th><th class="c">ヒアリング</th><th class="c">2分以上</th><th class="c">ホットリスト化</th><th class="c">日程打診</th><th class="c">アポ</th><th class="c">切り返し</th><th class="c">SFを埋めた</th><th title="1時間あたりの目標・チーム全体の率に届いたら、アポが何件増えるか">直すといちばん効くところ</th></tr></thead><tbody>`+[...rows,...others].map(tr).join('')+'</tbody>';
+}
+function renderIsTalk(a){const R=a.reached,RZ=a.reachedZoom||0;
+  $('caDimSub').textContent=`話せた ${R}件のうち。3項目以上聞けたのは ${a.rDeep}件（${caPct(a.rDeep,R)}）`;$('caDims').innerHTML=isBars(byN(a.dims),R,1);
+  $('caReasonSub').textContent=`断られた ${a.refusals}件のうち（1件に複数つくことがあります）`;$('caReasons').innerHTML=isBars(byN(a.reasons),a.refusals,1);
+  $('caStatus').innerHTML=isBars(byN(a.status),a.calls,1);
+  $('caLenSub').textContent=`Zoom と結び付いた ${RZ}件。平均 ${fmtDur(RZ?a.talkSec/RZ:null)}`;
+  $('caBins').innerHTML=RZ?isBars(['〜1分','1〜2分','2〜3分','3〜5分','5分〜'].map((l,i)=>[l,a.durBins[i]||0]),RZ,1):'<div class="muted">まだありません</div>';
+  $('caLen').innerHTML=`<b>2分以上話せると</b>：ヒアリング ${caPct(a.r2Hear,a.r2min)}・日程打診 ${caPct(a.r2Sched,a.r2min)}<br><b>2分未満だと</b>：ヒアリング ${caPct(a.rU2Hear,a.rU2)}・日程打診 ${caPct(a.rU2Sched,a.rU2)}<br><span class="muted">日程打診 ${a.rSched}件のうち、ヒアリングしたうえでの打診は ${a.rHearSched}件</span>`;
+  renderIsK();
+}
+function renderIsDays(D,name){
+  // 日ごと：上のコール数と同じ数え方（サーバーの byPersonDay）。今月を見ているときは、残りの日のシフトの計画も出す
+  const by=D.byPersonDay,el=$('isHeat');
+  if(!by){el.style.gridTemplateColumns='1fr';el.innerHTML='<div class="muted">日ごとの数を集計し直しています。「集計」を押すと出ます。</div>';}
+  else{
+    const end=D.from===M_START&&D.to===AS_OF?M_END:D.to,had=new Set(IS.flatMap(p=>Object.keys(by[p.name]||{})));let days=[];
+    for(let d=toD(D.from);toS(d)<=end;d.setDate(d.getDate()+1)){const s=toS(d);if(isWd(s)||had.has(s))days.push(s);}
+    const cut=days.length>28;if(cut)days=days.slice(-28);
+    $('heatSub').textContent=(D.from>=M_START?'色はシフトの計画との比較（赤 0件・黄 計画未満・緑 計画以上）。斜線はこれからの日の計画':'色が付くのは、シフトの計画がある今月の日だけ')+(cut?'｜新しい28日分':'');
+    el.style.gridTemplateColumns=`110px repeat(${days.length},minmax(34px,${days.length<8?'80px':'1fr'}))`;
+    let h='<div></div>'+days.map(s=>`<div class="hh" style="${s===AS_OF?'color:var(--ink);font-weight:700':''}">${md(s)}<br>${dow(s)}</div>`).join('');
+    IS.forEach(p=>{h+=`<div class="hl" style="${CA.person===p.name?'font-weight:700;color:#0d5b47':''}">${esc(p.name)}</div>`;
+      days.forEach(s=>{const v=by[p.name]?.[s]||0,sh=s>=M_START?shiftH(p,s):0,g=sh*S.callsPerHour;
+        if(s>AS_OF)h+=`<div class="hc hf" title="${md(s)} シフト ${sh}時間">${sh?Math.round(g):'休'}</div>`;
+        else if(!sh)h+=`<div class="hc" style="background:var(--soft);color:var(--ink3)" title="${md(s)} ${v}件${s>=M_START?'（シフトなし）':''}">${v||(s>=M_START?'休':0)}</div>`;
+        else h+=`<div class="hc ${!v?'h0':v<g?'h1':v<g*1.5?'h2':'h3'}" title="${md(s)} ${v}件／計画 ${Math.round(g)}件（シフト ${sh}時間）">${v}</div>`;});});
+    el.innerHTML=h;}
+  // 月ごと：1か月だけだと上の流れと同じ数になるので、2か月以上のときだけ出す
+  const ps=CA.person==='all'?IS:IS.filter(p=>p.name===CA.person),months={};
+  (CA.person==='all'?IS.map(p=>p.name):[CA.person]).forEach(n=>Object.entries((D.byPersonMonth||{})[n]||{}).forEach(([m,v])=>(months[m]=months[m]||[]).push(v)));
+  const mk=Object.keys(months).sort(),many=D.from.slice(0,7)!==D.to.slice(0,7);
+  $('caMonthBox').hidden=!many;$('caMonthSub').textContent=many?name:'上の「先月から」を押すと、先月と今月を並べて比べられます';
+  const c=(n,b)=>`<td class="cell"><b>${(n||0).toLocaleString()}</b><small>${caPct(n,b)}</small></td>`;
+  $('caMonths').innerHTML=!many?'':`<thead><tr><th>月</th><th class="c">コール数</th><th class="c">接続</th><th class="c">ヒアリング</th><th class="c">2分以上</th><th class="c">ホットリスト化</th><th class="c">日程打診</th><th class="c">アポ</th><th class="c">記録率</th></tr></thead><tbody>`+
+    (mk.map(m=>{const a=caSum(months[m]),R=a.reached,f=m+'-01'>D.from?m+'-01':D.from,t=m+'-31'<D.to?m+'-31':D.to;
+      return `<tr><td>${esc(m)}</td><td class="cell"><b>${a.calls.toLocaleString()}</b></td>${c(R,a.calls)}${c(a.rHear,R)}${c(a.r2min,R)}${c(a.rHot,R)}${c(a.rSched,R)}<td class="cell"><b>${ps.length?ps.reduce((s,p)=>s+sfApo(p.sf,f,t),0):'—'}</b></td><td class="cell">${caPct(a.calls,a.zoom)}</td></tr>`;}).join('')||'<tr><td colspan="9" class="muted">まだありません</td></tr>')+'</tbody>';
+}
 function renderIs(){
+  const tab=state.isTab;
+  document.querySelectorAll('.ispane').forEach(p=>p.classList.toggle('on',p.id==='isp-'+tab));
+  document.querySelectorAll('#isTabs a').forEach(a=>a.classList.toggle('on',a.dataset.t===tab));
   if(!$('caFrom').value){const [f,t]=caQuickRange(CA.quick);$('caFrom').value=f;$('caTo').value=t;}
-  const D=CA.data;
-  if(!D){$('caBody').hidden=true;$('caSub').textContent='';$('caNote').innerHTML=CA.err?`<b>インサイドの数を読めませんでした</b>：${esc(CA.err)}<br><span class="muted">時間をおいて「集計」を押してください。</span>`:'読み込んでいます…';if(!CA.err&&!CA.loading)loadCall();return;}
-  $('caBody').hidden=false;
-  const byP=D.byPerson||{},isNames=new Set(IS.map(p=>p.name));
+  const D=CA.data,from=D?D.from:$('caFrom').value,to=D?D.to:$('caTo').value||AS_OF;
+  const byP=D?.byPerson||{},isNames=new Set(IS.map(p=>p.name));
   // インサイドの名簿の人を先に（記録が0の人も行を出す）。名簿にいない人（セールス・管理者など）は参考として下に
-  const rows=IS.map(p=>({key:p.name,name:p.name,a:byP[p.name]||caSum([]),apo:sfApo(p.sf,D.from,D.to)}));
-  const team={key:'all',name:'インサイド合計',a:caSum(rows.map(r=>r.a)),apo:rows.reduce((s,r)=>s+r.apo,0),total:1};
-  const others=Object.entries(byP).filter(([k,a])=>!isNames.has(k)&&a.calls).sort((x,y)=>y[1].calls-x[1].calls).map(([k,a])=>({key:k,name:k,a,apo:null,other:1}));
-  if(CA.person!=='all'&&!byP[CA.person]&&!isNames.has(CA.person))CA.person='all';
-  const ng=Object.entries(D.sources||{}).filter(([,v])=>v.status!=='ok');
-  const low=rows.filter(r=>r.a.zoom>=20&&r.a.calls/r.a.zoom<0.5);
-  $('caSub').textContent=`${md(D.from)}〜${md(D.to)}`;
-  $('caNote').innerHTML=(ng.length?`<b style="color:var(--bad)">読めていないデータがあります</b>：${ng.map(([k,v])=>esc(k)+'：'+esc(v.note||'')).join('／')}<br>`:'')+
-    `<b>数え方</b>：コール数＝MOCHICALL・Bales に記録したコール（割合はすべてこの数で割る。下の小さな数字は Zoom Phone の発信数と記録率＝記録÷発信）。接続数＝担当者と話せた電話（MOCHICALL の「担当者と話せた」、Bales のメモなら断り・前向き・採用の中身が書かれたもの）。ヒアリング＝採用の中身を1つ以上聞けた。2分以上トーク＝担当者と話せた電話のうち Zoom の通話が2分以上（Zoom と結び付かない記録は長さが分からず数えない）。ホットリスト化＝担当者と話せて、検討時期と採用ニーズを聞けた。日程打診＝架電者が商談の日程を持ちかけた（取れたかは問わない。かけ直しの時間を聞いただけは含めない）。MOCHICALL は通話の文字起こしを AI が読んで判定し、下の小さな数字は判定できた割合（残りはメモの言葉で数えています）。アポ数＝SF の「アポ獲得者」つきの新規商談。`+
-    (low.length?`<br><b>記録率が半分に届かない人</b>：${low.map(r=>`${esc(r.name)}（${caPct(r.a.calls,r.a.zoom)}）`).join('、')}。記録の無い発信は数えていないので、コール数・接続数などは実際にかけた数より少なく出ています（割合は記録した分どうしで出しています）。`:'')+
-    `<details style="margin-top:4px"><summary class="muted">データの出どころ</summary>${Object.entries(D.sources||{}).filter(([,v])=>v.status==='ok').map(([k,v])=>esc(k)+'：'+esc(v.note||'')).join('<br>')}<br>${(D.notes||[]).map(esc).join('<br>')}<br><span class="muted">集計 ${esc(String(D.cachedAt||D.builtAt).slice(0,16).replace('T',' '))}（10分ためています）</span></details>`;
-  const cell=(n,b)=>`<td class="r num"><b>${(n||0).toLocaleString()}</b>${b!=null?`<small class="muted"> ${caPct(n,b)}</small>`:''}</td>`;
-  const tr=r=>{const a=r.a,R=a.reached;
-    return `<tr class="${r.total?'total':''}" data-ca="${esc(r.key)}" style="cursor:pointer${CA.person===r.key&&!r.total?';background:#f2f6ff':''}${r.other?';color:var(--ink3)':''}"><td>${esc(r.name)}${r.other?' <small class="muted">（インサイド以外）</small>':''}</td>
-      <td class="r num"><b>${(a.calls||0).toLocaleString()}</b>${a.zoom?`<br><small class="muted">Zoom ${a.zoom.toLocaleString()}・記録率 ${caPct(a.calls,a.zoom)}</small>`:''}</td>${cell(R,a.calls)}${cell(a.rHear,R)}${cell(a.r2min,R)}${cell(a.rHot,R)}${cell(a.rSched,R).replace('</td>',R?`<br><small class="muted">通話で判定 ${caPct(a.rSchedCall||0,R)}</small></td>`:'</td>')}<td class="r num"><b>${r.apo==null?'—':r.apo}</b></td></tr>`;};
-  $('caPeople').innerHTML=`<thead><tr><th>担当</th><th class="r">コール数</th><th class="r">接続数</th><th class="r">ヒアリング</th><th class="r">2分以上トーク</th><th class="r">ホットリスト化</th><th class="r">日程打診</th><th class="r">アポ数</th></tr></thead><tbody>`+
-    [team,...rows,...others].map(tr).join('')+'</tbody>';
-  // 内訳（ヒアリングできた項目・断り理由）：行を押した人。合計の行ならインサイドの名簿の人の合計
-  const a=CA.person==='all'?team.a:(byP[CA.person]||caSum([])),R=a.reached;
-  $('caDimSub').textContent=`${CA.person==='all'?'インサイド合計':CA.person}｜担当者と話せた ${R}件に対して`;
-  const dims=Object.entries(a.dims||{}).sort((x,y)=>y[1]-x[1]);
-  $('caDims').innerHTML='<thead><tr><th>項目</th><th class="r">件数</th><th class="r">取得率</th></tr></thead><tbody>'+(dims.map(([k,n])=>`<tr><td>${esc(k)}</td><td class="r num">${n}</td><td class="r num">${caPct(n,R)}</td></tr>`).join('')||'<tr><td colspan="3" class="muted">まだありません</td></tr>')+'</tbody>';
-  const rs=Object.entries(a.reasons||{}).sort((x,y)=>y[1]-x[1]);
-  $('caReasons').innerHTML='<thead><tr><th>理由</th><th class="r">件数</th><th class="r">割合</th></tr></thead><tbody>'+(rs.map(([k,n])=>`<tr><td>${esc(k)}</td><td class="r num">${n}</td><td class="r num">${caPct(n,a.refusals)}</td></tr>`).join('')||'<tr><td colspan="3" class="muted">まだありません</td></tr>')+'</tbody>';
+  const rows=IS.map(p=>({key:p.name,name:p.name,a:byP[p.name]?caSum([byP[p.name]]):caSum([]),apo:sfApo(p.sf,from,to),plan:isPlan([p],from,to)}));
+  const team={key:'all',name:'インサイド全体',a:caSum(rows.map(r=>r.a)),apo:rows.reduce((s,r)=>s+r.apo,0),plan:isPlan(IS,from,to)};
+  const others=Object.entries(byP).filter(([k,a])=>!isNames.has(k)&&a.calls).sort((x,y)=>y[1].calls-x[1].calls).map(([k,a])=>({key:k,name:k,a:caSum([a]),apo:null,plan:null,other:1}));
+  if(D&&CA.person!=='all'&&![...rows,...others].some(r=>r.key===CA.person))CA.person='all';
+  const cur=[...rows,...others].find(r=>r.key===CA.person)||team;
+  $('isWho').innerHTML=`<option value="all">インサイド全体</option>`+[...rows,...others].map(r=>`<option value="${esc(r.key)}">${esc(r.name)}</option>`).join('');$('isWho').value=cur.key;
+  $('caSub').textContent=`${cur.name}｜${md(from)}〜${md(to)}`;
+  // ペースとアポの質は手元のデータだけで描けるので、記録の集計を待たずに出す
+  if(tab==='pace')renderPace(D,from,to);
+  if(tab==='quality')renderIsQuality(from,to);
+  const need=tab!=='pace'&&tab!=='quality';
+  $('caSum').hidden=$('caHow').hidden=!D;if(need)$('isp-'+tab).classList.toggle('on',!!D);
+  const note=(html)=>{$('caNote').hidden=!html;$('caNote').innerHTML=html||'';};
+  if(!D){note(CA.err?`<b>インサイドの数を読めませんでした</b>：${esc(CA.err)}<br><span class="muted">時間をおいて「集計」を押してください。</span>`:'読み込んでいます（Zoom Phone の発信・SF の架電メモ・MOCHICALL の記録）… 期間が長いと1分ほどかかることがあります。');
+    if(!CA.err&&!CA.loading)loadCall();return;}
+  // 上に出すのは、数字の見方が変わる注意だけ。数え方の説明は下に折りたたむ
+  const src=Object.entries(D.sources||{}),ng=src.filter(([,v])=>v.status!=='ok'),low=rows.filter(r=>isLowRec(r.a));
+  note([ng.length?`<b style="color:var(--bad)">読めていないデータがあります</b>：${ng.map(([k,v])=>esc(k)+'：'+esc(v.note||'')).join('／')}`:'',
+    low.length?`<b>記録率が半分に届かない人</b>：${low.map(r=>`${esc(r.name)}（${caPct(r.a.calls,r.a.zoom)}）`).join('、')}。コール数・接続などが、実際にかけた数より少なく出ています。`:''].filter(Boolean).join('<br>'));
+  renderIsSum(cur);
+  if(tab==='people')renderIsPeople(rows,others,team);else if(tab==='talk')renderIsTalk(cur.a);else if(tab==='days')renderIsDays(D,cur.name);
+  $('caHowBody').innerHTML=`<b>計画</b>：シフトの時間 × 1時間あたり ${S.callsPerHour}件、アポはシフト${S.apoHours}時間に1件（右上の「計画設定」で変えられます）。シフト表は今月の分だけなので、先月を含む期間では出しません。<br><b>アポ数</b>：SF の「アポ獲得者」が入った新規商談。<br>`+
+    `<b>日程打診</b>：話せた電話の ${caPct(cur.a.rSchedCall,cur.a.reached)} は通話の文字起こしを AI が読んで判定し、残りはメモの言葉で数えています。<br>`+
+    `${(D.notes||[]).map(esc).join('<br>')}<br><b>データの出どころ</b><br>${src.map(([k,v])=>esc(k)+'：'+esc(v.note||'')).join('<br>')}<br><span class="muted">集計 ${esc(new Date(D.cachedAt||D.builtAt).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}))}（10分ためています）</span>`;
 }
 function renderPersonSel(){
   const sel=$('personSel');
@@ -1058,7 +1242,7 @@ function render(){
   renderPersonSel();
   if(state.view==='biz')renderBiz();else if(state.view==='sales')renderSales();else renderIs();
 }
-function fromHash(){const h=location.hash.slice(1);let m=h.match(/^biz-(total|contrib|quality|model)$/);if(m){state.view='biz';state.bizTab=m[1];return;}m=h.match(/^sales-(total|contrib|ana)$/);if(m){state.view='sales';state.salesTab=m[1];return;}state.view=h==='call'?'is':['biz','sales','is'].includes(h)?h:'biz';if(state.view==='biz')state.bizTab='sum';if(state.view==='sales')state.salesTab='sum';}
+function fromHash(){const h=location.hash.slice(1);let m=h.match(/^biz-(total|contrib|quality|model)$/);if(m){state.view='biz';state.bizTab=m[1];return;}m=h.match(/^sales-(total|contrib|ana)$/);if(m){state.view='sales';state.salesTab=m[1];return;}m=h.match(/^is-(talk|pace|days|quality)$/);if(m){state.view='is';state.isTab=m[1];return;}state.view=h==='call'?'is':['biz','sales','is'].includes(h)?h:'biz';if(state.view==='biz')state.bizTab='sum';if(state.view==='sales')state.salesTab='sum';if(state.view==='is')state.isTab='people';}
 
 $('brandSub').textContent=`${AY}年${AM}月／データ基準日 ${md(AS_OF)}（${dow(AS_OF)}）`;
 {const t=DATA.fetchedAt?new Date(DATA.fetchedAt):null;$('fetchedAt').textContent=t?`取得 ${t.getMonth()+1}/${t.getDate()} ${String(t.getHours()).padStart(2,'0')}:${String(t.getMinutes()).padStart(2,'0')}`:'';}
@@ -1079,7 +1263,7 @@ $('personSel').onchange=e=>{state[state.view]=e.target.value;render();};
 $('caLoad').onclick=()=>{CA.quick='';[...$('caQuick').children].forEach(x=>x.classList.remove('on'));loadCall(true);};
 $('caQuick').onclick=e=>{const b=e.target.closest('button');if(!b)return;CA.quick=b.dataset.v;[...e.currentTarget.children].forEach(x=>x.classList.toggle('on',x===b));const [f,t]=caQuickRange(CA.quick);$('caFrom').value=f;$('caTo').value=t;loadCall();};
 ['caFrom','caTo'].forEach(id=>$(id).onchange=()=>{CA.quick='';[...$('caQuick').children].forEach(x=>x.classList.remove('on'));});
-$('caPeople').onclick=e=>{const tr=e.target.closest('tr[data-ca]');if(!tr)return;CA.person=CA.person===tr.dataset.ca?'all':tr.dataset.ca;renderIs();};
+$('v-is').onclick=e=>{const tr=e.target.closest('tr[data-ca]');if(!tr)return;CA.person=CA.person===tr.dataset.ca?'all':tr.dataset.ca;renderIs();};
 document.body.addEventListener('click',e=>{
   const tr=e.target.closest('tr[data-sc]');if(tr){const [t,k]=tr.dataset.sc.split('|');if(t==='sales'){state.sales=k;location.hash='sales';render();}else{const p=IS.find(x=>x.sf===k);CA.person=p?p.name:'all';location.hash='is';render();}return;}
   const st=e.target.closest('a[data-stay]');if(st){state.dFlag='stay';state.dStatus='open';$('dFlag').value='stay';$('dStatus').value='open';setTimeout(()=>$('dealTable').scrollIntoView({behavior:'smooth'}),50);}
@@ -1092,6 +1276,7 @@ segOn('totGran','totGran',renderBizTotal);segOn('totMode','totMode',renderBizTot
 segOn('sTotGran','sTotGran',renderSalesTotal);segOn('sTotMode','sTotMode',renderSalesTotal);segOn('sConPer','conPer',renderSalesContrib);
 $('sConSel').onchange=e=>{if(state.conPer==='week')state.conWeek=+e.target.value;else state.conDay=e.target.value;renderSalesContrib();};
 $('conSel').onchange=e=>{if(state.conPer==='week')state.conWeek=+e.target.value;else state.conDay=e.target.value;renderBizContrib();};
+$('isWho').onchange=e=>{CA.person=e.target.value;renderIs();};
 $('dOrigin').onclick=e=>{const b=e.target.closest('button');if(!b)return;state.dOrigin=b.dataset.v;[...e.currentTarget.children].forEach(x=>x.classList.toggle('on',x===b));renderDeals();};
 ['dStage','dStatus','dFlag'].forEach(id=>$(id).onchange=e=>{state[id]=e.target.value;renderDeals();});
 $('dSearch').oninput=e=>{state.dSearch=e.target.value.trim();renderDeals();};

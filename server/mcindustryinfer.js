@@ -29,14 +29,39 @@ async function ensureTable() {
 const job = { running: false, mode: "", owner: "", startedAt: null, startJpy: 0, maxJpy: 0, reserveJpy: 0, stopReq: false, stopReason: "", processed: 0 };
 
 const OPP_ACCOUNTS = "Id IN (SELECT AccountId FROM Opportunity)";
-// 対象を表に入れる。eval は業種の入っている取引先から n 件を無作為に、run は業種が空の取引先を全部（入っているものは入れ直さない）
-async function seed(mode, owner, opts, { n = 300, reset = false } = {}) {
-  if (reset) await P().query(`DELETE FROM mc_industry_infer WHERE mode = $1`, [mode]);   // 消すのは自分の表の、この mode の行だけ
+
+// 見立てに使う業種の選択肢を、SF の取引先で人が実際によく付けている値に絞る（2026-12-14 福井さん：eval の完全一致が 0% だったため）
+//   なぜ：SF の選択肢には日本標準産業分類の名前（情報サービス業など）と大まかな分類（ソフトウエア・情報処理など）が混ざっている。
+//     人が付けているのはほとんど大まかな分類なのに、AI は「○○業」を優先して選ぶので、意味は合っていても値が一致しなかった。
+//   残すのは、日本語の値で、業種の入った取引先のうち 0.8% 以上で使われているもの（人材サービス（派遣）が 0.9% なので、それが残る線）。英語の値（Computer Software など）は別の取り込み由来なので外す。
+//   「メーカー （素材…）」と「メーカー（素材…)」のような書き方の揺れは、いちばん多く使われている書き方にまとめる。
+const normInd = (s) => String(s || "").replace(/[\s　]/g, "").replace(/（/g, "(").replace(/）/g, ")");
+async function mainValues(owner, opts) {
   const valid = new Set(opts.map((o) => o.value));
+  const rows = (await sfQueryAll(owner, `SELECT Id, Name, Website, Industry, BillingState FROM Account WHERE Industry != null AND ${OPP_ACCOUNTS}`, 20000))
+    .filter((r) => valid.has(r.Industry) && /[^\x00-\x7f]/.test(r.Industry));
+  const byNorm = new Map();   // 書き方をそろえた値 → { 値ごとの件数 }
+  for (const r of rows) { const k = normInd(r.Industry); const g = byNorm.get(k) || new Map(); g.set(r.Industry, (g.get(r.Industry) || 0) + 1); byNorm.set(k, g); }
+  const alias = new Map(), values = [];
+  for (const g of byNorm.values()) {
+    const sum = [...g.values()].reduce((a, b) => a + b, 0);
+    if (sum < rows.length * 0.008) continue;
+    const rep = [...g].sort((a, b) => b[1] - a[1])[0][0];
+    values.push(rep); for (const v of g.keys()) alias.set(v, rep);
+  }
+  return { values, alias, rows };
+}
+
+// 対象を表に入れる。eval は業種の入っている取引先から n 件を無作為に、run は業種が空の取引先を全部（入っているものは入れ直さない）
+async function seed(mode, owner, main, { n = 300, reset = false } = {}) {
+  if (reset) await P().query(`DELETE FROM mc_industry_infer WHERE mode = $1`, [mode]);   // 消すのは自分の表の、この mode の行だけ
   let rows;
   if (mode === "eval") {
-    const all = (await sfQueryAll(owner, `SELECT Id, Name, Website, Industry, BillingState FROM Account WHERE Industry != null AND ${OPP_ACCOUNTS}`, 20000))
-      .filter((r) => valid.has(r.Industry));   // 英語の値など、選択肢に無い業種は正解にできないので外す
+    // reset なしの start は「続きから」。前に選んだ会社が残っていれば、新しく足さない（足すと件数とお金が頼んだ分より増えるため）
+    const { rows: had } = await P().query(`SELECT count(*)::int AS n FROM mc_industry_infer WHERE mode = 'eval'`);
+    if (had[0].n > 0) return { candidates: had[0].n, added: 0, note: "前の eval の続きから（新しい会社は足していません。やり直すときは reset）" };
+    // 正解にできるのは、絞った選択肢のどれかが付いている会社だけ（ほかの値は見立てが当たりようがないため）。正解は書き方をそろえた値で持つ
+    const all = main.rows.filter((r) => main.alias.has(r.Industry)).map((r) => ({ ...r, Industry: main.alias.get(r.Industry) }));
     for (let i = all.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [all[i], all[j]] = [all[j], all[i]]; }
     rows = all.slice(0, Math.max(1, Math.min(1000, n)));
   } else {
@@ -63,14 +88,17 @@ async function inferOne(row, opts, values) {
         hint = [d.industry ? `gBizINFO の業種（日本標準産業分類）：${d.industry}` : "", d.business ? `事業内容：${d.business}` : ""].filter(Boolean).join("／");
         // ① gBizINFO の業種の言葉が決まりで1つに寄るなら、AI を使わずに決める。会社名だけからの見立ては ① では採らない（当てずっぽうになるため）
         if (d.industry) {
+          // 寄せた先が絞った選択肢に無ければ採らず、gBizINFO の業種を材料にして AI に選ばせる
           const p = pickIndustry(opts, { id: 0, words: [d.industry], company: "", biz: d.business || "" }, {}, { restricted: true });
-          if (p.value) return { pred: p.value, tier: "gbiz", confidence: "high", reason: `gBizINFO「${d.industry}」→ ${p.by || "決まり"}` };
+          if (p.value && values.includes(p.value)) return { pred: p.value, tier: "gbiz", confidence: "high", reason: `gBizINFO「${d.industry}」→ ${p.by || "決まり"}` };
         }
       }
     } catch {}
   }
   // ② AI（ネット検索＋公式サイトの本文＋gBizINFO の事業内容）。SHOBO の上限の残りを先に確かめる
   const st = shoboGeminiStatus();
+  // SHOBO の Gemini を止めているとき（SHOBO_GEMINI_ENABLED=0）は、AI の段に進まず見立てごと止める
+  if (st.off) { job.stopReq = true; job.stopReason = "SHOBO の Gemini を止めている（SHOBO_GEMINI_ENABLED=0）"; return null; }
   if (!st.configured) { job.stopReq = true; job.stopReason = "SHOBO の Gemini のキーが設定されていない"; return null; }
   if (st.limitJpy - st.spentJpy < job.reserveJpy) { job.stopReq = true; job.stopReason = `SHOBO の月の上限の残りが ${job.reserveJpy} 円を切った（使用 ${st.spentJpy}/${st.limitJpy} 円）`; return null; }
   if (job.maxJpy && st.spentJpy - job.startJpy >= job.maxJpy) { job.stopReq = true; job.stopReason = `この見立てで使える額 ${job.maxJpy} 円に達した`; return null; }
@@ -105,9 +133,11 @@ async function start(a, owner) {
   await ensureTable();
   const opts = await globalThis.kbIndustry.options(owner);
   if (!opts.length) throw new Error("SF の業種（Industry）の選択肢を読めませんでした");
-  const values = opts.map((o) => o.value);
+  const main = await mainValues(owner, opts);
+  if (main.values.length < 5) throw new Error(`SF でよく使われている業種が ${main.values.length} 個しか見つかりませんでした。取引先の業種の入り方を確かめてください`);
+  const values = main.values;
   // reset は eval だけ（お金をかけた run の結果は消せない。止まっても reset なしの start で続きから）
-  const s = await seed(mode, owner, opts, { n: parseInt(a.n, 10) || 300, reset: mode === "eval" && !!a.reset });
+  const s = await seed(mode, owner, main, { n: parseInt(a.n, 10) || 300, reset: mode === "eval" && !!a.reset });
   // 前回サーバーが途中で落ちたときに「見立て中」のまま残った行を、やり直しに戻す
   await P().query(`UPDATE mc_industry_infer SET status = 'pending' WHERE mode = $1 AND status = 'working'`, [mode]);
   // 仕事は返事のあとに裏で回す（8,000 件は数時間かかる）。止まったら表の pending から再開できる
@@ -117,7 +147,7 @@ async function start(a, owner) {
   runAsShobo(() => Promise.all(Array.from({ length: conc }, () => worker(mode, opts, values))))
     .catch((e) => { job.stopReason = `止まった：${e.message}`; })
     .finally(() => { job.running = false; if (!job.stopReason) job.stopReason = job.stopReq ? "止めた" : "全部終わった"; });
-  return { started: mode, seeded: s, concurrency: conc, reserve_jpy: job.reserveJpy, max_jpy: job.maxJpy || "なし", note: "status で進み具合、summary で結果を見られます" };
+  return { started: mode, seeded: s, choices: values, concurrency: conc, reserve_jpy: job.reserveJpy, max_jpy: job.maxJpy || "なし", note: "status で進み具合、summary で結果を見られます" };
 }
 
 async function status() {

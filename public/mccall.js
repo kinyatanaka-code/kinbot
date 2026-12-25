@@ -43,11 +43,11 @@
     ban: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>',
   };
 
-  const S = { meta: null, admin: false, tab: "call", lists: [], listId: parseInt(ls.get("mcc_list") || "0", 10) || 0, queue: [], later: 0, skipped: skippedIds(), skippedInQueue: 0,
+  const S = { meta: null, admin: false, tab: "call", lists: [], listId: parseInt(ls.get("mcc_list") || "0", 10) || 0, grp: parseInt(ls.get("mcc_grp") || "0", 10) || 0, queue: [], later: 0, skipped: skippedIds(), skippedInQueue: 0,
     d: null, cache: new Map(), f: null, notices: [], ni: 0, toast: null, busy: false, mounted: false, src: null, reps: null, ldBack: null };
   let memoEl = null;
   const CALL_TOOLS = [["mccWork", "ヒアリングを入力"], ["mccMemoPanel", "架電メモを書く"]];
-  const blankForm = () => ({ step: "reach", reach: "", outcome: "", reason: "", hoursAsk: "", apoAt: "", apoWho: "", nextAt: "", nextLabel: "", noRetry: false, memo: "", gate: { name: "", hours: "", direct: "", biz: "" }, hearing: {}, memoHearing: {}, editedNeed: new Set(), phone: "", dialed: false, dialAt: 0, picks: {}, person: false, talkManual: null, tool: "mccWork", hearingPage: 0 });
+  const blankForm = () => ({ step: "reach", reach: "", outcome: "", reason: "", hoursAsk: "", apoAt: "", apoMin: "", apoWho: "", nextAt: "", nextLabel: "", noRetry: false, memo: "", gate: { name: "", hours: "", direct: "", biz: "" }, hearing: {}, memoHearing: {}, editedNeed: new Set(), phone: "", dialed: false, dialAt: 0, picks: {}, person: false, talkManual: null, tool: "mccWork", hearingPage: 0 });
 
   // MOCHICA は Zoom Phone で架電する決まりなので、いつも Zoom アプリで発信する
   // （kinbot の Zoom 連携の状態を読む API は、インターンのアカウントでは開けないため見ない）
@@ -62,6 +62,7 @@
   const cm = (fn, ...a) => { const m = window.mcCallMode; return m && typeof m[fn] === "function" ? m[fn](...a) : undefined; };
   // 自動の発信が「会社が無い」で止まったときの1行（くわしい理由は中央の文に出ている）
   function cmEmptyWhy() {
+    if (grpOn()) return `施策「${grpName()}」で今かけられる会社が無くなったので、自動の発信を止めました。リストの欄で「かけるリスト」に戻せます`;
     const t = !S.listId && S.today;
     if (t && !Number(t.left || 0)) return `かけるリストのあなたの分（${Number(t.n || 0)}件）をかけ終わったので、自動の発信を止めました`;
     return "いまかけられる会社が無いので、自動の発信を止めました（理由は下に出ています）";
@@ -78,6 +79,7 @@
         <div class="mcc-moves mcc-fu" id="mccFuWrap"><button type="button" class="mcc-btn" id="mccFu" hidden aria-label="追いかけ"></button><div class="mcc-moves-box" id="mccFuBox" hidden></div></div>
         <div class="mcc-moves mcc-df" id="mccDfWrap"><button type="button" class="mcc-btn" id="mccDf" hidden aria-label="資料の追いかけ"></button><div class="mcc-moves-box" id="mccDfBox" hidden></div></div>
         <div class="mcc-moves" id="mccMovesWrap"><button type="button" class="mcc-btn" id="mccMoves" hidden aria-label="移行の申請"></button><div class="mcc-moves-box" id="mccMovesBox" hidden></div></div>
+        <button type="button" class="mcc-btn" id="mccBookMe" title="お客様に渡せる、自分専用の日程調整 URL を作る・コピーする">${ICO.cal}自分の日程調整URL</button>
         <div class="mcc-stats" id="mccStats" aria-label="今日の自分の数字"></div>
         <span class="mcc-sp"></span>
         <div class="mcc-cm" id="mccCm" hidden></div>
@@ -130,6 +132,13 @@
     $("mccCenter").addEventListener("click", (e) => {
       const link = e.target.closest("[data-hearing-jump]");
       if (link) focusHearing(link.dataset.hearingJump);
+      if (e.target.closest("[data-hearmail]")) sendHearMail();
+    });
+    // 「ヒアリングできなかった（メールで聞く）」の切り替え（2026-12-15）。判定と記録のボタンを描き直す
+    $("mccCenter").addEventListener("change", (e) => {
+      if (e.target.id !== "mccHearByMail" || !S.f) return;
+      S.f.hearByMail = e.target.checked; hRefresh();
+      $("mccHearByMail")?.focus({ preventScroll: true });
     });
     // テレアポ中は SHOBO の左のサイドバーを細くたたむ（2026-11-23 福井さん）。かける画面を開いている間だけ。
     //   たたんだ間は文字を隠すので、項目の名前は指を置くと出るようにする
@@ -138,8 +147,9 @@
     if (pane && window.MutationObserver) new MutationObserver(syncSide).observe(pane, { attributes: true, attributeFilter: ["hidden"] });
     document.addEventListener("keydown", onKey);
     findBox(); movesBox(); fuBox(); dfBox();
-    $("mccList").addEventListener("change", () => { S.listId = parseInt($("mccList").value, 10) || 0; ls.set("mcc_list", String(S.listId)); release(); S.d = null; loadQueue(true); });
+    $("mccList").addEventListener("change", () => { pickList($("mccList").value); release(); S.d = null; loadQueue(true); });
     $("mccRebuild").addEventListener("click", rebuildMine);
+    $("mccBookMe").addEventListener("click", () => bookMe());
     window.addEventListener("beforeunload", () => { if (S.d) navigator.sendBeacon && navigator.sendBeacon(`/api/mccall/leads/${S.d.lead.id}/release`); });
   }
   function drawTabs() {
@@ -183,6 +193,17 @@
     if (S.listId === -1 && !S.lists.some(isCm)) S.listId = 0;
     drawListSel();
   }
+  // リストの欄で選んだもの。施策（グループ）は「g:番号」、ほかはリストの番号（2026-12-24 福井さん
+  //   「かけるリストに入ると混ざって見れないから、施策のグループ別にリスト選択で別に出したい」）。
+  //   施策は「かけるリスト」の中身を絞ったものなので、listId は 0 のままにして S.grp で持つ。次に開いたときも同じものを出す
+  function pickList(v) {
+    const g = /^g:(-?\d+)$/.exec(String(v || ""));
+    S.grp = g ? parseInt(g[1], 10) || 0 : 0; S.listId = g ? 0 : parseInt(v, 10) || 0;
+    ls.set("mcc_list", String(S.listId)); ls.set("mcc_grp", String(S.grp));
+  }
+  const grpOn = () => !S.listId && !!S.grp;
+  const grpOf = () => ((S.today && S.today.measures) || []).find((x) => x.id === S.grp) || null;
+  const grpName = () => (grpOf() || {}).name || "選んだ施策";
   // 今日かけるリストの人は、リストを選ばずリスト管理の今日かけるリストからかける（2026-11-23 福井さん）。そのときは選ぶ欄に今日の分の残りを出すだけ
   // 商材ごとに分けて出す（2026-11-24 福井さん「架け先のリストでキャリアミキサー（キャリミキ）も選べるように」）。
   //   「担当のリストすべて」は MOCHICA だけ。キャリミキは「キャリミキのリストすべて」（値 -1）か1本ずつ選ぶ
@@ -197,8 +218,15 @@
     const cmGroup = cm.length ? `<optgroup label="キャリアミキサー（キャリミキ）"><option value="-1" ${S.listId === -1 ? "selected" : ""}>キャリミキのリストすべて（今かける ${cm.reduce((a, l) => a + l.now, 0)}）</option>${cm.map(opt).join("")}</optgroup>` : "";
     // 今日かけるリストの人は、いちばん上が今日かけるリスト。下の MOCHICA・キャリミキのリストも選べる（2026-11-24 福井さん「リスト選択が止まっていて選べない」）。
     //   前はキャリミキのリストが無いと選ぶ欄ごと止まっていた
-    if (t) { sel.innerHTML = `<optgroup label="MOCHICA"><option value="0" ${S.listId === 0 ? "selected" : ""}>かけるリスト 残り ${Number(t.left ?? t.ready ?? 0)}件／${Number(t.n || 0)}件${Number(t.wait || 0) ? `・掛け直し待ち ${Number(t.wait)}件` : ""}（見込みアポ率 ${(Number(t.exp || 0) * 100).toFixed(1)}%）</option>${mc.map(opt).join("")}</optgroup>${cmGroup}`; sel.disabled = false;
-      sel.title = `リスト管理のかけるリスト（所有者：${t.owner || ""}）。予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}。時刻が来た掛け直しも先に出ます`; return; }
+    // 施策（管理者が今日に入れたグループ）は、かけるリストの中で先に出る。施策を1つ選ぶと、その施策の会社だけを出す（2026-12-24 福井さん。前は件数を見せるだけで選べなかった）。
+    //   かける会社が無い施策も名前は出す（入っていないのか、かけ終わったのかで迷わないように）。選んでいる施策は0件でも選んだままにする
+    const zero0 = !S.listId && !S.grp;
+    const grpOpt = (x) => { const on = !S.listId && x.id === S.grp, n = Number(x.n || 0), rd = Number(x.redo || 0);
+      return `<option value="g:${Number(x.id)}" ${on ? "selected" : ""} ${n || rd || on ? "" : "disabled"}>${esc(x.name)}（${n || rd ? `残り ${n}件${x.more ? "以上" : ""}${rd ? `・掛け直し ${rd}件` : ""}` : "今かける会社なし"}）</option>`; };
+    const ms = t && Array.isArray(t.measures) ? t.measures : [];
+    if (t) { sel.innerHTML = `<optgroup label="MOCHICA"><option value="0" ${zero0 ? "selected" : ""}>かけるリスト 残り ${Number(t.left ?? t.ready ?? 0)}件／${Number(t.n || 0)}件${Number(t.wait || 0) ? `・掛け直し待ち ${Number(t.wait)}件` : ""}（見込みアポ率 ${(Number(t.exp || 0) * 100).toFixed(1)}%）</option></optgroup>${ms.length ? `<optgroup label="施策だけをかける">${ms.map(grpOpt).join("")}</optgroup>` : ""}${mc.length ? `<optgroup label="MOCHICA のリスト">${mc.map(opt).join("")}</optgroup>` : ""}${cmGroup}`; sel.disabled = false;
+      if (grpOn()) { sel.title = `施策「${grpName()}」の会社だけを出しています。ほかの会社の約束の掛け直しは出ないので、終わったら「かけるリスト」に戻してください`; return; }
+      sel.title = `リスト管理のかけるリスト（所有者：${t.owner || ""}）。予定のナーチャリング ${Number(t.due_nurture || 0)}・予定のそのほか ${Number(t.due_other || 0)}・過去失注 ${Number(t.pastlost || 0)}・新規 ${Number(t.newlist || 0)}。${ms.length ? `今日の約束 → 施策（${ms.map((x) => `${x.name} ${x.n}件`).join("・")}）→ 前の日までの約束 → 時刻が来た掛け直し の順に出ます` : "時刻が来た掛け直しも先に出ます"}`; return; }
     sel.disabled = false; sel.title = "";
     sel.innerHTML = (cm.length ? `<optgroup label="MOCHICA">` : "") + `<option value="0" ${S.listId === 0 ? "selected" : ""}>担当のリストすべて${cm.length ? "（MOCHICA）" : ""}</option>` + mc.map(opt).join("") + (cm.length ? `</optgroup>${cmGroup}` : "");
   }
@@ -209,7 +237,7 @@
       const r = await post("/api/mccall/today/rebuild");
       toast(`かけるリストを作り直しました（${Number(r.n || 0)}件）`);
       //   いま開いている会社はそのまま（話している途中で消さないため）。次の会社から、作り直したかけるリストの上から出す
-      if (S.listId !== 0) { S.listId = 0; ls.set("mcc_list", "0"); }
+      if (S.listId !== 0 || S.grp) pickList("0");
       await loadQueue(!S.d);
     });
   }
@@ -256,7 +284,9 @@
   setInterval(paceTick, 1000);
   async function loadQueue(openFirst) {
     try {
-      const j = await api(`/api/mccall/queue${S.listId ? `?list=${S.listId}` : ""}`); const items = j.items || [];
+      const j = await api(`/api/mccall/queue${S.listId ? `?list=${S.listId}` : S.grp ? `?grp=${S.grp}` : ""}`); const items = j.items || [];
+      // 選んでいた施策がもう無い（かけ終わった・管理者が止めた）ときは、サーバーがいつもの「かけるリスト」を返すので、欄もそちらに戻す
+      if (j.grpGone && S.grp) { pickList("0"); toast("選んでいた施策は、かけ終わったか止められました。「かけるリスト」に戻しました"); }
       S.skippedInQueue = items.filter((x) => S.skipped.has(Number(x.id))).length;
       S.queue = items.filter((x) => !S.skipped.has(Number(x.id))); S.later = j.later || 0; S.noTalk = j.noTalk || []; S.noTalkLists = j.noTalkLists || []; S.researching = j.researching || 0; S.why = j.why || null; S.stop = j.stop || "";
       // リストを選んでいる間はサーバーが today を返さない。そこで消すと一番上の「今日かけるリスト」が選べなくなるので、選んでいないときだけ入れ替える
@@ -289,6 +319,14 @@
     //   前は「残りの119件はほかの人の担当です」と出ていたが、それはほかのインターンの今日の分で、付け直しても直らず、本人も管理者も何をすればよいか分からなかった
     // 検討時期待ち（2026-11-25）：外している理由を黙らずに出す
     const HELD_TXT = "検討時期の2か月前まで待っています（リスト管理の「検討時期待ち」で見られます。情報が1年以上前の会社はかけられます）。";
+    if (grpOn()) {
+      const lines = [
+        W.locked ? "ほかの人が開いている会社があると、出てくるまで10分ほどかかることがあります。" : "",
+        S.later ? `この施策で、今日このあと掛け直す企業が <b>${S.later}件</b> あります（時刻が来たら出ます）。` : "",
+        "「かけるリスト」に戻すと、ほかの会社をかけられます。",
+      ].filter(Boolean);
+      return { retry: 60000, html: `施策「${esc(grpName())}」で、今かける企業はありません。<br>${lines.join("<br>")}<br><button class="mcc-btn primary" id="mccGrpBack" style="margin-top:12px">かけるリストに戻す</button> <button class="mcc-btn" id="mccReload" style="margin-top:12px">もう一度読む</button>` };
+    }
     const t = !S.listId && S.today;
     if (t) {
       const left = Number(t.left || 0), n = Number(t.n || 0);
@@ -323,6 +361,7 @@
     $("mccCenter").classList.remove("mcc-scheduling");
     const t = emptyText();
     $("mccCenter").innerHTML = `<div id="mccCmSlot"></div><div class="mcc-empty">${t.html}</div>`; cm("paintSlot");
+    const gb = $("mccGrpBack"); if (gb) gb.addEventListener("click", () => { pickList("0"); drawListSel(); loadQueue(true); });
     const g = $("mccGoLists"); if (g) g.addEventListener("click", () => setTab("lists"));
     clearTimeout(S.waitT); if (t.retry) S.waitT = setTimeout(() => { if (!S.d && S.tab === "call") loadQueue(true); }, t.retry);
     const r = $("mccReload"); if (r) r.addEventListener("click", () => loadQueue(true));
@@ -359,7 +398,7 @@
       if (!S.f.dialed) { S.f.phone = (d.phones[0] && d.phones[0].number) || d.lead.phone || ""; drawCenter(); }   // 発信ボタンを、読み終えた最新の番号で描き直す
       S.fresh = id;
       queueFill(0); if (!S.lst || S.lst.leadId !== id) loadStatus(id);
-      loadAsk(id); loadReviews(id);
+      loadAsk(id); loadReviews(id); loadNeoen(id);
     } catch (e) { if (seq !== S.openSeq) return; setNotice([{ kind: "danger", text: e.message }]); S.queue = S.queue.filter((x) => x.id !== id); }
     prefetch();
   }
@@ -397,41 +436,56 @@
   // ---- 会社を探してかける（2026-11-24 福井さん「検索して架電できるように」） ----
   //   かける順番を待たずに、会社名・電話・担当者で探した会社を開く。いまの会社は、発信していなければ先頭に戻す（記録し終えたら戻ってくる）。
   //   発信したのに記録していない会社からは移らない（記録が抜けるのを防ぐ）
-  //   探す先は、その商材のリードすべて（かけ終わった会社も。2026-11-27 福井さん「自分のリスト内ではなく保有総数のリードから」）。
+  //   探す先は、その商材のリードすべて（かけ終わった会社も。2026-11-27 福井さん「自分のリスト内ではなく保有総数のリードから」）と、
+  //   リスト管理の行すべて（2026-12-22 福井さん「リスト管理と完全一致」）。まだリードになっていない会社は id が無く、開くときにサーバーがリードにする（server/mcfind.js）
   //   ほかの人のリードは電話を伏せて持ち主と「移行申請」だけ出し、自分のリードには「渡す」を出す（中身は server/mctransfer.js）
   function findBox() {
-    const q = $("mccFindQ"), list = $("mccFindList"); let tmr = 0, seq = 0, last = [], lastTotal = 0;
+    const q = $("mccFindQ"), list = $("mccFindList"); let tmr = 0, seq = 0, last = [], lastTotal = 0, next = null, capped = false;
     const hide = () => { list.hidden = true; list.innerHTML = ""; };
     const note = (t) => `<div class="mcc-note" style="margin:0;padding:8px 10px">${t}</div>`;
     const OWN = { mine: "あなたのリード", none: "持ち主なし" };
-    async function search() {
-      const v = q.value.normalize("NFKC").trim(); const my = ++seq;
-      if (v.length < 2) { hide(); return; }
-      list.hidden = false; list.innerHTML = note("探しています…");
+    // まだリードになっていない会社には、画面の中だけの番号（マイナス）を付けておく
+    let tmpId = 0;
+    const take = (j) => { lastTotal = j.total || 0; next = j.next ?? null; capped = !!j.capped; return (j.items || []).map((r) => (r.id ? r : { ...r, id: --tmpId })); };
+    // その番号の会社を、本物のリードにしてから返す（もうリードならそのまま）
+    async function real(id) {
+      if (id > 0) return last.find((x) => x.id === id) || { id, open: true };
+      const r = last.find((x) => x.id === id); if (!r) throw new Error("もう一度探してください");
+      return (await post("/api/mccall/find/open", r.ref)).item;
+    }
+    async function search(more) {
+      // 打ったままの文字を送る（全角・半角の両方の形で探すのはサーバー。ここでそろえると、全角でしまってある会社名に当たらない）
+      const v = q.value.trim(); const my = ++seq; more = more === true && next != null;
+      if (v.normalize("NFKC").trim().length < 2) { hide(); return; }
+      if (!more) { list.hidden = false; list.innerHTML = note("探しています…"); }
       // いま選んでいる商材のリードだけ探す（MOCHICA でかけているときにキャリミキの会社が出ないように。2026-11-25）
       const prod = S.listId === -1 || isCm(S.lists.find((l) => l.id === S.listId)) ? "careermixer" : "mochica";
-      let j; try { j = await api(`/api/mccall/find?${new URLSearchParams({ q: v, prod })}`); }
+      let j; try { j = await api(`/api/mccall/find?${new URLSearchParams({ q: v, prod, ...(more ? { offset: next } : {}) })}`); }
       catch (e) { if (my === seq) list.innerHTML = note(`探せませんでした：${esc(e.message)}`); return; }
       if (my !== seq) return;
-      last = (j.items || []).slice(0, 20); lastTotal = j.total || 0; draw();
+      const top = more ? list.scrollTop : 0;
+      if (more) { const got = new Set(last.map((x) => x.id)); last = last.concat(take(j).filter((x) => !got.has(x.id))); } else last = take(j);
+      draw(); list.scrollTop = top;
     }
     function draw() {
       list.hidden = false;
       if (!last.length) { list.innerHTML = note(`「${esc(q.value.trim())}」に合う会社がありません。`); return; }
       list.innerHTML = last.map((r) => {
-        const sub = r.open ? [r.person, r.phone, r.list] : [r.list];
-        const st = `${r.attempts ? `${esc(fuFreq(r.attempts, r.lastAt))}${r.outcome ? `・前回 ${esc(r.outcome)}` : ""}` : "まだかけていない"}${r.done ? "・かけ終わり" : ""}${r.busy ? "・ほかの人が開いています" : ""}`;
+        const ban = r.id < 0 && (r.bans || []).length ? r.bans : null;   // リードになる前の会社の禁止（リードになった会社は、開いた画面で今までどおり止まる）
+        const sub = [r.alias ? `「${r.alias}」をまとめたリード` : "", ...(r.open ? [r.person, r.phone, r.list] : [r.list])];
+        const st = r.id < 0 ? `${r.outcome ? `前回 ${esc(r.outcome)}` : "まだかけていない"}${r.user ? "・MOCHICA ユーザー" : ""}` : `${r.attempts ? `${esc(fuFreq(r.attempts, r.lastAt))}${r.outcome ? `・前回 ${esc(r.outcome)}` : ""}` : "まだかけていない"}${r.done ? "・かけ終わり" : ""}${r.busy ? "・ほかの人が開いています" : ""}`;
         const own = r.owner === "other" ? `<span class="mcc-own other">${esc(r.ownerName || "ほかの人")}さんのリード</span>` : r.owner === "mine" ? `<span class="mcc-own mine">${OWN.mine}</span>` : "";
-        const act = r.open
+        const act = ban ? "" : r.open
           ? (r.owner === "mine" ? `<button type="button" class="mcc-find-act give" data-give="${r.id}" title="このリードをほかの人に渡す（受け取る人が許可したら移ります）">${ICO.move}渡す</button>` : "")
           : r.waitId ? `<button type="button" class="mcc-find-act wait" data-cancel="${r.waitId}" title="申請を取り消す">申請中・取り消す</button>`
             : `<button type="button" class="mcc-find-act ask" data-ask="${r.id}" title="${r.owner === "other" ? "持ち主に移行を申請します。許可されたら、あなたのリードになります" : "あなたのリストにない会社です。管理者に移行を申請します"}">${ICO.move}移行申請</button>`;
         return `<div class="mcc-find-item${r.open ? "" : " locked"}">
           <button type="button" class="mcc-find-row" role="option" ${r.open ? `data-fid="${r.id}"` : `data-lock="${r.id}" aria-disabled="true"`}>
-            <b>${esc(r.company || "（会社名なし）")}</b><small>${esc(sub.filter(Boolean).join("・"))}</small><small>${own}${st}</small></button>${act}</div>`;
-      }).join("") + (lastTotal > last.length ? note(`ほかに ${lastTotal - last.length}件あります。言葉を足して絞ってください。`) : "");
+            <b>${esc(r.company || "（会社名なし）")}</b><small>${esc(sub.filter(Boolean).join("・"))}</small><small>${own}${st}</small>${ban ? `<small style="color:#C43D3D;font-weight:700">アプローチ禁止：${esc(ban.map((h) => `${h.reason || "理由なし"}（${h.source}）`).join("／"))}</small>` : ""}</button>${act}</div>`;
+      }).join("") + (next != null ? `<div style="padding:8px 10px"><button type="button" class="mcc-btn" data-more>さらに表示（全部で ${lastTotal}件${capped ? "以上" : ""}）</button></div>` : "");
+      list.querySelector("[data-more]")?.addEventListener("click", (e) => { e.stopPropagation(); e.currentTarget.disabled = true; e.currentTarget.textContent = "読んでいます…"; search(true); });
       list.querySelectorAll("[data-fid]").forEach((b) => b.addEventListener("click", () => pick(+b.dataset.fid)));
-      list.querySelectorAll("[data-lock]").forEach((b) => b.addEventListener("click", () => toast("ほかの人のリード（またはあなたのリストにない会社）です。かけるには「移行申請」をして、許可をもらってください")));
+      list.querySelectorAll("[data-lock]").forEach((b) => b.addEventListener("click", () => toast(((last.find((x) => x.id === +b.dataset.lock) || {}).bans || []).length ? "アプローチ禁止の会社なので開けません。かけてよいと確かめられたら、管理者がリスト管理の検索で「アプ禁ではない（外す）」を押すとかけられます" : "ほかの人のリード（またはあなたのリストにない会社）です。かけるには「移行申請」をして、許可をもらってください")));
       list.querySelectorAll("[data-ask]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); form(+b.dataset.ask, "ask"); }));
       list.querySelectorAll("[data-give]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); form(+b.dataset.give, "give"); }));
       list.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", async (e) => {
@@ -457,7 +511,7 @@
         if (kind === "give" && !to) { toast("渡す相手を選んでください"); return; }
         $("mccMvGo").disabled = true;
         try {
-          const j = await post("/api/mccall/moves", { leadId: id, kind, to, note: $("mccMvNote").value });
+          const j = await post("/api/mccall/moves", { leadId: (await real(id)).id, kind, to, note: $("mccMvNote").value });
           toast(j.already ? "同じ申請をもう出しています。返事を待ってください" : kind === "ask" ? `申請しました（${j.approver}さんに届きました）。決まったら Chat で知らせます` : "渡す申請をしました。受け取る人が許可したら移ります");
           hide(); q.value = ""; loadMoves();
         } catch (er) { $("mccMvGo").disabled = false; toast(er.message); }
@@ -466,6 +520,13 @@
     async function pick(id) {
       if (S.d && S.d.lead.id === id) { hide(); q.value = ""; return; }
       if (S.d && S.f && S.f.dialed) { toast(`いまの会社（${S.d.lead.company || ""}）に発信しています。結果を記録してから開いてください`); return; }
+      if (id < 0) {   // まだリードになっていない会社：リードにしてから開く
+        list.innerHTML = note("かけるリストに入れて開いています…");
+        let it; try { it = await real(id); } catch (e) { toast(e.message); draw(); return; }
+        if (!it.open) { toast(`${it.ownerName ? `${it.ownerName}さん` : "ほかの人"}のリードでした。かけるには「移行申請」をしてください`); search(); return; }
+        id = it.id;
+        if (S.d && S.d.lead.id === id) { hide(); q.value = ""; return; }
+      }
       hide(); q.value = ""; q.blur();
       const cur = S.d;
       if (cur) { release(); S.queue = S.queue.filter((x) => x.id !== cur.lead.id); S.queue.unshift({ id: cur.lead.id, company: cur.lead.company }); }
@@ -802,7 +863,7 @@
         h ? `<div><small>${esc(h.src)}${h.at ? ` ${esc(day(h.at))}` : ""}${h.who ? ` ${esc(h.who)}` : ""}${h.st === "なし" ? "（無いと言われた）" : ""}</small>「${esc(h.why)}」</div>` : ""].join("");
       return `<div class="mcc-gl-row ${st}"><b>${lbl}</b><div>${body || `<span class="mcc-gl-yet" title="まだ聞けていません。${ask}">未確認｜${ask}</span>`}</div></div>`; };
     // 前回までの架電は、中央の「前回」と右の「これまで」と同じ中身なので、ここには出さない（2026-11-23 福井さん）
-    return `<div class="mcc-glance"><h3>最新のヒアリング情報</h3>
+    return `<div class="mcc-glance"><h3>最新のヒアリング情報<button class="mcc-btn mcc-edit" id="mccHearEdit" title="検討時期・採用目標人数・採用ニーズなどを、いま聞いた値に直す（かける前でも直せます）">${ICO.edit}直す</button></h3>
       ${row("採用ニーズ", g.need, "困りごと・人数を聞く")}${row("検討時期", g.when, "いつ頃から考えるか・更新月を聞く")}
       ${newgradHtml(d.newgrad)}${mynaviHtml(d.mynavi)}${atsHtml(d.ats, up.sfv, (d.lead.hearing || {}).ats)}</div>`;
   }
@@ -864,6 +925,18 @@
   function apoBadge(L) { if (L.apo_p == null) return ""; const p = Number(L.apo_p); const m = apoListMean();
     const tag = m == null ? "" : p >= 2 * m ? '<span class="mcc-badge" style="background:rgba(29,158,117,.16);color:#0d5b47;font-weight:700">今日優先</span>' : p < m / 2 ? '<span class="mcc-badge" style="background:#eef0f2;color:#6b7280">後回しでよい</span>' : "";
     return `<span class="mcc-badge apo${p >= 0.1 ? " hi" : ""}" title="同じリストの会社と比べた、アポになりやすさ。高い会社から先にかけると、同じ時間でアポが増えます">アポ確率 ${(p * 100).toFixed(p < 0.1 ? 1 : 0)}%</span>${tag}`; }
+  // 取り込んだリスト（展示会の出展企業リストなど）から来た会社の印（2026-12-18 福井さん「小賀坂さんが架電画面でマイナビ 12/22東京会場ということを認識できるように」）。
+  //   話し始めに「12/22 の東京会場にご出展の件で」と切り出せるよう、会社名のすぐ下の先頭に濃い緑で出す
+  function fromListBadges(ls) {
+    if (!Array.isArray(ls) || !ls.length) return "";
+    const ico = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:4px"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>';
+    // 2026-12-18 餌取さん「企業名の右側（直すの右側）に【12 22東京会場 出展企業】というタブを」：
+    //   会社名を見た瞬間に「出展企業リストから来た会社」と分かるよう、会社名の行（直すの右）に置く。
+    //   文字はリストの名前から、先頭の媒体名（マイナビなど）と末尾の「リスト」を外して【】で囲む（例：マイナビ 12/22東京会場 出展企業リスト → 【12/22東京会場 出展企業】）。
+    //   外すと空になる名前は、そのまま出す。元の名前は吹き出しに出す
+    const short = (n) => { const t = String(n || "").replace(/^\s*(マイナビ|リクナビ|キャリタス|ONE CAREER|ワンキャリア)\s*/i, "").replace(/\s*リスト\s*$/, "").trim(); return t || String(n || ""); };
+    return ls.map((x) => `<span class="mcc-badge" style="background:#0d5b47;color:#fff;font-weight:700;font-size:12px;vertical-align:middle;margin-left:6px" title="取り込んだリスト：${esc(x.name)}（このリストから来た会社です）">${ico}【${esc(short(x.name))}】</span>`).join("");
+  }
   function hotBadge(h) { const t = window.MCM.hot(h); return `<span class="mcc-badge ${t.cls}">${t.label}</span>`; }
   // BALES の未完了次回アクションのうち最も早い予約（予約日時がなければコメント付き先頭）を返す
   function balesNext(data = {}) {
@@ -942,6 +1015,29 @@
     const b = ph.length ? `<span class="mcc-rel-h mcc-rel-ph">${ICO.phone}電話が同じ</span>${ph.map((x) => go(x, "", `電話番号が同じ別の会社：${x.company} に移る`)).join("")}${more(r.phoneMore)}` : "";
     return `<div class="mcc-rel">${a}${b}</div>`;
   }
+  // 持ち主を決めきれない番号（2社以上がこの番号で登録されている）：発信したあと、会社名のすぐ下で、つながった先の会社を1タップで決める（2026-12-24 オーナー）。
+  //   決めると、その番号は1社のものとして残り、次からは聞かない。押さなくても、記録も次の会社へも今までどおり進める。
+  //   中央（結果・日程）に出すと通話中に押す物が動くので、左の会社名の下に置く。発信する前は出さない
+  function drawOwner() {
+    const box = $("mccOwner"), d = S.d, f = S.f; if (!box || !d || !f) return;
+    const ph = digits(f.phone || (d.phones[0] && d.phones[0].number));
+    //   もう決めた番号は、会社を開き直したときも（発信する前でも）出す：次の会社へ進んだあとで押し間違いに気づいても、かけ直さずに戻せるように
+    const pre = phase() === "pre", o = (d.phoneOpen || []).find((x) => digits(x.phone) === ph && (x.done || !pre)) || (pre ? (d.phoneOpen || []).find((x) => x.done) : null);
+    if (!o) { box.innerHTML = ""; return; }
+    const id = d.lead.id, MAX = 4, items = o.all || o.items.length <= MAX + 1 ? o.items : o.items.slice(0, MAX);
+    const same = (x) => o.items.some((y) => y !== x && y.name === x.name);   // 同じ社名が2つあるときだけ、県を添えて見分ける
+    box.innerHTML = o.done ? `<div class="mcc-telown" role="status"><span class="mcc-telown-ok"><b>${esc(o.done)}</b>の番号にしました</span><button type="button" class="mcc-chip" data-ownundo>元に戻す</button></div>`
+      : `<div class="mcc-telown" role="group" aria-label="つながった先の会社"><span class="mcc-telown-q">つながった先は？</span>${items.map((x) => `<button type="button" class="mcc-chip" data-own="${esc(x.corp)}" title="この番号を「${esc(x.name)}」の番号として残す" ${o.busy ? "disabled" : ""} aria-pressed="${o.busy === x.corp}"><b>${esc(x.name)}</b>${same(x) && x.pref ? `<small>${esc(x.pref)}</small>` : ""}</button>`).join("")}${items.length < o.items.length ? `<button type="button" class="mcc-chip" data-ownall>ほか ${o.items.length - items.length}社</button>` : ""}</div>`;
+    const send = async (body, ok) => {
+      const again = () => { if (S.d && S.d.lead.id === id) drawOwner(); };
+      try { const r = await post(`/api/mccall/leads/${id}/phone-owner`, { tel: o.tel, inbound: isInbound(id) ? S.inbound.id : null, callbackId: f.callbackId, ...body }); S.cache.delete(id); ok(r); }
+      catch (e) { toast(`番号の会社を残せませんでした：${e.message}`); }
+      o.busy = ""; again();
+    };
+    box.querySelectorAll("[data-own]").forEach((b) => b.addEventListener("click", () => { if (o.busy) return; o.busy = b.dataset.own; drawOwner(); send({ corp: b.dataset.own }, (r) => { o.done = r.name; }); }));
+    const un = box.querySelector("[data-ownundo]"); if (un) un.addEventListener("click", () => { un.disabled = true; send({ undo: true }, () => { o.done = ""; if (phase() === "pre") toast("元に戻しました。次にかけたときに、もう一度選べます"); }); });
+    const all = box.querySelector("[data-ownall]"); if (all) all.addEventListener("click", () => { o.all = true; drawOwner(); });
+  }
   function drawLeft() {
     const d = S.d; if (!d) return; const L = d.lead; const g = L.gate || {};
     const sf = d.sf && d.sf.lead ? d.sf.lead : null; const sum = d.sf && d.sf.sum;
@@ -965,20 +1061,21 @@
     //   BALES のリードは上の札（balesBadge）に最終架電結果と日付が出るので、欄の中には重ねて出さない（2026-12-06 オーナー決定「左の BALES の欄もたたむ」）
     const onBadge = L.src === "bales";
     const bales = [["最終架電結果", !d.blind && !onBadge ? data.callResult : ""], ["最終架電", !d.blind && !onBadge && data.lastCalledAt ? tm(data.lastCalledAt) : ""],
-      ["最終活動", data.lastActivityAt ? tm(data.lastActivityAt) : ""], ["活動の種類", data.lastActivityTypeText], ["最終コメント", lastCmt], ["所有者", data.operatorName], ["DOC のリスト", data.list_name], ["DOC の担当", data.assigned_to], ["業種", data.industry]].filter(([, v]) => v)
-      // 業種は上の会社の項目・マイナビと同じ値なら出さない。所有者は上の「SF の所有者」と同じ名前なら出さない
-      .filter(([k, v]) => !(k === "業種" && ((up.m && dupSame(v, up.m.industry)) || ((d.facts && d.facts.items) || []).some((x) => x.k === "gyoshu" && dupSame(v, x.v)))))
-      .filter(([k, v]) => !(k === "所有者" && sfRows.some(([sk, sv]) => sk === "owner" && dupSame(v, sv))));
+      ["最終活動", data.lastActivityAt ? tm(data.lastActivityAt) : ""], ["活動の種類", data.lastActivityTypeText], ["最終コメント", lastCmt], ["DOC のリスト", data.list_name], ["DOC の担当", data.assigned_to], ["業種", data.industry]].filter(([, v]) => v)
+      // 業種は上の会社の項目・マイナビと同じ値なら出さない。BALES の所有者（operatorName）は出さない（2026-12-22 福井さん「BALES 所有者の表記を一切しない」）
+      .filter(([k, v]) => !(k === "業種" && ((up.m && dupSame(v, up.m.industry)) || ((d.facts && d.facts.items) || []).some((x) => x.k === "gyoshu" && dupSame(v, x.v)))));
     // 電話番号は1本だけなら中央の発信ボタンと同じなので出さない（使えない番号のときは、それが分かるよう出す）。
     //   受付で聞けたこと（担当者名・いる時間・直通）は、担当者名の行にまとめる（下に同じ名前をもう一度出して1段使っていた。2026-11-23 福井さん「左と真ん中のスクロールをなくしたい」）
     $("mccLeft").innerHTML = `
-      <p class="mcc-co">${esc(L.company || "会社名なし")} <button class="mcc-btn mcc-edit" id="mccEdit" title="会社・担当者・電話・メールを直す">${ICO.edit}直す</button></p>
+      <p class="mcc-co">${esc(L.company || "会社名なし")} <button class="mcc-btn mcc-edit" id="mccEdit" title="会社・担当者・電話・メールを直す">${ICO.edit}直す</button>${fromListBadges(d.fromLists)}</p>
       ${relHtml(d)}
+      <div id="mccOwner"></div>
       <div class="mcc-person">${esc(g.name || L.person || "担当者名不明")}${g.name && L.person && g.name !== L.person ? `<small style="color:var(--c-muted);font-weight:600">（リストでは ${esc(L.person)}）</small>` : ""}</div>
       ${impLineHtml(d)}
       ${g.hours || g.direct || bizTx ? `<div class="mcc-gatei">${g.hours ? `<span>いる時間 <b>${esc(g.hours)}</b></span>` : ""}${g.direct ? `<span>直通・内線 <b>${esc(g.direct)}</b></span>` : ""}${bizTx ? `<span title="${esc(g.biz ? "架電で聞いた・自動音声で分かった" : hr.src || "")}">営業時間 <b>${esc(bizTx)}</b>${!g.biz && hr.by ? `<small>（${hr.by === "places" ? "Google" : "公式サイト"}）</small>` : ""}</span>` : ""}</div>` : ""}
       <div class="mcc-badges">${hotBadge(L.hot)}${L.cross_from ? `<span class="mcc-badge doc">${esc(L.cross_from)} から（部署をまたぐ）</span>` : ""}${d.ban ? '<span class="mcc-badge danger">アプローチ禁止</span>' : ""}${balesBadge(d, data)}${sum && sum.n ? `<span class="mcc-badge sf">SF の商談 ${sum.n}件${sum.won ? "・受注あり" : sum.lost ? "・失注あり" : ""}${sum.lastDate ? `（最新 ${esc(day(sum.lastDate))}）` : ""}</span>` : ""}</div>
       ${pastOppsHtml(d)}
+      ${neoenHtml(d)}
       ${freqHtml(d)}
       ${statusHtml()}
       ${researchHtml(L)}
@@ -992,8 +1089,10 @@
         <span class="rate">${p.invalid ? "使えない番号" : p.n ? `${p.n}回中 ${p.reached}回つながった` : "まだかけていない"}</span></a>`).join("")}` : ""}
       ${sfRows.length ? `<details class="mcc-facts" id="mccSfBox" ${ls.get("mcc_sf_open") === "1" ? "open" : ""}><summary><b>SF のリード</b><small>${sfRows.length} 項目</small></summary>${kv(sfRows.map(([k, v]) => [nk[k] || k, v]))}</details>` : ""}
       ${L.src === "csv" ? (Object.keys(data).length ? `<details class="mcc-more"><summary>CSV の列（取り込んだままの中身）</summary>${kv(Object.entries(data).slice(0, 30))}</details>` : "") : bales.length ? balesBox(L.src === "doc" ? "DOC のリスト" : "Bales", bales.length, kv(bales)) : ""}`;
+    drawOwner();
     $("mccLeft").querySelectorAll("[data-ph]").forEach((a) => a.addEventListener("click", () => { S.f.phone = a.dataset.ph; if (!S.f.dialed) S.f.cm = cm("mark", false); S.f.dialed = true; S.f.dialAt = S.f.dialAt || Date.now(); cm("dialed"); loadSlots(); setTimeout(() => { drawLeft(); drawCenter(); drawTalk(); drawWork(); }, 0); }));
     $("mccEdit").addEventListener("click", editDialog);
+    { const he = $("mccHearEdit"); if (he) he.addEventListener("click", hearEditDialog); }
     $("mccLeft").querySelectorAll("[data-rel]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); if (S.findGo) S.findGo(b.dataset.relName, +b.dataset.rel); }));
     const st = $("mccLst"); if (st) st.addEventListener("change", () => changeStatus(st.value));
     const sn = $("mccSfNew"); if (sn) sn.addEventListener("click", sfNewDialog);
@@ -1002,6 +1101,42 @@
     // SF のリードの欄も、会社の項目・BALES と同じく開いた・閉じたを覚える（2026-12-07 依頼：SF のリードをたためるように）
     const sb = $("mccSfBox"); if (sb) sb.addEventListener("toggle", () => ls.set("mcc_sf_open", sb.open ? "1" : "0"));
     const rb = $("mccRvBox"); if (rb) rb.addEventListener("toggle", () => ls.set("mcc_rv_open", rb.open ? "1" : "0"));
+    const nb = $("mccNeoBox"); if (nb) nb.addEventListener("toggle", () => ls.set("mcc_neo_open", nb.open ? "1" : "0"));
+    // 口コミのテーマの札：そのテーマの口コミだけを開く・閉じる（描き直さずにその場で）
+    if (rb) rb.querySelectorAll("[data-rvt]").forEach((b) => b.addEventListener("click", () => {
+      const l = rb.querySelector(`[data-rvl="${b.dataset.rvt}"]`); if (!l) return;
+      l.hidden = !l.hidden; b.setAttribute("aria-expanded", l.hidden ? "false" : "true");
+    }));
+    clampMore($("mccLeft"));   // 過去の商談の長い失注理由に「…全文を読む」を付ける
+  }
+  // 長いメモを読みやすくする（2026-12-15 福井さん「改行が無くて読みにくい」）。
+  //   SF や BALES のメモは1行に詰めて書かれていることが多いので、表示するときだけ区切りで改行する（元の記録は変えない）。
+  //   区切るのは、文の終わりの「。」、見出しの記号（【 ■ ● ※ ① など）の前、空白のあとの「・」「1.」（箇条書き）、2つ以上続く空白。
+  //   「福井・田中」のような名前の中の「・」は、前に空白が無いので区切らない
+  function readable(s) {
+    let x = String(s || "").replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "");
+    x = x.replace(/[ 　]{2,}/g, "\n");
+    x = x.replace(/。(?![」』）)。\n]|$)/g, "。\n");
+    x = x.replace(/([^\n])[ 　]*(?=[【■□●◆◇★☆▼▽※]|[①-⑳])/g, "$1\n");
+    x = x.replace(/([^\n])[ 　]+(?=(?:・|\d{1,2}[.)．）])\s*\S)/g, "$1\n");
+    return x.replace(/\n{3,}/g, "\n\n").trim();
+  }
+  // 決まった行数で切った長い文に「…全文を読む」を付ける（2026-12-15 福井さん「文字数がオーバーしているものを…で全文読めるように」）。
+  //   data-clamp を付けた要素のうち、実際にはみ出しているものだけに付ける（短い文に付けて迷わせない）。
+  //   画面に出ていない（高さが0の）ときは、文字数と行数で見積もる。文そのものを押しても開く・たたむ（文字を選んでいるときは動かさない）
+  function clampMore(root) {
+    if (!root) return;
+    requestAnimationFrame(() => root.querySelectorAll("[data-clamp]:not([data-more])").forEach((el) => {
+      const tx = el.textContent || "", lines = Number(el.dataset.clamp) || 6;
+      const over = el.clientHeight ? el.scrollHeight > el.clientHeight + 2 : tx.length > lines * 22 || tx.split("\n").length > lines;
+      if (!over) return;
+      el.dataset.more = "1"; el.classList.add("long"); el.title = "押すと全部読めます（もう一度押すとたたみます）";
+      const b = document.createElement("button"); b.type = "button"; b.className = "mcc-tmore"; b.textContent = "…全文を読む";
+      const tg = () => { const o = el.classList.toggle("open"); b.textContent = o ? "たたむ" : "…全文を読む"; };
+      el.addEventListener("click", () => { if (!String(window.getSelection?.() || "")) tg(); });
+      b.addEventListener("click", (e) => { e.stopPropagation(); tg(); });
+      el.after(b);
+    }));
   }
   // 口コミ（2026-12-14 福井さん「テレアポ画面に口コミ表示を追加」）。OpenWork・転職会議・就活会議・Indeed の口コミの要点を、会社×職種で出す。
   //   会社を開いたあとに別に読む（1社の中身の読み込みを重くしない）。口コミが無い会社では何も出さない（左の列を伸ばさない）。
@@ -1021,11 +1156,67 @@
     const http = (u) => /^https?:\/\//i.test(String(u || ""));
     // サイトの総合評価：文言そのものをサイトの会社ページへのリンクにする（「出典」とは書かない。2026-12-07 現場の声）
     const head = srcs.map((s) => { const t = `${esc(s.name)}${s.score != null ? ` ${(+s.score).toFixed(1)}` : ""}${s.count ? `（${+s.count}件）` : ""}`; return http(s.url) ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">${t}</a>` : `<span>${t}</span>`; }).join("");
-    const li = items.map((x) => `<li class="${x.match ? "hit" : ""}"><div class="mcc-rv-h"><span class="mcc-rv-s">${esc(x.srcName || x.source)}</span>${x.role ? `<b title="${esc(x.role_cat || "")}">${esc(x.role)}</b>` : ""}${x.rating != null ? `<span class="mcc-rv-r" title="この口コミの評価（5段階）">評価 ${(+x.rating).toFixed(1)}</span>` : ""}<small>${esc([x.topic, x.posted, x.kind === "student" ? "学生の選考" : ""].filter(Boolean).join("・"))}</small></div>
-      ${http(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.gist)}</a>` : esc(x.gist)}</li>`).join("");
-    const sum = items.length ? `${items.length}件${hits ? `・募集職種と同じ ${hits}件` : ""}` : "総合評価だけ";
-    return `<details class="mcc-facts mcc-rv" id="mccRvBox" ${ls.get("mcc_rv_open") === "1" ? "open" : ""}><summary><b>口コミ</b><small title="口コミサイトの要点です。元の文は、要点を押すとサイトで読めます">${sum}</small></summary>
-      ${head ? `<div class="mcc-rv-src">${head}</div>` : ""}${li ? `<ul class="mcc-rv-list">${li}</ul>` : ""}</details>`;
+    const one = (x) => `<li class="${x.match ? "hit" : ""}"><div class="mcc-rv-h"><span class="mcc-rv-s">${esc(x.srcName || x.source)}</span>${x.role ? `<b title="${esc(x.role_cat || "")}">${esc(x.role)}</b>` : ""}${x.rating != null ? `<span class="mcc-rv-r" title="この口コミの評価（5段階）">評価 ${(+x.rating).toFixed(1)}</span>` : ""}<small>${esc([x.topic, x.posted, x.kind === "student" ? "学生の選考" : ""].filter(Boolean).join("・"))}</small></div>
+      ${http(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.gist)}</a>` : esc(x.gist)}</li>`;
+    const li = items.map(one).join("");
+    // 要点（2026-12-15 福井さん「口コミがめちゃくちゃ見にくい。テレアポで活用できそうなものに絞り、一目でわかるようにまとめて表示」）。
+    //   テーマ（サーバーの digestReviews）ごとに代表の1件だけを1〜2行で並べる。採用の困りごと（赤みの札）が先。
+    //   札を押すと、そのテーマの口コミだけをその場で開く。全部の口コミは下の「すべての口コミ」にたたんでおく
+    const dg = R && R.digest && Array.isArray(R.digest.themes) ? R.digest : null;
+    const byId = new Map(items.map((x) => [x.id, x]));
+    //   同じ口コミが2つのテーマの代表になったとき（その口コミしか無いとき）は、1行に札を2つ並べる（同じ文を2行出さない）
+    const rows = [];
+    if (dg) for (const t of dg.themes) { const id = t.pick != null ? t.pick : t.ids[0]; if (!byId.has(id)) continue;
+      const r = rows.find((x) => x.id === id); if (r) r.ts.push(t); else rows.push({ id, ts: [t] }); }
+    const dig = rows.map(({ id, ts }) => { const top = byId.get(id);
+      const g = http(top.url) ? `<a class="mcc-rv-g" href="${esc(top.url)}" target="_blank" rel="noopener" title="${esc(`${top.srcName || ""}${top.role ? `・${top.role}` : ""}：${top.gist}`)}">${esc(top.gist)}</a>` : `<span class="mcc-rv-g">${esc(top.gist)}</span>`;
+      const chips = ts.map((t) => `<button type="button" class="mcc-rv-t ${esc(t.kind)}" data-rvt="${esc(t.k)}" title="${t.n > 1 ? `このテーマの口コミ ${+t.n}件を開く` : "このテーマの口コミは1件です"}">${esc(t.label)}<b>${+t.n}</b></button>`).join("");
+      const lists = ts.filter((t) => t.n > 1).map((t) => `<ul class="mcc-rv-list" data-rvl="${esc(t.k)}" hidden>${t.ids.map((i) => byId.get(i)).filter(Boolean).map(one).join("")}</ul>`).join("");
+      return `<li><span class="mcc-rv-ts">${chips}</span>${g}${lists}</li>`; }).join("");
+    const scores = srcs.filter((s) => s.score != null).map((s) => `${esc(s.name)} ${(+s.score).toFixed(1)}`).join("・");
+    const sum = items.length ? (dg ? `要点 ${+dg.used}件／全${items.length}件` : `${items.length}件${hits ? `・募集職種と同じ ${hits}件` : ""}`) : "総合評価だけ";
+    const all = li ? (dig ? `<details class="mcc-rv-all"><summary>すべての口コミ ${items.length}件${hits ? `（募集職種と同じ ${hits}件が先）` : ""}</summary>${head ? `<div class="mcc-rv-src">${head}</div>` : ""}<ul class="mcc-rv-list">${li}</ul></details>`
+      : `${head ? `<div class="mcc-rv-src">${head}</div>` : ""}<ul class="mcc-rv-list">${li}</ul>`) : (head ? `<div class="mcc-rv-src">${head}</div>` : "");
+    // 開いた・閉じたは覚える。要点にしてから短くなったので、はじめは開いて出す
+    return `<details class="mcc-facts mcc-rv" id="mccRvBox" ${ls.get("mcc_rv_open") !== "0" ? "open" : ""}><summary><b>口コミ</b><small title="口コミサイトの要点です。元の文は、要点を押すとサイトで読めます">${sum}</small>${scores ? `<span class="mcc-rv-sc" title="サイトの総合評価（5段階）">${scores}</span>` : ""}</summary>
+      ${dg && dg.hook ? `<p class="mcc-rv-hook">${esc(dg.hook)}</p>` : ""}${dig ? `<ul class="mcc-rv-dig">${dig}</ul>` : ""}${all}</details>`;
+  }
+  // ネオキャリアとの接点（NEOEN。2026-12-21 福井さん「架電画面に NEOEN の弊社接触情報を表示」）。
+  //   kincall のかけるの会社情報と同じ中身（全社で何回・どの事業部が・いつ会ったか、先方のだれと、社内のだれに聞けるか、取引履歴）を、口コミと同じたたむ欄で出す。
+  //   会社を開いたあとに別に読む（1社の中身の読み込みを重くしない）。まだ読めていない会社は、NEOEN を開いている Chrome が読みにいくので、15秒おきに6回まで見直す
+  async function loadNeoen(id, again = 0) {
+    try {
+      const j = await api(`/api/mccall/leads/${id}/neoen`);
+      if (!S.d || S.d.lead.id !== id) return;
+      S.neo = { leadId: id, item: j.item || null, queued: !!j.queued }; drawLeft();
+      if (!j.item && j.queued && again < 6) setTimeout(() => { if (S.d && S.d.lead.id === id) loadNeoen(id, again + 1); }, 15000);
+    } catch { if (S.d && S.d.lead.id === id) S.neo = { leadId: id, item: null }; }   // 読めなくても架電は止めない（接点は参考の情報）
+  }
+  function neoenHtml(d) {
+    const N = S.neo && S.neo.leadId === d.lead.id ? S.neo : null;
+    if (!N || (!N.item && !N.queued)) return "";
+    const it = N.item;
+    const box = (sub, body, open) => `<details class="mcc-facts mcc-neo" id="mccNeoBox" ${open ? "open" : ""}><summary><svg class="mcc-neo-i" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M3 19c.8-3 2.8-4.5 5-4.5s4.2 1.5 5 4.5M11 19c.8-3 2.8-4.5 5-4.5s4.2 1.5 5 4.5"/></svg><b>ネオキャリアとの接点</b><small title="NEOEN（全社の接点ナビ）から読んだ、ネオキャリアの各事業部とこの会社の接点です">${sub}</small></summary>${body}</details>`;
+    if (!it) return box("NEOEN から読み込み待ち", `<div class="mcc-neo-note">NEOEN を開いている Chrome が読みにいきます。少しすると出ます。</div>`, false);
+    const at = it.fetchedAt ? `${esc(String(it.fetchedAt).slice(5, 10).replace("-", "/"))} 時点` : "";
+    const tags = (xs, cls = "") => `<div class="mcc-neo-tags">${xs.map((x) => `<span class="${cls}"${x.t ? ` title="${esc(x.t)}"` : ""}>${esc(x.v)}</span>`).join("")}</div>`;
+    const dealHtml = (it.deals || []).length ? `<div class="mcc-neo-l">取引履歴</div>${tags(it.deals.map((v) => ({ v })), "deal")}` : "";
+    if (it.status === "none") return box(`接点なし${at ? `・${at}` : ""}`, `<div class="mcc-neo-note">NEOEN にこの会社との接点はありません。</div>${dealHtml}`, !!dealHtml && ls.get("mcc_neo_open") !== "0");
+    if (it.status === "many") return box("似た名前の会社あり", `<div class="mcc-neo-note">NEOEN に似た名前の会社が ${(it.cands || []).length}社 あり、決めきれませんでした。</div>${(it.cands || []).map((c) => `<div class="mcc-neo-p"><b>${esc(c.name)}</b><span>${esc([c.total != null ? `${c.total}回` : "", c.last ? `最終 ${c.last}` : ""].filter(Boolean).join("・"))}</span></div>`).join("")}`, ls.get("mcc_neo_open") !== "0");
+    const stat = (l, v) => `<div class="mcc-neo-s"><span>${l}</span><b>${esc(v == null || v === "" ? "—" : String(v))}</b></div>`;
+    const row = (name, sub) => `<div class="mcc-neo-p"><b>${esc(name)}</b><span>${esc(sub)}</span></div>`;
+    const sum = [it.total != null ? `${it.total}回` : "", it.last ? `最終 ${it.last}` : "", it.rank ? `優先度 ${it.rank}` : ""].filter(Boolean).join("・") || at;
+    const body =
+      `<div class="mcc-neo-stats">${stat("接点", it.total != null ? `${it.total}回` : "")}${stat("事業部", it.units)}${stat("最後に会った日", it.last)}</div>` +
+      (it.rank ? `<div class="mcc-neo-sub">優先度 <b>${esc(it.rank)}</b>${it.rankText ? `（${esc(it.rankText)}）` : ""}</div>` : "") +
+      ((it.first || it.industry) ? `<div class="mcc-neo-sub">${esc([it.first ? `初めて会った日 ${it.first}` : "", it.industry].filter(Boolean).join("・"))}</div>` : "") +
+      ((it.contacts || []).length ? `<div class="mcc-neo-l">先方で会っていた人</div>${it.contacts.map((c) => row(c.name, [c.guess ? "件名からの推定" : c.n ? `${c.n}回` : "", c.last ? `最終 ${c.last}` : ""].filter(Boolean).join("・"))).join("")}` : "") +
+      ((it.unitTags || []).length ? `<div class="mcc-neo-l">会っている事業部</div>${tags([...it.unitTags.map((u) => ({ v: `${u.k}${u.n ? ` ${u.n}回` : ""}`, t: u.full })), ...(it.unitMore ? [{ v: `+${it.unitMore}` }] : [])])}` : "") +
+      ((it.people || []).length ? `<div class="mcc-neo-l">社内で聞ける人</div>${it.people.map((x) => row(x.name, x.top ? "一番よく会っている人" : [x.unit, `${x.n}回`, x.last ? `最終 ${x.last}` : ""].filter(Boolean).join("・"))).join("")}` : "") +
+      ((it.history || []).length ? `<div class="mcc-neo-l">最近の接点</div>${it.history.map((h) => row(h.date, [h.unit, h.name].filter(Boolean).join("・"))).join("")}` : "") +
+      dealHtml + (at ? `<div class="mcc-neo-at">NEOEN・${at}</div>` : "");
+    // 開いた・閉じたは覚える。接点がある会社は話のきっかけになるので、はじめは開いて出す
+    return box(esc(sum), body, ls.get("mcc_neo_open") !== "0");
   }
   // BALES（DOC）の欄もたたんで出す（2026-12-06 オーナー決定。電話番号が複数ある会社・BALES の項目が多い会社で左の列がはみ出していたため）。
   //   会社の項目と同じ形：閉じた状態で出し、押すと開く。開いた・閉じたは覚えておく
@@ -1061,7 +1252,7 @@
           return lost ? '<div class="mcc-opp-c none"><small>先方の担当者</small>SF に書かれていません</div>' : "";
         })()}
         ${o.lost ? `<div class="mcc-gl-lost"><small>失注理由</small>${esc(o.lost)}</div>` : lost ? '<div class="mcc-gl-lost"><small>失注理由</small>SF に書かれていません</div>' : ""}
-        ${o.detail ? `<p class="mcc-opp-d">${esc(o.detail)}</p>` : ""}</div>`;
+        ${o.detail ? `<p class="mcc-opp-d" data-clamp="3">${esc(readable(o.detail))}</p>` : ""}</div>`;
     }).join("");
     const lostN = os.filter((o) => /失注/.test(o.stage)).length;
     return `<div class="mcc-opps"><h3>過去の商談${lostN ? `<small>過去失注：前の失注理由をふまえて話す</small>` : ""}</h3>${rows}</div>`;
@@ -1281,6 +1472,49 @@
     w.querySelector("#mccEPhAdd").addEventListener("click", () => { w.querySelector("#mccEPhs").insertAdjacentHTML("beforeend", phRow()); bindDel(); });
     w.querySelector("#mccECtAdd").addEventListener("click", () => { w.querySelector("#mccECts").insertAdjacentHTML("beforeend", ctRow()); bindDel(); });
     bindDel();
+  }
+
+  // 採用の情報を直す（2026-12-22 福井さん「架電時に採用目標人数や検討時期などを編集して新しく更新できるように」）。
+  //   右のヒアリング欄は担当者につながってからしか出ないので、受付で聞いたときや、かける前に気づいたときもここで直せるようにする。
+  //   保存先は右のヒアリング欄と同じ（mc_call_leads.hearing）。直した欄は「この通話で手で直した欄」になり、架電メモの値で上書きされない
+  function hearEditDialog() {
+    if (!S.d || !S.f) return; const L = S.d.lead; const H = { ...(L.hearing || {}), ...(S.f.hearing || {}) };
+    const MONTHS = [...Array.from({ length: 12 }, (_, i) => `${i + 1}月`), "未定"];
+    const C = needOpts(); const np = needParse(H.need);
+    const mSel = (id, k) => `<select id="${id}" class="mcc-sel"><option value="">${H[k] ? `今のまま（${esc(H[k])}）` : "選ぶ"}</option>${MONTHS.map((m) => `<option${m === H[k] ? " selected" : ""}>${m}</option>`).join("")}</select>`;
+    const num = (id, k) => `<input id="${id}" type="number" min="0" max="99999" inputmode="numeric" value="${H[k] != null && H[k] !== "" ? esc(H[k]) : ""}" placeholder="人数" />`;
+    const chips = (part) => `<div class="mcc-chips" data-hepart="${part}">${(C[part] || []).map((x) => `<button type="button" class="mcc-chip" data-v="${esc(x)}" aria-pressed="${np[part].includes(x)}">${esc(x)}</button>`).join("")}</div>`;
+    const w = dialog(`採用の情報を直す：${L.company || ""}`, "いま聞いた値に直します。空にした欄は今の値のままです。保存すると左の「最新のヒアリング情報」とヒアリング欄にすぐ出ます（SF へは記録したときに書きます）。", "保存する", async (w) => {
+      const v = (id) => w.querySelector(id).value.trim();
+      const want = { when: v("#mccHeWhen"), start28: v("#mccHeS28"), target: v("#mccHeTarget"), hired: v("#mccHeHired"), contact: v("#mccHeContact") };
+      const pick = (part) => [...w.querySelectorAll(`[data-hepart="${part}"] [aria-pressed="true"]`)].map((b) => b.dataset.v);
+      const pains = pick("pains"), who = pick("who");
+      if (pains.length || who.length) want.need = needText({ pains, who, other: pains.includes("その他") ? np.other : "" });
+      const changed = Object.fromEntries(Object.entries(want).filter(([k, x]) => x !== "" && String(x) !== String(H[k] ?? "")));
+      if (!Object.keys(changed).length) { toast("変わったところはありません"); return; }
+      const j = await post(`/api/mccall/leads/${L.id}/hearing`, { ...changed, callbackId: S.f.callbackId, inbound: isInbound(L.id) ? S.inbound.id : null });
+      if (!S.d || S.d.lead.id !== L.id) return;
+      L.hearing = j.hearing; S.cache.delete(L.id);
+      // この通話で手で直した欄として覚える（右のヒアリング欄にも同じ値を出し、記録のときにメモで上書きしない）
+      for (const [k, x] of Object.entries(changed)) { S.f.hearing[k] = x; (S.f.hand ||= new Set()).add(k); }
+      if (changed.need) { S.f.editedNeed.add("pains"); S.f.editedNeed.add("who"); }
+      toast("採用の情報を直しました");
+      try { const d = await api(`/api/mccall/leads/${L.id}`); if (S.d && S.d.lead.id === L.id) { S.d.glance = d.glance; S.d.lead.hearing = d.lead.hearing; } } catch { /* 左の欄は次に開いたときに新しくなる */ }
+      drawLeft(); drawWork(); hRefresh(); queueMemoFx(0);
+    }, `<div class="mcc-hedit">
+      <label class="mcc-field">検討時期${mSel("mccHeWhen", "when")}</label>
+      <label class="mcc-field">28卒の選考開始${mSel("mccHeS28", "start28")}</label>
+      <label class="mcc-field">採用目標人数（27卒）${num("mccHeTarget", "target")}</label>
+      <label class="mcc-field">内定承諾人数${num("mccHeHired", "hired")}</label>
+      <label class="mcc-field">接触人数${num("mccHeContact", "contact")}</label>
+      <div class="mcc-field mcc-hedit-wide">採用の困りごと${chips("pains")}</div>
+      <div class="mcc-field mcc-hedit-wide">ほしい人${chips("who")}</div></div>`);
+    w.querySelectorAll("[data-hepart] .mcc-chip").forEach((b) => b.addEventListener("click", () => {
+      const on = b.getAttribute("aria-pressed") !== "true";
+      // 「特に困っていない」はほかの困りごとと一緒に選べない（ヒアリング欄と同じ）
+      if (on && b.closest("[data-hepart='pains']")) b.parentElement.querySelectorAll(".mcc-chip").forEach((o) => { if ((b.dataset.v === "特に困っていない") !== (o.dataset.v === "特に困っていない")) o.setAttribute("aria-pressed", "false"); });
+      b.setAttribute("aria-pressed", String(on));
+    }));
   }
 
   // 中央：発信 → 到達の段階 → 中身。選ぶたびに同じ場所で入れ替わる（一度に聞くのは1つ）
@@ -1510,7 +1744,8 @@
             <option value="">${canPick ? "結果を選んでください" : "発信すると選べます"}</option>
             ${rs.map((c, i) => `<option value="${esc(c.k)}" ${c.k === cur ? "selected" : ""}>${i < 10 ? `${(i + 1) % 10}. ` : ""}${esc(c.label)}</option>`).join("")}</select></label>
           ${f.outcome === "reject" ? `<label class="mcc-field">断りの理由<select class="mcc-sel" id="mccReason"><option value="">理由を選んでください</option>${reasons.map((r, i) => `<option value="${esc(r)}" ${r === f.reason ? "selected" : ""}>${(i + 1) % 10}. ${esc(r)}</option>`).join("")}</select></label>` : ""}
-          ${f.outcome === "apo" ? `<label class="mcc-field mcc-apo-in">アポの日時<input type="datetime-local" id="mccApo" value="${esc(f.apoAt)}" /></label>` : ""}
+          ${f.outcome === "apo" ? `<label class="mcc-field mcc-apo-in">アポの日時<input type="datetime-local" id="mccApo" value="${esc(f.apoAt)}" /></label>
+            <label class="mcc-field">商談の長さ<select class="mcc-sel" id="mccApoMin" title="カレンダーの予定・先方への案内メール・担当 FS への知らせが、この長さで出ます。「標準」は担当 FS のいつもの長さです">${apoMinOpts(f.apoMin)}</select></label>` : ""}
         </div>
         ${f.outcome === "closed" ? bizHtml() : ""}
         ${f.step === "when" && f.outcome === "absent" ? bandsHtml() : ""}
@@ -1556,7 +1791,7 @@
     const cn = $("mccConnect"); if (cn) cn.addEventListener("click", () => connect(true));
     bindFocus();
     if (showSlots) bindSlots($("mccSlots"));
-    if (showSlots && (!S.slots || (S.slotsKind || "") !== slotKind())) loadSlots();
+    if (showSlots && (!S.slots || (S.slotsKind || "") !== slotKey())) loadSlots();
     $("mccRec").addEventListener("click", record);
     // 発信したら受付の段階へ。日程の候補もこの時点で裏で読んでおく（担当者につながったらすぐ出せるように）
     //   もう発信しているのに押されたとき（描き直す前の一瞬に、手の「かける」と自動の発信が重なったとき）は、2本目をかけない（2026-12-05 コールモード）
@@ -1574,6 +1809,7 @@
       armT = setTimeout(() => { redial.classList.remove("armed"); lbl.textContent = was; }, 4000);
     }); }
     const hang = $("mccHang"); if (hang) hang.addEventListener("click", () => hangHelp(false));
+    const am = $("mccApoMin"); if (am) am.addEventListener("change", () => changeApoMin(am.value));
     const apo = $("mccApo"); if (apo) { apo.addEventListener("input", () => {
       S.f.apoAt = apo.value; S.f.apoWho = ""; S.f.apoOther = false;
       $("mccApoWho")?.remove();
@@ -1601,7 +1837,7 @@
     const na = $("mccNextAt"); if (na) { na.addEventListener("click", () => { try { na.showPicker && na.showPicker(); } catch { /* 開けないときは手入力のまま */ } }); na.addEventListener("input", () => pickManual(na.value)); na.addEventListener("keydown", (e) => { if (e.key === "Enter" && S.f.nextAt && ready()) { e.preventDefault(); record(); } }); }
     const nr = $("mccNoRetry"); if (nr) nr.addEventListener("click", () => { S.f.noRetry = true; drawCenter(); });
     c.querySelectorAll("[data-later]").forEach((b) => b.addEventListener("click", () => { S.f.nextAt = b.dataset.later; S.f.nextLabel = b.dataset.ll || ""; S.f.noRetry = !b.dataset.later ? S.f.noRetry : false; drawCenter(); }));
-    drawFill(); queueFill(); drawAsk(); bindImp();
+    drawFill(); queueFill(); drawAsk(); bindImp(); drawOwner();
   }
   // ---- 足りない情報を聞く（2026-11-30 福井さん Item 15「架電画面で足りないものを聞く」）----
   //   開いた会社の未確認の項目のうち、アポに効く順に最大2問だけを、担当者につながったら中央に出す（入力を増やしすぎない「引き算」）。
@@ -1633,7 +1869,7 @@
       ${items.map((it) => `<div class="mcc-ask-q"><span>${esc(it.q || it.label)}</span><div class="mcc-chips">${ctl(it)}</div></div>`).join("")}</div>`;
     const id = a.id;
     const send = async (k, v) => {
-      try { const j = await post(`/api/mccall/leads/${id}/fill`, { k, v, via: "call" }); if (S.d && S.d.lead.id === id && j.hearing) { S.d.lead.hearing = j.hearing; S.cache.delete(id); } a.done[k] = true; drawAsk(); }
+      try { const j = await post(`/api/mccall/leads/${id}/fill`, { k, v, via: "call" }); if (S.d && S.d.lead.id === id && j.hearing) { S.d.lead.hearing = j.hearing; S.cache.delete(id); if (S.f) (S.f.hand ||= new Set()).add(k); } a.done[k] = true; drawAsk(); }
       catch (e) { toast(`入れられませんでした：${e.message}`); }
     };
     box.querySelectorAll("[data-ask]").forEach((b) => b.addEventListener("click", () => send(b.dataset.ask, JSON.parse(b.dataset.v))));
@@ -1649,8 +1885,10 @@
     if (!S.d || !S.f) { box.innerHTML = ""; box._f = null; return; }
     if (box._f === S.f && box.querySelector("#mccMemo")) return;
     box._f = S.f;
-    box.innerHTML = `<label class="mcc-field mcc-memo" title="Ctrl+Enter で記録">架電メモ<textarea id="mccMemo" placeholder="話したこと、次に確認すること（例：担当者メール：yamada@example.jp）">${esc(S.f.memo)}</textarea></label>`;
+    box.innerHTML = `<label class="mcc-field mcc-memo" title="Ctrl+Enter で記録">架電メモ<textarea id="mccMemo" placeholder="話したこと、次に確認すること（例：6月から検討・27卒は5名採用予定・担当者メール：yamada@example.jp）">${esc(S.f.memo)}</textarea></label>
+      <div class="mcc-memofx" id="mccMemoFx" hidden aria-live="polite"></div>`;
     const m = box.querySelector("#mccMemo");
+    if (S.f.memo) queueMemoFx(0);
     m.addEventListener("input", () => {
       S.f.memo = m.value;
       // 書きかけは会社ごとに残す（記録する前に別の会社へ移っても、戻ったら続きから書ける）
@@ -1660,8 +1898,25 @@
         S.f.memoHearing = values;
         if (phase() === "person") { drawWork(); hRefresh(); }
       }
-      queueFill();
+      queueFill(); queueMemoFx();
     });
+  }
+  // 架電メモから会社の情報が変わるところの下書き（2026-12-22 福井さん）。書くのは記録したときで、ここは何が変わるかを見せるだけ。
+  //   読み方はサーバー（server/mcmemofacts.js）の1か所。打つのが止まってから0.7秒後に1回だけ聞く（打つたびには呼ばない）
+  let memoFxTimer = 0;
+  function queueMemoFx(ms = 700) { clearTimeout(memoFxTimer); memoFxTimer = setTimeout(loadMemoFx, ms); }
+  async function loadMemoFx() {
+    const box = $("mccMemoFx"); if (!box || !S.d || !S.f) return;
+    const L = S.d.lead, memo = S.f.memo || "", hand = handList();
+    if (!memo.trim()) { box.hidden = true; box.innerHTML = ""; box._sig = ""; return; }
+    const sig = `${L.id}|${hand.join(",")}|${memo}`; if (box._sig === sig) return; box._sig = sig;
+    try {
+      const j = await post(`/api/mccall/leads/${L.id}/memo-facts/preview`, { memo, hearHand: hand, callbackId: S.f.callbackId, inbound: isInbound(L.id) ? S.inbound.id : null });
+      if (!S.d || S.d.lead.id !== L.id || box._sig !== sig) return;
+      const ch = j.changes || []; const cut = (v) => (String(v).length > 28 ? `${String(v).slice(0, 27)}…` : String(v));
+      box.hidden = !ch.length;
+      box.innerHTML = ch.length ? `<b>記録すると会社の情報を更新</b>${ch.map((c) => `<span title="メモの「${esc(c.why)}」から読みました">${esc(c.label)}：${c.from ? `<s>${esc(cut(c.from))}</s>→` : ""}<em>${esc(cut(c.to))}</em></span>`).join("")}` : "";
+    } catch { box.hidden = true; }
   }
   // 右の「聞けたこと」の欄：受付と話している間は受付で聞けたこと、担当者につながったらヒアリング（2026-11-23 福井さん）。
   //   今まで中央で結果を選んだあとに出ていたので、不在（押した瞬間に記録）では担当者名・いる時間を入れる場所がなかった
@@ -1843,8 +2098,12 @@
     const value = S.f.hearing[k] || S.d?.lead.hearing?.[k];
     return value != null && value !== "" ? String(value) : hDefault(k);
   };
-  const memoValue = (k) => !Object.hasOwn(S.f.hearing, k) && !storedHearing(k) ? S.f.memoHearing[k] : "";
-  const hv = (k) => k === "need" ? hearingNeed() : storedHearing(k) || memoValue(k) || "";
+  // 架電メモに書いた値は、前に入っていた値より新しいので上書きする（2026-12-22 福井さん「メモで上書き」）。この通話で手で直した欄だけはメモより先
+  const memoValue = (k) => !Object.hasOwn(S.f.hearing, k) ? S.f.memoHearing[k] || "" : "";
+  const hv = (k) => k === "need" ? hearingNeed() : memoValue(k) || storedHearing(k) || "";
+  // この通話で手で入れた・直した欄（記録のときに送り、サーバーがメモで上書きしないようにする）。
+  //   ヒアリング欄は欄を離れると保存されるので、サーバーは「前の値と違うか」では手で直したかを見分けられない
+  const handList = () => [...new Set([...Object.keys(S.f.hearing || {}), ...(S.f.editedNeed && S.f.editedNeed.size ? ["need"] : []), ...(S.f.hand || [])])];
   // 採用管理ツールの値は「利用している：HRMOS」の形（server/mchearing.js の atsSplit と同じ。名前は「／」を除いて20字まで）
   const atsSplitC = (v) => { const m = /^(利用している|利用していない)(?:：(.*))?$/.exec(String(v || "").trim()); return m ? { state: m[1], name: m[1] === "利用している" ? String(m[2] || "").replace(/[／\s]+/g, " ").trim().slice(0, 20) : "" } : { state: "", name: "" }; };
   const atsJoinC = (a) => a.state === "利用している" && a.name ? `利用している：${a.name}` : a.state || "";
@@ -1868,7 +2127,8 @@
     if (!name || !KANJI.test(name)) block.push({ key: "name", label: name ? "担当者名（漢字で）" : "担当者名" });
     if (!MAILRE.test(hv("mail").trim())) block.push({ key: "mail", label: "メールアドレス" });
     if (hv("tel").normalize("NFKC").replace(/[^0-9]/g, "").length < 9) block.push({ key: "tel", label: "電話番号" });
-    for (const it of HI()) if (it.group === "req" && hShown(it) && !hFilled(it)) block.push({ key: it.k, label: it.label });
+    // 「ヒアリングできなかった（メールで聞く）」を選んだアポは、必須の7項目を問わない（2026-12-15 福井さん。サーバーの apoCheck の byMail と同じ）
+    if (!(S.f && S.f.hearByMail)) for (const it of HI()) if (it.group === "req" && hShown(it) && !hFilled(it)) block.push({ key: it.k, label: it.label });
     // 予算が無いときに止める決まり・優先課題の知らせは、2026-12-01 の型で聞かなくなったのでやめた（サーバーの apoCheck と同じ）
     const budgetBlocked = "";
     return { block, warn, budgetBlocked };
@@ -1956,11 +2216,20 @@
     const an = $("mccApoNeed"); if (an) an.innerHTML = apoNeedHtml();
     refreshFoot();
   }
+  // 電話でヒアリングできなかったときの選択（2026-12-15 福井さん「アポとるときにヒヤリングできずメールでヒヤリングの選択肢を選べるように」）。
+  //   必須の7項目がまだ空いているとき（か、もう選んでいるとき）だけ出す。選ぶと必須の7項目を空のまま記録でき、予定には「メールで確認中」と出る
+  function byMailHtml() {
+    const miss = HI().some((it) => it.group === "req" && hShown(it) && !hFilled(it));
+    if (S.f.reach !== "person" || !(miss || S.f.hearByMail)) return "";
+    return `<label class="mch-bymail"><input type="checkbox" id="mccHearByMail" ${S.f.hearByMail ? "checked" : ""}> ヒアリングできなかった（メールで聞く）</label>
+      ${S.f.hearByMail ? `<p class="mcc-note">必須のヒアリングが空でもアポにできます。記録の前に、先方へヒアリングのメールを送ってください。返信が来たら、アポの予定に自動で入ります。</p>
+      <button type="button" class="mcc-btn" data-hearmail>${ICO.mail}ヒアリングのメールを送る</button>` : ""}`;
+  }
   function apoNeedHtml() {
     if (!S.f || S.f.outcome !== "apo") return "";
-    const ck = apoCheckC();
-    if (!ck.block.length && !ck.budgetBlocked) return "";
-    return `<div class="mch-stat ng">
+    const ck = apoCheckC(); const bm = byMailHtml();
+    if (!ck.block.length && !ck.budgetBlocked) return bm ? `<div class="mch-stat ok">${bm}</div>` : "";
+    return `<div class="mch-stat ng">${bm}
       <button type="button" id="mccGoHearing" class="mcc-btn" data-hearing-jump="${esc(ck.block[0]?.key || "budget3m")}">アポに必要なヒアリングを入力</button>
       ${ck.budgetBlocked ? `<small>${esc(ck.budgetBlocked)}</small>` : ""}
       <div class="mch-missing">${ck.block.map(({ key, label }) => `<button type="button" class="mcc-btn" data-hearing-jump="${esc(key)}">${esc(label)}</button>`).join("")}</div>
@@ -2000,14 +2269,16 @@
     const key = part === "who" ? "need_who" : "need_pains";
     if (S.f.editedNeed.has(part)) return null;
     const stored = storedHearing("need"), parts = needParse(stored);
-    if (parts[part].length || (stored && !parts.who.length && !parts.pains.length)) return null;
-    return S.f.memoHearing[key];
+    // メモに書いた困りごと・ほしい人は前の選択より新しいので置きかえる（2026-12-22）。
+    //   前に自由に書いた文（選択肢に当たらない）は、困りごとがメモから読めたときだけ置きかえる（server/mcmemofacts.js と同じ決まり）
+    if (part === "who" && stored && !parts.who.length && !parts.pains.length && !(S.f.memoHearing.need_pains || []).length) return null;
+    const v = S.f.memoHearing[key]; return v && v.length ? v : null;
   }
   function hearingNeed() {
     const stored = storedHearing("need"), who = memoNeed("who"), pains = memoNeed("pains");
     if (!who && !pains) return stored;
     const parts = needParse(stored);
-    return needText({ who: who || parts.who, pains: pains || parts.pains });
+    return needText({ who: who || parts.who, pains: pains || parts.pains, other: pains ? "" : parts.other });
   }
   function hearingBody(includeMemo = true) {
     const value = includeMemo ? hv : storedHearing;
@@ -2111,7 +2382,7 @@
   // プルダウンで結果を選び直したら、前に選んだ結果の続き（理由・日時・掛け直し）を消してから選んだことにする
   //   instant＝コールモード中にマウス・タップで選んだとき（入力の要らない結果は、そのまま記録して次へ）
   function pickResult(k, label, instant = false) {
-    Object.assign(S.f, { callbackSource:"", customerQuote:"", reach: "", outcome: "", reason: "", apoAt: "", apoWho: "", nextAt: "", nextLabel: "", noRetry: false, step: "reach" });
+    Object.assign(S.f, { callbackSource:"", customerQuote:"", reach: "", outcome: "", reason: "", apoAt: "", apoMin: "", apoWho: "", nextAt: "", nextLabel: "", noRetry: false, step: "reach" });
     if (k) return choose(k, label, instant);
     drawCenter(); drawTalk(); drawWork(); queueFill();
   }
@@ -2121,7 +2392,7 @@
     //   担当者につながった状態の1段目で戻ると、受付の段階（10個の結果）へ戻る
     if (f.step === "reach") { if (!f.person) return; f.person = false; f.talkManual = null; }
     else if (f.step === "ready" && f.outcome === "reject") { f.reason = ""; f.step = "reason"; }
-    else Object.assign(f, { callbackSource:"", customerQuote:"", reach: "", outcome: "", reason: "", apoAt: "", apoWho: "", nextAt: "", noRetry: false, step: "reach", talkManual: null });
+    else Object.assign(f, { callbackSource:"", customerQuote:"", reach: "", outcome: "", reason: "", apoAt: "", apoMin: "", apoWho: "", nextAt: "", noRetry: false, step: "reach", talkManual: null });
     drawCenter(); drawTalk(); drawWork();
   }
 
@@ -2130,12 +2401,28 @@
   const toLocalInput = (iso) => { const d = new Date(iso); const p2 = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`; };
   //   顧客リスト（CS）の会社は、FS ではなく山田・山下の空きで出す（2026-12-01）。どちらの空きかで控えを分ける
   const slotKind = () => (S.d && S.d.lead && S.d.lead.src === "cust" ? "cs" : "");
-  const slotQ = (sep) => (slotKind() ? `${sep}lead=${encodeURIComponent(S.d.lead.id)}` : "");
+  //   商談の長さを選んだら、その長さがまるごと空いている枠だけを出す（控えも長さごとに分ける）（2026-12-24 福井さん）
+  const APO_MINS = [30, 45, 60, 90, 120];   // server/mccall.js の APO_MINS と同じ
+  const apoMinOpts = (v) => `<option value="">標準（ふだん60分）</option>${APO_MINS.map((m) => `<option value="${m}"${String(v) === String(m) ? " selected" : ""}>${m}分</option>`).join("")}`;
+  const apoMinNow = () => (S.f && S.f.apoMin) || "";
+  const slotKey = () => `${slotKind()}|${apoMinNow()}`;
+  const slotLen = () => (apoMinNow() && apoMinNow() !== "60" ? `${apoMinNow()}分枠` : "1時間枠");
+  const slotQ = (sep) => { const q = [slotKind() && `lead=${encodeURIComponent(S.d.lead.id)}`, apoMinNow() && `minutes=${apoMinNow()}`].filter(Boolean).join("&"); return q ? sep + q : ""; };
+  // 長さを変えたら空きを読み直す。選んでいた日時は残し、FS の名前は長さが変わると空いていないことがあるので消す（担当は記録のときにサーバーが選ぶ）
+  function changeApoMin(v) {
+    const f = S.f; f.apoMin = v; f.apoWho = ""; f.apoOther = false; f.dayOut = null;
+    drawCenter();   // 見出しの枠の長さも変わる。2週間の表は、控えの長さが違えばここで読み直す
+    if (f.slotDay) loadSlotDay(f.slotDay);
+    $("mccApoMin")?.focus();
+  }
   async function loadSlots() {
-    if (S.slotsAt && Date.now() - S.slotsAt < 5 * 60e3 && S.slots && S.slotsKind === slotKind()) return;
-    S.slots = { loading: true }; S.slotsKind = slotKind(); drawSlotsBox();
-    try { const j = await api(`/api/mccall/slots${slotQ("?")}`); S.slots = j; S.slotsAt = Date.now(); }
-    catch (e) { S.slots = { error: e.message }; }
+    if (S.slotsAt && Date.now() - S.slotsAt < 5 * 60e3 && S.slots && S.slotsKind === slotKey()) return;
+    const pending = S.slots = { loading: true }; S.slotsKind = slotKey(); drawSlotsBox();
+    let o;
+    try { o = await api(`/api/mccall/slots${slotQ("?")}`); }
+    catch (e) { o = { error: e.message }; }
+    if (S.slots !== pending) return;   // 読んでいる間に長さを変えたら、前の長さの空きは出さない
+    S.slots = o; if (!o.error) S.slotsAt = Date.now();
     drawSlotsBox();
   }
   // 日付を切り替えても、別の日の空きや読み込み中の結果が表示されないようにする
@@ -2144,7 +2431,7 @@
     f.slotDay = date;
     f.dayOut = null;
     S.dayCache = S.dayCache || new Map();
-    const ck = `${slotKind()}|${date}`;
+    const ck = `${slotKey()}|${date}`;
     const hit = date && S.dayCache.get(ck);
     if (hit && Date.now() - hit.at < 5 * 60e3) f.dayOut = hit.d;
     drawSlotTimes();
@@ -2194,7 +2481,7 @@
   function openSlotBig() {
     const o = S.slots; if (!o || !o.grid) return;
     const w = document.createElement("div"); w.className = "mcc-dlg"; w.setAttribute("role", "dialog"); w.setAttribute("aria-modal", "true"); w.setAttribute("aria-label", "2週間の空き");
-    w.innerHTML = `<div class="mcc-sg-wrap"><div class="mcc-slot-head"><h2>2週間の空き <small>1時間枠・明日から</small></h2><button type="button" class="mcc-btn" data-x>閉じる</button></div>${slotGridHtml(o, true)}</div>`;
+    w.innerHTML = `<div class="mcc-sg-wrap"><div class="mcc-slot-head"><h2>2週間の空き <small>${slotLen()}・明日から</small></h2><button type="button" class="mcc-btn" data-x>閉じる</button></div>${slotGridHtml(o, true)}</div>`;
     const prev = S.dlg; w._prev = prev; document.body.appendChild(w); S.dlg = w;
     const close = () => { w.remove(); S.dlg = prev && document.body.contains(prev) ? prev : null; };
     w.querySelector("[data-x]").addEventListener("click", close);
@@ -2248,7 +2535,7 @@
   function slotsHtml() {
     const mode = slotMode();
     return `<section id="mccSlots" aria-labelledby="mccSlotTitle">
-      <div class="mcc-slot-head"><h3 id="mccSlotTitle">空き日程 <small>1時間枠</small></h3>
+      <div class="mcc-slot-head"><h3 id="mccSlotTitle">空き日程 <small>${slotLen()}</small></h3>
         <div class="mcc-slot-tabs" role="group" aria-label="日程の探し方"><button type="button" data-stab="best" aria-pressed="${mode === "best"}">2週間</button><button type="button" data-stab="other" aria-pressed="${mode === "other"}">他の日程</button><button type="button" id="mccSlotBig" class="mcc-slot-big" title="名前まで見える大きな表で開く">${ICO.cal}大きく見る</button></div>
       </div>
       <div id="mccSlotBody">${mode === "best" ? slotBestHtml() : slotOtherHtml()}</div>
@@ -2355,17 +2642,24 @@
   // ---- 日程調整メール（2026-11-27 福井さん「メール経由で空き日程がわかる URL を作って、メールアポを取れるように」）----
   //   MOCHICA の FS のカレンダーの空きを出す URL を、あなたの Gmail で送る。お客様が時間を選ぶと、あなたのアポとして記録し、
   //   電話のアポと同じく担当 FS を決めて予定を入れ、Chat で知らせる。ほかの方法で送りたいときは「URL だけ作ってコピー」
+  // 「いまお客様に出せる空き」の文。担当 FS を指定したときは、その人のカレンダーからと書く
+  function bookSlotsText(pv) {
+    const who = pv.fs ? "指定した FS のカレンダーから" : "MOCHICA の FS のカレンダーから";
+    return pv.slots ? `いまお客様に出せる空き：<b>${esc(pv.slots)}枠</b>（${who}。明日から2週間・平日10〜18時・お昼を除く・1時間）`
+      : `いまお客様に出せる空きがありません${pv.why ? `（${esc(pv.why)}）` : ""}。送っても、お客様は時間を選べません`;
+  }
   async function sendBook() {
     if (!S.d) return; const L = S.d.lead;
     let pv;
     try { pv = await post(`/api/mccall/leads/${L.id}/book-mail/preview`, {}); } catch (e) { setNotice([{ kind: "danger", text: `日程調整のメールの準備ができませんでした：${e.message}` }]); return; }
     const w = dialog(`日程調整を送る：${pv.company}`, pv.google ? "中身を確かめてから「送る」を押してください。あなたの Gmail から送ります。" : "あなたの Google 連携がまだなので送れません。設定 → 外部連携 → Google でつないでください（URL だけ作ることはできます）。", "送る", async (w) => {
       const v = (id) => w.querySelector(id).value;
-      const r = await post(`/api/mccall/leads/${L.id}/book-mail/send`, { to: v("#mccBkTo").trim(), cc: v("#mccBkCc").trim(), subject: v("#mccBkSub").trim(), body: v("#mccBkBody") });
+      const r = await post(`/api/mccall/leads/${L.id}/book-mail/send`, { to: v("#mccBkTo").trim(), cc: v("#mccBkCc").trim(), subject: v("#mccBkSub").trim(), body: v("#mccBkBody"), fs: v("#mccBkFs") });
       toast(`日程調整のメールを ${r.to} に送りました${r.sf ? `（${r.sf}）` : ""}`);
       S.cache.delete(L.id); try { const d = await api(`/api/mccall/leads/${L.id}`); if (S.d && S.d.lead.id === L.id) { S.d = d; drawRight(); } } catch {}
     }, `<div style="display:grid;gap:8px;margin-top:12px">
-        <p class="mcc-note" style="${pv.slots ? "" : "color:var(--c-warn)"}">${pv.slots ? `いまお客様に出せる空き：<b>${esc(pv.slots)}枠</b>（MOCHICA の FS のカレンダーから。明日から2週間・平日10〜18時・お昼を除く・1時間）` : `いまお客様に出せる空きがありません${pv.why ? `（${esc(pv.why)}）` : ""}。送っても、お客様は時間を選べません`}</p>
+        <label class="mcc-field">担当 FS（指定すると、その人の空きだけをお客様に出し、予約もその人に入ります）<select id="mccBkFs"><option value="">指定しない（FS 全員の空きから決める）</option>${(pv.closers || []).map((c) => `<option value="${esc(c.email)}">${esc(c.name)}${c.team ? `（${esc(c.team)}）` : ""}</option>`).join("")}</select></label>
+        <p class="mcc-note" id="mccBkSlots" style="${pv.slots ? "" : "color:var(--c-warn)"}">${bookSlotsText(pv)}</p>
         ${pv.last ? `<p class="mcc-note" style="color:var(--c-warn)">この会社には ${esc(day(pv.last.sent_at))} に日程調整のメールを送っています（${pv.last.booked_at ? "予約済み" : pv.last.opened_at ? "開かれた・まだ予約なし" : "まだ開かれていません"}）。</p>` : ""}
         ${pv.warn ? `<p class="mcc-note" style="color:var(--c-warn)">${esc(pv.warn)}</p>` : ""}
         <label class="mcc-field">宛先<input id="mccBkTo" type="email" value="${esc(pv.to)}" autocomplete="off" /></label>
@@ -2376,6 +2670,14 @@
         <input id="mccBkUrl" readonly hidden style="font-size:12px" />
         <p class="mcc-note">本文の {URL} には、「送る」を押したときにこの会社用に作る URL が入ります。お客様が時間を選ぶと、あなたのアポとして記録し、電話のアポと同じく担当 FS に予定を入れて Chat で知らせます（必須のヒアリングは確かめません）。URL が開かれたときも1回だけ Chat で知らせます。</p></div>`);
     if (!pv.google) w.querySelector("[data-ok]").disabled = true;
+    // 担当 FS を選び直したら、その人の空きの数を読み直す（本文・宛先は書いたまま残す）
+    w.querySelector("#mccBkFs").addEventListener("change", async (e) => {
+      const sel = e.target; sel.disabled = true;
+      try { const n = await post(`/api/mccall/leads/${L.id}/book-mail/preview`, { fs: sel.value });
+        const p = w.querySelector("#mccBkSlots"); p.innerHTML = bookSlotsText(n); p.style.color = n.slots ? "" : "var(--c-warn)";
+      } catch (err) { toast(`空きを読めませんでした：${err.message}`); sel.value = ""; }
+      finally { sel.disabled = false; }
+    });
     w.querySelector("#mccBkSig").addEventListener("click", () => senderDialog(async () => {
       const n = await post(`/api/mccall/leads/${L.id}/book-mail/preview`, {}).catch(() => null); if (!n || !document.body.contains(w)) return;
       if (w.querySelector("#mccBkBody").value === pv.body) w.querySelector("#mccBkBody").value = n.body; pv = n;
@@ -2383,12 +2685,45 @@
     w.querySelector("#mccBkLink").addEventListener("click", async (e) => {
       const b = e.currentTarget; b.disabled = true;
       try {
-        const r = await post(`/api/mccall/leads/${L.id}/book-link`, {});
+        const r = await post(`/api/mccall/leads/${L.id}/book-link`, { fs: w.querySelector("#mccBkFs").value });
         const box = w.querySelector("#mccBkUrl"); box.hidden = false; box.value = r.url; box.select();
         try { await navigator.clipboard.writeText(r.url); toast("日程調整の URL をコピーしました"); } catch { toast("URL を作りました。下の欄からコピーしてください"); }
       } catch (err) { toast(`URL を作れませんでした：${err.message}`); }
       finally { b.disabled = false; }
     });
+  }
+
+  // ---- 自分の日程調整 URL（2026-12-24 福井さん「各個人の日程調整URL作成する機能」）----
+  //   1人に1つの、ずっと使える URL。会社ごとの「日程調整を送る」と違い、署名などに貼ってどの会社にも渡せる。管理者はほかの人の分も作れる
+  async function bookMe(who = "") {
+    let v;
+    try { v = who ? await post("/api/mccall/book-me/view", { email: who }) : await api("/api/mccall/book-me"); } catch (e) { toast(`日程調整 URL を読めませんでした：${e.message}`); return; }
+    const p = v.page, o = p || { minutes: 60, from: 10, to: 18, closed: false };
+    const hours = (sel) => Array.from({ length: 14 }, (_, i) => i + 8).map((h) => `<option value="${h}"${h === sel ? " selected" : ""}>${h}時</option>`).join("");
+    const when = (d) => new Date(d).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit" });
+    const list = v.people.some((x) => x.email === v.owner) ? v.people : [{ email: v.owner, name: v.name }, ...v.people];
+    const w = dialog(`${v.name}さんの日程調整 URL`, "Google カレンダーの空きをお客様に見せて、日時を選んでもらう URL です。1人に1つで、何社にでも同じものを渡せます。", p ? "設定を保存" : "URL を作る", async (w) => {
+      const n = (id) => Number(w.querySelector(id).value);
+      await post("/api/mccall/book-me", { email: v.owner, minutes: n("#mccBmMin"), from: n("#mccBmFrom"), to: n("#mccBmTo"), closed: !w.querySelector("#mccBmOn").checked });
+      toast(p ? "設定を保存しました" : "日程調整の URL を作りました");
+      setTimeout(() => bookMe(v.owner), 0);   // 作った URL をその場でコピーできるよう、開き直す
+    }, `<div style="display:grid;gap:8px;margin-top:12px">
+        ${v.people.length ? `<label class="mcc-field">だれの URL か（管理者だけ選べます）<select id="mccBmWho">${list.map((x) => `<option value="${esc(x.email)}"${x.email === v.owner ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>` : ""}
+        ${p ? `<label class="mcc-field">URL${p.closed ? "（いま受付を止めています）" : ""}<input id="mccBmUrl" readonly style="box-sizing:border-box;width:100%" value="${esc(p.url)}" /></label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="mcc-btn" id="mccBmCopy" type="button">URL をコピー</button><a class="mcc-btn" href="${esc(p.url)}" target="_blank" rel="noopener">お客様の画面を見る</a></div>` : ""}
+        ${v.google ? "" : '<p class="mcc-note" style="color:var(--c-warn)">Google 連携がまだなので使えません。本人が 設定 → 外部連携 → Google でつないでください。</p>'}
+        ${v.room ? "" : '<p class="mcc-note" style="color:var(--c-warn)">会議室の URL が未登録です（設定 → 登録リンク）。入れておくと、お客様への招待に自動で入ります。</p>'}
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <label class="mcc-field">長さ<select id="mccBmMin">${v.mins.map((m) => `<option value="${m}"${m === o.minutes ? " selected" : ""}>${m}分</option>`).join("")}</select></label>
+          <label class="mcc-field">受付の始まり<select id="mccBmFrom">${hours(o.from)}</select></label>
+          <label class="mcc-field">受付の終わり<select id="mccBmTo">${hours(o.to)}</select></label></div>
+        <label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="mccBmOn" style="width:auto"${o.closed ? "" : " checked"} />予約を受け付ける</label>
+        <p class="mcc-note">出すのは明日から1か月の平日です。お昼（12〜13時）・祝日・予定のある時間は出ません。予約が入ると、カレンダーに予定を作ってお客様に招待を送り、Chat で知らせます。アポの記録には自動で入らないので、アポにするときは会社を開いて記録してください。</p>
+        ${v.guests.length ? `<div class="mcc-field">最近の予約<ul style="margin:4px 0 0;padding-left:18px">${v.guests.map((g) => `<li>${esc(when(g.at))}　${esc(g.company)}／${esc(g.name)}様（${esc(g.email)}）</li>`).join("")}</ul></div>` : ""}</div>`);
+    if (!v.google) w.querySelector("[data-ok]").disabled = true;
+    const c = w.querySelector("#mccBmCopy");
+    if (c) c.addEventListener("click", async () => { try { await navigator.clipboard.writeText(p.url); toast("日程調整の URL をコピーしました"); } catch { w.querySelector("#mccBmUrl").select(); toast("コピーできませんでした。選ばれている URL をコピーしてください"); } });
+    const s = w.querySelector("#mccBmWho"); if (s) s.addEventListener("change", () => { const e = s.value; w.querySelector("[data-x]").click(); bookMe(e); });
   }
 
   // ---- ヒアリングのメール（2026-11-23 福井さん「メールヒアリングできるように」）----
@@ -2634,6 +2969,8 @@
         const memo = w.querySelector("[data-bom]").value.trim();
         if (!memo) throw new Error("なぜ禁止ではないと思うかを書いてください");
         const j = await post("/api/mccall/ban-ok-requests", { leadId: L.id, memo });
+        // 管理者は自分で許可できるので、Chat の URL を待たずに、そのまま許可・却下の窓を開く（2026-12-15 福井さん「管理者の OK が出たら突破できるように」）
+        if (S.admin && j.id) { setTimeout(() => window.mcBanOkOpen(j.id), 0); return; }
         toast(`「${L.company || ""}」の確認を頼みました。${j.told || j.warn || ""}`);
       }, `<label class="mcc-field" style="margin-top:12px">なぜ禁止ではないと思うか <b style="color:#b42318">*</b>（200字まで）<textarea data-bom maxlength="200" placeholder="例：禁止になっているのはグループの別の会社（ライクキッズ）で、この会社（ライク株式会社）ではない"></textarea></label>`);
   }
@@ -2662,8 +2999,8 @@
     if (!S.d || !ready() || S.busy) return; S.busy = true;
     const f = S.f; const L = S.d.lead; const company = L.company;
     const gate = { name: f.gate.name || (L.gate && L.gate.name) || "", hours: f.gate.hours || (L.gate && L.gate.hours) || "", direct: f.gate.direct || (L.gate && L.gate.direct) || "", biz: f.gate.biz || (L.gate && L.gate.biz) || "" };
-    const body = { reach: f.reach, outcome: f.outcome, reason: f.reason, apoWho: f.outcome === "apo" ? f.apoWho : "", memo: f.memo, phone: f.phone || L.phone, gate, noRetry: f.noRetry, hearing: f.reach === "person" ? hearingBody() : null,
-      callbackId: f.callbackId, callbackSource: f.nextAt && ["gate","person"].includes(f.reach) && f.outcome !== "apo" ? f.callbackSource : "", customerQuote: f.customerQuote, nextAt: f.outcome === "redial" ? new Date().toISOString() : f.nextAt || null, apoAt: f.apoAt ? new Date(f.apoAt).toISOString() : null,
+    const body = { reach: f.reach, outcome: f.outcome, reason: f.reason, apoWho: f.outcome === "apo" ? f.apoWho : "", memo: f.memo, phone: f.phone || L.phone, gate, noRetry: f.noRetry, hearing: f.reach === "person" ? hearingBody() : null, hearHand: handList(), hearByMail: f.outcome === "apo" && f.reach === "person" && !!f.hearByMail,
+      callbackId: f.callbackId, callbackSource: f.nextAt && ["gate","person"].includes(f.reach) && f.outcome !== "apo" ? f.callbackSource : "", customerQuote: f.customerQuote, nextAt: f.outcome === "redial" ? new Date().toISOString() : f.nextAt || null, apoAt: f.apoAt ? new Date(f.apoAt).toISOString() : null, apoMin: f.outcome === "apo" && f.apoMin ? Number(f.apoMin) : null,
       // 不在のときの「いる時間」（アポ施策①）。時刻を選ばずに Enter で記録したときも「聞けず」として数える
       hoursAsk: f.outcome === "absent" ? f.hoursAsk || (f.nextAt ? "指定" : "聞けず") : "",
       // 担当者の印象（担当者と話せたときだけ・任意。押していなければ送らない）
@@ -2691,7 +3028,17 @@
       if (f.outcome === "redial") { S.cache.delete(L.id); await open(L.id); loadQueue(false); return; }
       const n = nextItem(); if (n) { await open(n.id); loadQueue(false); } else { S.d = null; await loadQueue(true); }
       cm("next", n ? n.id : 0, oneTap === true);   // コールモード中なら、開いた会社へ自動で発信（オフなら何もしない）
-    } catch (e) { S.busy = false; setNotice([{ kind: "danger", text: `記録できませんでした：${e.message}` }]); }
+    } catch (e) {
+      S.busy = false;
+      // アプローチ禁止で止まったときは、その場で確認を頼めるようにする（開いたときは禁止に当たっていなかった会社でも、記録の時に当たることがある）。
+      //   社員か管理者が許可すると例外に入り、もう一度「記録」を押せば通る（2026-12-15 福井さん）
+      const banAct = e.data && e.data.ban && S.d ? { label: S.admin ? "禁止ではないと確認して許可する" : "禁止ではないと確認を頼む", fn: async () => { banOkRequestDialog(); } } : null;
+      // 記録できない会社（アーカイブ・禁止など）にかけてしまったときに、先へ進めなくならないようにする（2026-12-21 福井さん「松尾建築のようなアーカイブ企業」）。
+      //   発信したあとは「飛ばす」ボタンを出さない作りなので、記録に失敗したときだけ、知らせの帯と S キーから飛ばせるようにする
+      const skipAct = S.d ? { label: "飛ばして次へ（S）", fn: skip } : null; S.recFail = S.d ? S.d.lead.id : null;
+      const acts = banAct ? { act: banAct, ...(skipAct ? { act2: skipAct } : {}) } : skipAct ? { act: skipAct } : {};
+      setNotice([{ kind: "danger", text: `記録できませんでした：${e.message}${banAct ? "。禁止ではないときは、確認を頼んで許可されたら、もう一度記録してください" : ""}${skipAct ? "。記録できない会社は「飛ばして次へ」で次の会社へ進めます" : ""}`, ...acts }]);
+    }
   }
   async function skip() {
     // 飛ばしたことをサーバーにも残す（レポートの「飛ばした」に数えるため。開いていた印もここで外れる）
@@ -2771,6 +3118,48 @@
     });
   }
   const REC_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-2px;margin-right:3px"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4.5" height="6.5" rx="2"/><rect x="16.5" y="14" width="4.5" height="6.5" rx="2"/></svg>';
+  // ---- 資料のどこを見たか（2026-12-15 福井さん「調布白雲福祉会でどのページを見たのか取れていなかった。MOCHICALL 上でも資料のどこを見ているか分かるように」）----
+  //   送った資料（doc-room）のページごとの見た秒数を、履歴の上に棒で出す。電話の前に「どこに興味がありそうか」が分かるように。
+  //   会社を開いた後に別に読む（doc-room を待って会社を開くのを遅くしない）。同じ会社は2分は読み直さない（サーバーも2分控える）
+  const DP = new Map();   // リードの番号 → { at, j }
+  const DP_ICO = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5"/><path d="M9 17v-2M12 17v-4M15 17v-6"/></svg>';
+  function loadDocPages(d) {
+    if (!d || !d.docRooms) return;
+    const id = d.lead.id, c = DP.get(id);
+    if (c && (c.busy || Date.now() - c.at < 120e3)) return;
+    DP.set(id, { ...(c || {}), busy: true });
+    api(`/api/mccall/leads/${id}/doc-pages`).catch((e) => ({ items: [], err: `資料のどこを見たかを読めませんでした（${e.message}）` }))
+      .then((j) => { DP.set(id, { at: Date.now(), j }); if (S.d && S.d.lead.id === id) { const el = $("mccTl") && $("mccTl").querySelector("[data-dp]"); if (el) el.outerHTML = docPagesBox(S.d); } });
+  }
+  function docPagesBox(d) {
+    if (!d || !d.docRooms) return "";
+    const c = DP.get(d.lead.id), j = c && c.j;
+    if (!j) return '<div class="mcc-dp" data-dp><p class="mcc-note">送った資料のどこを見たかを読み込んでいます…</p></div>';
+    if (!(j.items || []).length) return j.err ? `<div class="mcc-dp" data-dp><p class="mcc-note">${esc(j.err)}</p></div>` : '<div data-dp hidden></div>';
+    return `<div class="mcc-dp" data-dp>${j.items.map(dpItem).join("")}${j.err ? `<p class="mcc-note">${esc(j.err)}</p>` : ""}</div>`;
+  }
+  function dpItem(x) {
+    const head = `<div class="mcc-dp-h">${DP_ICO}<b>資料のどこを見たか</b><small>${esc(x.docName || "資料")}・${esc(x.who || "")} ${esc(day(x.sentAt))} 送付</small></div>`;
+    if (!x.views) return `<div class="mcc-dp-one">${head}<p class="mcc-note">まだ見られていません。</p></div>`;
+    const sum = [`${x.views}回`, x.totalSec ? `合計 ${dfSec(x.totalSec)}` : "", x.lastView ? `最後 ${dfAgo(x.lastView)}` : "",
+      x.cta ? `予約画面を開いた${x.lastCta ? `（${dfAgo(x.lastCta)}）` : ""}` : "", x.booked ? "予約済み" : ""].filter(Boolean).join("・");
+    const live = x.live && x.live.at && Date.now() - Date.parse(x.live.at) < 4 * 60e3 ? `<div class="mcc-dp-live">いま見ています${x.live.label ? `：${esc(x.live.label)}` : ""}</div>` : "";
+    // 棒の長さは、その資料でいちばん長く見たページを 100 にする（どこが長いかを見比べやすいように）
+    const bar = (label, sec, max, top) => `<div class="mcc-dp-row${top ? " top" : ""}"><span class="l" title="${esc(label)}">${esc(label)}</span><span class="b"><i style="width:${Math.max(4, Math.round((sec / (max || 1)) * 100))}%"></i></span><span class="s">${esc(dfSec(sec))}</span></div>`;
+    const rows = [];
+    if (x.pvSec) rows.push(bar("最初の紹介動画", x.pvSec, x.pvSec, false));
+    for (const doc of x.docs || []) {
+      if (doc.kind === "video") { if (doc.sec) rows.push(bar(`${doc.title}（動画${doc.reach != null ? `・${doc.reach}%まで` : ""}）`, doc.sec, doc.sec, false)); continue; }
+      // 紹介動画だけ見て、資料のページは開いていない（調布白雲福祉会の形）と分かるように、何も見ていない資料も1行出す
+      if (!(doc.pages || []).length) { rows.push(`<div class="mcc-dp-doc">${esc(doc.title)}<small>ページは見られていません${doc.pageCount ? `（全${doc.pageCount}ページ）` : ""}</small></div>`); continue; }
+      const max = Math.max(...doc.pages.map((p) => p.sec));
+      rows.push(`<div class="mcc-dp-doc">${esc(doc.title)}<small>${doc.pageCount ? `${doc.maxPage || 0}／${doc.pageCount}ページまで` : ""}</small></div>`);
+      for (const p of doc.pages) rows.push(bar(p.label, p.sec, max, p.sec === max));
+    }
+    const who = (x.people || []).length > 1 ? `<small class="mcc-dp-who">見た人：${x.people.map((p) => `${esc(p.who)} ${p.views}回`).join("・")}</small>` : "";
+    const none = rows.length ? "" : '<p class="mcc-note">ページごとの記録がありません（開いてすぐ閉じた・画面を見ていなかった、などのときは数えられません）。</p>';
+    return `<div class="mcc-dp-one">${head}<div class="mcc-dp-sum">${esc(sum)}</div>${live}${rows.join("")}${none}${who}</div>`;
+  }
   function drawTl(box = $("mccTl"), closeHistory) {
     const d = S.d; if (!d || !box) return;
     // 「メモのあるものだけ」で、メモの無い記録（応答なしなど）をたためる（選んだ状態は覚えておく）
@@ -2785,14 +3174,16 @@
     const rows = gs.map(({ t, n, last }, i) => {
       const h = dayHead(t.at); const dh = h !== lastDay ? `<div class="mcc-tday">${esc(h)}</div>` : ""; lastDay = h;
       return `${dh}<div class="mcc-ti ${esc(t.src)}"><div class="h"><span class="tm">${n > 1 ? `${esc(when(last))}〜${esc(when(t))}` : esc(when(t))}</span><span class="who">${esc(t.who || "")}</span><b>${esc(t.title)}${n > 1 ? `×${n}` : ""}</b>${t.biz ? `<span class="mcc-biz ${t.biz === "DOC" ? "doc" : "mo"}" title="${t.biz === "DOC" ? "DOC 事業部（kincall）の架電・活動" : "MO 事業部（MOCHICA）の架電・活動"}">${t.biz === "DOC" ? "DOC事業部" : "MO事業部"}</span>` : ""}<span class="src">${esc(t.src)}</span>${t.cross ? '<span class="mcc-badge doc">部署をまたぐ</span>' : ""}</div>
-        ${t.text && n === 1 ? `<div class="t${t.text.length > 160 || t.text.split("\n").length > 6 ? " long" : ""}" data-ti="${i}"${t.text.length > 160 || t.text.split("\n").length > 6 ? ' title="押すと全部見られます（もう一度押すとたたみます）"' : ""}>${esc(t.text)}</div>` : ""}${t.rec ? ` <button data-rec="${t.logId}" class="mcc-recb">${REC_ICON}録音・文字起こし</button>` : ""}${t.impOk && n === 1 ? ` <button data-impb="${t.logId}">${t.imp ? "印象を直す" : "印象を付ける"}</button>` : ""}${t.apoEv ? ` <button data-apoev="${t.logId}">予定を直す</button>` : ""}${t.canEdit && t.logId && window.mcFix ? ` <button data-logedit="${t.logId}">記録を直す${t.edited ? "（直した記録）" : ""}</button>` : ""}${t.mine ? ` <button data-undo="${t.logId}">この記録を取り消す</button>` : ""}</div>`;
+        ${t.text && n === 1 ? `<div class="t" data-ti="${i}" data-clamp="6">${esc(readable(t.text))}</div>` : ""}${t.rec ? ` <button data-rec="${t.logId}" class="mcc-recb">${REC_ICON}録音・文字起こし</button>` : ""}${t.impOk && n === 1 ? ` <button data-impb="${t.logId}">${t.imp ? "印象を直す" : "印象を付ける"}</button>` : ""}${t.apoEv ? ` <button data-apoev="${t.logId}">予定を直す</button>` : ""}${t.canEdit && t.logId && window.mcFix ? ` <button data-logedit="${t.logId}">記録を直す${t.edited ? "（直した記録）" : ""}</button>` : ""}${t.mine ? ` <button data-undo="${t.logId}">この記録を取り消す</button>` : ""}</div>`;
     }).join("");
     // これまでは残りの高さの中でスクロールする（メモとトークを読むのにスクロールが要らないように）
-    box.innerHTML = `${closeHistory ? "" : `<div class="mcc-tlh"><h3>これまで（${tl.length}件）</h3>${tl.length ? `<button class="mcc-chip" id="mccTlMemo" aria-pressed="${memoOnly}">メモのあるものだけ</button>` : ""}</div>`}${histNote(d)}
+    box.innerHTML = `${closeHistory ? "" : `<div class="mcc-tlh"><h3>これまで（${tl.length}件）</h3>${tl.length ? `<button class="mcc-chip" id="mccTlMemo" aria-pressed="${memoOnly}">メモのあるものだけ</button>` : ""}</div>`}${histNote(d)}${closeHistory ? "" : docPagesBox(d)}
       ${rows ? `<div class="mcc-tl">${rows}</div>` : `<p class="mcc-note">${d.timeline.length ? "メモのある記録はまだありません。" : "まだやりとりの記録はありません。"}</p>`}`;
     const mo = box.querySelector("#mccTlMemo"); if (mo) mo.addEventListener("click", () => { ls.set("mcc_tl_memo", memoOnly ? "0" : "1"); drawTl(box, closeHistory); });
-    // 「全部見る」のボタンは外した（2026-12-06 オーナー決定。約50か所に出て一度も押されなかった）。長いメモは、メモそのものを押すと開く・たたむ（文字を選んでいるときは動かさない）
-    box.querySelectorAll(".t.long").forEach((t) => t.addEventListener("click", () => { if (!String(window.getSelection?.() || "")) t.classList.toggle("open"); }));
+    if (!closeHistory) loadDocPages(d);
+    // 長いメモは、メモそのものを押すと開く・たたむ。はみ出しているものだけに「…全文を読む」も付ける
+    //   （2026-12-06 に「全部見る」を外したが、押せると気づかれなかったため、2026-12-15 福井さんの依頼で、はみ出したものだけに戻した）
+    clampMore(box);
     box.querySelectorAll("[data-undo]").forEach((b) => b.addEventListener("click", () => {
       closeHistory?.();
       dialog("この記録を取り消しますか", "SF に書いた活動も消します。取り消すと、この会社は記録する前の状態に戻ります。", "取り消す", () => undo(b.dataset.undo));
@@ -3036,8 +3427,10 @@
     el.hidden = !n || S.tab !== "call";
     if (!n) { el.className = "mcc-notice"; el.innerHTML = ""; return; }
     el.className = `mcc-notice ${n.kind}`;
-    el.innerHTML = `${n.go ? `<span class="tx go" role="button" tabindex="0" title="押すと直す画面を開きます：${esc(n.text)}">${esc(n.text)}</span>` : `<span class="tx" title="${esc(n.text)}">${esc(n.text)}</span>`}${n.act ? `<button data-na>${esc(n.act.label)}</button>` : ""}${S.notices.length > 1 ? `<button data-nn>ほか ${S.notices.length - 1}件</button>` : ""}`;
+    el.innerHTML = `${n.go ? `<span class="tx go" role="button" tabindex="0" title="押すと直す画面を開きます：${esc(n.text)}">${esc(n.text)}</span>` : `<span class="tx" title="${esc(n.text)}">${esc(n.text)}</span>`}${n.act ? `<button data-na>${esc(n.act.label)}</button>` : ""}${n.act2 ? `<button data-na2>${esc(n.act2.label)}</button>` : ""}${S.notices.length > 1 ? `<button data-nn>ほか ${S.notices.length - 1}件</button>` : ""}`;
     const a = el.querySelector("[data-na]"); if (a) a.addEventListener("click", () => n.act.fn().catch((e) => toast(e.message)));
+    //   2つ目のボタン（禁止の確認を頼む＋飛ばして次へ のように、選べる道が2つあるとき）
+    const a2 = el.querySelector("[data-na2]"); if (a2) a2.addEventListener("click", () => n.act2.fn().catch((e) => toast(e.message)));
     const nn = el.querySelector("[data-nn]"); if (nn) nn.addEventListener("click", () => { S.ni = (S.ni + 1) % S.notices.length; showNotice(); });
     const g = el.querySelector(".tx.go"); if (g) { const run = () => Promise.resolve(n.go()).catch((e) => toast(e.message)); g.addEventListener("click", run); g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); run(); } }); }
   }
@@ -3151,7 +3544,7 @@
     const k = e.key.toLowerCase();
     if (k === "c") { const a = $("mccDial"); if (a) { e.preventDefault(); a.click(); } }
     else if (k === "t" && $("mccConnect")) { e.preventDefault(); connect(true); }
-    else if (k === "s" && $("mccSkip")) { e.preventDefault(); skip(); }
+    else if (k === "s" && ($("mccSkip") || (S.recFail && S.d && S.recFail === S.d.lead.id))) { e.preventDefault(); skip(); }   // 記録に失敗した会社は発信後でも S で飛ばせる（2026-12-21）
     else if (k === "z" && S.toastUndo) { e.preventDefault(); const id = S.toastUndo; if (S.toast) S.toast.remove(); S.toast = null; S.toastUndo = null; undo(id); }
     else if (e.key === "?") { e.preventDefault(); help(); }
   }
@@ -3548,6 +3941,17 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
   const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   let callbackRefresh = 0;
   let callbackDays = 7;
+  // 自分の指定再架電の時刻が来たら、どのタブにいても音と知らせで伝える（2026-12-22 福井さん「指定再架電をちゃんと動く仕組みに」。
+  //   以前はタブの見出しの数字だけで、指定再架電のタブを開いていないと時刻が来たことに気づけなかった）。同じ約束では1回だけ鳴らす
+  function cbAlert(items) {
+    const mine = items.filter(p => p.mine && !p.attempt && ["今かける","期限超過"].includes(p.status));
+    S.cbRang = S.cbRang || new Set();
+    const fresh = mine.filter(p => !S.cbRang.has(p.id));
+    mine.forEach(p => S.cbRang.add(p.id));
+    if (!fresh.length) return;
+    fuBeep(true);
+    toast(`相手が指定した再架電の時刻です：${fresh.slice(0, 3).map(p => `${p.company || "会社"}（${tm(p.next_at)}）`).join("・")}${fresh.length > 3 ? ` ほか${fresh.length - 3}件` : ""}。「指定再架電」タブの「架電画面へ」からかけてください`);
+  }
   async function refreshCallbacks() {
     const sequence = ++callbackRefresh;
     try {
@@ -3556,6 +3960,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       const urgent = items.filter(p => ["今かける","期限超過","未割当"].includes(p.status));
       const tab = $("mccTabs").querySelector('[data-t="callbacks"]');
       if (tab) tab.textContent = "指定再架電" + (urgent.length ? `（要対応 ${urgent.length}）` : "");
+      cbAlert(items);
       if (S.tab !== "callbacks") return;
       const box = $("mccAdmin");
       const today = new Date(Date.now()+9*3600000).toISOString().slice(0,10);
@@ -3570,7 +3975,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
         ["完了", "発信済み", "", "doc"],
       ];
       const sections = groups.map(([status, title, hint, tone]) => {
-        const entries = items.filter(p => status === "完了" ? p.actual_at : p.status === status);
+        const entries = items.filter(p => status === "完了" ? p.actual_at || p.status === "発信済み（照合なし）" : p.status === status);
         if (!entries.length) return "";
         return `<section class="mcc-card">
           <div class="mcc-chead"><h2>${title}（${entries.length}件）</h2>
@@ -3580,7 +3985,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
             const canCall = p.mine && !p.attempt && p.company && Date.parse(p.next_at) <= Date.now();
             return `<li><time>${esc(tm(p.next_at))}</time>
               <div><b>${esc(p.company || "登録解除済み")}</b>${p.customer_quote ? `<small>「${esc(p.customer_quote)}」</small>` : ""}</div>
-              <div class="mcc-cb-owner">${p.ownerName ? `担当 · ${esc(p.ownerName)}` : ""}
+              <div class="mcc-cb-owner">${p.ownerName ? `担当 · ${esc(p.ownerName)}` : ""}${p.offHours ? `<small>指定時刻はシフトの外（この日の出勤者）</small>` : ""}
                 ${status === "完了" ? `<small>${esc(p.status)}</small>` : ""}
                 ${canCall ? `<button class="mcc-btn primary" data-cb="${p.id}" data-lead="${p.lead_id}">架電画面へ</button>` : ""}</div></li>`;
           }).join("")}</ul></section>`;
@@ -4832,6 +5237,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
           <div class="mca-meta">${a.lost ? `<span class="lost" title="${esc(`${a.lost.by} が ${dayHead(a.lost.at)} にリスケ失注${a.lost.sf ? "（SF の商談も失注）" : ""}`)}">${esc(a.lost.why)}</span>` : ""}<span class="${a.mine ? "me" : ""}">獲得 ${esc(a.setter)}（${esc(dayHead(a.gotAt))}）</span>${fsTag(a)}${a.team ? `<span>${esc(a.team)}</span>` : ""}${a.list ? `<span>${esc(a.list)}</span>` : ""}</div>
           ${sfLine(a)}
           ${mailLine(a)}
+          ${remindLine(a)}
           <div class="mca-rps" data-rps="${a.id}">${replyHtml(a)}</div>
           ${a.imp ? `<div class="mca-imp">担当者の印象：${esc(a.imp)}</div>` : ""}
           ${a.memo ? `<div class="mca-memo" title="押すと全部見られます">${esc(a.memo)}</div>` : ""}
@@ -4857,6 +5263,7 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
     box.querySelectorAll("[data-sfl]").forEach((b) => b.addEventListener("click", () => launchApo(b.dataset.sfl)));
     box.querySelectorAll("[data-amsend]").forEach((b) => b.addEventListener("click", () => sendApoMail(b.dataset.amsend)));
     box.querySelectorAll("[data-amdone]").forEach((b) => b.addEventListener("click", () => doneApoMail(b.dataset.amdone, true, b)));
+    box.querySelectorAll("[data-amremind]").forEach((b) => b.addEventListener("click", () => sendApoRemind(b.dataset.amremind)));
     box.querySelectorAll("[data-amundo]").forEach((b) => b.addEventListener("click", () => doneApoMail(b.dataset.amundo, false, b)));
     box.querySelectorAll("[data-apofs]").forEach((b) => b.addEventListener("click", () => changeFs(b.dataset.apofs)));
     box.querySelectorAll("[data-arec]").forEach((b) => b.addEventListener("click", () => { const a = APO.items.find((x) => String(x.id) === b.dataset.arec); if (a) recDialog(a.id, { title: `${dayHead(a.gotAt)} ${hhmm(a.gotAt)}　${a.setter}　${a.company}（アポ獲得の通話）`, name: `${a.company}_アポ獲得_${String(a.gotAt).slice(0, 10)}` }); }));
@@ -4980,6 +5387,27 @@ ${p.text}`).join(String.fromCharCode(10, 10))}`; }
       toast(`${r.to} に案内メールを送りました`); apoView();
     }, `<dl class="mca-sfplan">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v || "")}</dd>`).join("")}</dl>${stop ? `<p class="mcc-note" style="color:#B4441F">${esc(stop)}</p>` : ""}
       <pre style="white-space:pre-wrap;border:1px solid var(--c-line,#d0ddd8);border-radius:8px;padding:8px;margin:0;max-height:280px;overflow:auto;font-family:inherit;font-size:12.5px">${esc(p.bodyText || "")}</pre>`);
+  }
+  // 前日リマインド（2026-12-15 福井さん）：商談の前の日の朝8時に、アポを取った人の Gmail から先方へ自動で送る（担当 FS は CC）。
+  //   カードには、送った・送れなかった（理由）・いつ送る予定か・送らない理由を出す。送れなかったものは、これからの商談ならカードから送り直せる
+  function remindLine(a) {
+    const r = a.remind; if (!r) return "";
+    if (r.state === "sent") return `<div class="mca-sf ok mca-ml">${mailIco}<span>前日リマインド 送信済み（${esc(dayHead(r.at))} ${esc(hhmm(r.at))}）</span>${r.to ? `<small>宛先 ${esc(r.to)}</small>` : ""}</div>`;
+    if (r.state === "ng") {
+      const b = a.canLaunch && new Date(a.at).getTime() > Date.now() ? `<span class="mca-mlb"><button type="button" class="mca-sfb" data-amremind="${a.id}">${mailIco}送り直す</button></span>` : "";
+      return `<div class="mca-sf ng mca-ml">${mailIco}<span>前日リマインドを送れませんでした</span><small>${esc(r.why || "理由が記録に残っていません")}</small>${b}</div>`;
+    }
+    if (r.state === "plan") return new Date(a.at).getTime() > Date.now() ? `<div class="mca-sf mca-ml">${mailIco}<span>前日リマインド ${esc(dayHead(r.at))} ${esc(hhmm(r.at))} に自動で送ります</span></div>` : "";
+    // 送らないもの：商談が終わったアポには出さない（終わったアポで「送りません」と並ぶと紛らわしいため）
+    return new Date(a.at).getTime() > Date.now() ? `<div class="mca-sf mca-ml">${mailIco}<span>前日リマインドは送りません</span><small>${esc(r.why || "")}</small></div>` : "";
+  }
+  function sendApoRemind(id) {
+    const a = (APO.items || []).find((x) => String(x.id) === String(id));
+    dialog("前日リマインドを送り直す", `${a ? `${a.company} の商談（${dayHead(a.at)} ${hhmm(a.at)}）について、` : ""}アポを取った人の Gmail から、先方へ前日リマインドを送ります（担当 FS は CC）。先方に届くメールなので、取り消せません。`, "送る", async () => {
+      // 送れなかったときは窓に理由を出す（dialog が受け取って表示する）
+      await post(`/api/mccall/logs/${id}/apo-remind/send`, {});
+      toast("前日リマインドを送りました"); apoView();
+    });
   }
   async function doneApoMail(id, done, b) {
     b.disabled = true;

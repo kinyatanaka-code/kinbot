@@ -225,6 +225,7 @@ await t("B3 Web 調べを止めているときは「自動で調べ中」にし�
   await q(`INSERT INTO mc_mynavi (ckey, data) SELECT DISTINCT seg->>'ckey', '{"status":"error"}'::jsonb FROM mc_call_leads WHERE list_id = $1 ON CONFLICT DO NOTHING`, [L1]).catch(() => {});
   const s = await stats();
   assert.equal(by(s, "line")[2], 0, "Web 調べが止まっていて企業調査も済んだら、自動で調べ中ではない");
+  assert.ok(!Object.keys(s.why.hires || {}).some((w) => /Web 調べの順番待ち/.test(w)), JSON.stringify(s.why.hires));
   await q(`INSERT INTO mc_cut_web_ctl (id, on_, by_user) VALUES (1, true, '試験') ON CONFLICT (id) DO UPDATE SET on_ = true`);
   const s2 = await stats();
   assert.ok(by(s2, "line")[2] > 0, "Web 調べが動いていれば、まだ調べていない会社は自動で調べ中");
@@ -323,6 +324,8 @@ await t("B12 マイナビ掲載：マイナビの一覧を読み終えていれ�
   assert.deepEqual(by(sU, "mynavi"), [1, 0, 2, 0], "社名の分からない会社が残っている");
   assert.deepEqual(by(sU, "newgrad"), [1, 0, 2, 0]);
   assert.ok(Object.keys(sU.why.mynavi).some((w) => /社名の分からない会社が残っている（1600社/.test(w)), JSON.stringify(sU.why.mynavi));
+  //   2026-12-16（決定3）：1晩の社数は、社名読みを先にしている間の見込み（250〜290社）。前の「毎晩約300社」は分け合っていた実際（60〜70社）と合わなかった
+  assert.ok(Object.keys(sU.why.mynavi).some((w) => /1晩およそ250〜290社/.test(w) && !/300社/.test(w)), JSON.stringify(sU.why.mynavi));
   assert.ok(Object.keys(sU.why.newgrad).some((w) => /社名の分からない会社/.test(w)), JSON.stringify(sU.why.newgrad));
   //   2026-12-14 の案：残りが一覧の MCCALL_MYNAVI_UNKNOWN_PCT ％以下なら言い切る（既定0。決めるのはオーナー）
   process.env.MCCALL_MYNAVI_UNKNOWN_PCT = "0.5";
@@ -332,9 +335,11 @@ await t("B12 マイナビ掲載：マイナビの一覧を読み終えていれ�
   process.env.MCCALL_MYNAVI_UNKNOWN_PCT = "50";
   await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 1600)`);
   assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "2％より上にはできない");
-  delete process.env.MCCALL_MYNAVI_UNKNOWN_PCT;
+  process.env.MCCALL_MYNAVI_UNKNOWN_PCT = "0";
   await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 100)`);
-  assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "既定（0）では1社でも残れば言い切らない");
+  assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 2, 0], "0 を入れると1社でも残れば言い切らない");
+  delete process.env.MCCALL_MYNAVI_UNKNOWN_PCT;
+  assert.deepEqual(by(await stats(), "mynavi"), [1, 1, 1, 0], "既定（0.5％）では100社（約0.3％）は言い切る");
   //   毎朝の「中断」で終わる回でも、3万社以上を読めていて社名の分からない会社が0なら、載っていない会社は掲載なし（確認済みで無し）
   await q(`INSERT INTO mc_media_runs (media, status, finished_at, n, unknown) VALUES ('job-mynavi', 'aborted', now(), 32086, 0)`);
   //   そのあとサーバーの入れ替わりで切れた回（数が無い）は飛ばして、数を残した最後の回で見る
@@ -347,6 +352,19 @@ await t("B12 マイナビ掲載：マイナビの一覧を読み終えていれ�
   const s2 = await stats();
   assert.deepEqual(by(s2, "mynavi"), [1, 0, 1, 1], "同名の別会社かもしれない会社は人が確かめる側");
   assert.ok(Object.keys(s2.why.mynavi).some((w) => /同名の別会社/.test(w)), JSON.stringify(s2.why.mynavi));
+  //   2026-12-25：どの媒体の同名か（amb）が残っていて、マイナビが入っていなければ、マイナビは「掲載なし」。マイナビが入っていれば今までどおり確かめる側
+  const amb = (a) => q(`UPDATE mc_call_leads SET newgrad = $2::jsonb WHERE id = $1`, [X2, JSON.stringify({ st: null, note: "同じ名前の会社が載っているが所在地が違う（東京都）", amb: a })]);
+  await amb(["onecareer"]); const s3 = await stats();
+  assert.deepEqual(by(s3, "mynavi"), [1, 1, 1, 0], "マイナビには同名の会社も無い"); assert.deepEqual(by(s3, "newgradMedia"), [1, 0, 1, 1], "媒体のほうは決まらないまま");
+  await amb(["job-mynavi", "onecareer"]); assert.deepEqual(by(await stats(), "mynavi"), [1, 0, 1, 1]);
+  //   短い社名：突き合わせた印（sc）が無い古い判定は未確認のまま／印があって同名が無ければ「無し」／同名があって確かめられなければ未確認
+  const ck0 = (await q(`SELECT seg->>'ckey' AS k FROM mc_call_leads WHERE id = $1`, [X2])).rows[0].k;
+  const short = async (ng) => { await q(`UPDATE mc_call_leads SET seg = jsonb_set(seg, '{ckey}', '"共和"'), newgrad = $2::jsonb WHERE id = $1`, [X2, JSON.stringify(ng)]); return stats(); };
+  const o = await short({ st: null }); assert.deepEqual([by(o, "mynavi"), by(o, "newgrad"), by(o, "newgradMedia")], [[1, 0, 1, 1], [1, 0, 1, 1], [1, 0, 1, 1]]);
+  const z = await short({ st: null, sc: true }); assert.deepEqual([by(z, "mynavi"), by(z, "newgrad"), by(z, "newgradMedia")], [[1, 1, 1, 0], [1, 1, 1, 0], [1, 1, 1, 0]]);
+  const n2 = await short({ st: null, sc: true, note: "社名が短く（2文字以下）…", amb: ["job-mynavi"] }); assert.deepEqual([by(n2, "mynavi"), by(n2, "newgrad"), by(n2, "newgradMedia")], [[1, 0, 1, 1], [1, 0, 1, 1], [1, 0, 1, 1]]);
+  for (const k of ["mynavi", "newgrad", "newgradMedia"]) assert.ok(Object.keys(n2.why[k]).some((w) => /電話・Web が一致せず/.test(w)), k + JSON.stringify(n2.why[k]));
+  await q(`UPDATE mc_call_leads SET seg = jsonb_set(seg, '{ckey}', to_jsonb($2::text)) WHERE id = $1`, [X2, ck0]);
   await q(`UPDATE mc_call_leads SET newgrad = '{"st":null}'::jsonb WHERE id = $1`, [X2]);
 });
 await t("B13 従業員数：切り口に入り、帯に分ける・調べ（mc_size）が終わるまでは自動で調べ中・終わって無ければ自動では分からない", async () => {
@@ -427,6 +445,57 @@ await t("B18 入っている従業員数の読み直し：数字がつながっ�
   assert.equal((await S.empRepair()).size.fixed, 0);
   const s = await stats();
   assert.ok(s.empCheck && s.empCheck.size, "充足率の道具が読み直しの結果を返す");
+});
+
+// ---- 通話の文字起こしから埋める（2026-12-15 福井さん。読むのは SHOBO の Claude・サーバーは AI を呼ばない）----
+const TR = (lines) => JSON.stringify({ v: 2, lines: lines.map((text, i) => ({ who: i % 2 ? "先方" : "インサイド", text, t: i * 5 })) });
+const trLog = async (leadId, { dur = 120, undone = false, lines = null } = {}) => (await q(`INSERT INTO mc_call_logs (lead_id, list_id, caller, reach, outcome, rec, transcript, undone)
+  VALUES ($1,$2,$3,'person','other',$4,$5,$6) RETURNING id`, [leadId, L1, U, JSON.stringify({ recId: `rec-${leadId}-${dur}-${undone}`, duration: dur }), lines ? TR(lines) : null, undone])).rows[0].id;
+const TALK = ["お世話になっております、MOCHICA の件でお電話しました", "はい、人事の山田です。新卒の採用は毎年やっています",
+  "来年の選考はいつ頃からですか", "6月から始めます。今年は3名くらい採りたいですね", "採用管理ツールは", "それはまだ使っていないです"];
+let X4, G1;
+await t("B19 文字起こしから埋める：一覧は管理者だけ・録音のある通話だけ（短い・取り消しは出さない）・埋めてよい項目と文字起こしを返す", async () => {
+  X4 = await lead(L1, "f4", "株式会社文字起こし", "045-111-2222");
+  G1 = await trLog(X4, { lines: TALK });
+  await trLog(X4, { dur: 10, lines: TALK }); await trLog(X4, { undone: true, lines: TALK });
+  assert.equal((await call(U, "GET", "/api/mccall/fill/transcript", null, { ok: false })).status, 403);
+  const r = await call(A, "GET", "/api/mccall/fill/transcript?days=3");
+  const mine = r.items.filter((x) => x.lead === X4);
+  assert.equal(mine.length, 1, "短い通話・取り消した通話は出さない"); assert.equal(mine[0].log, G1);
+  assert.ok(mine[0].transcript.includes("6月から始めます"));
+  const ks = mine[0].ask.map((x) => x.k); assert.ok(ks.includes("when") && ks.includes("hires"), ks.join(","));
+  assert.ok(mine[0].ask.find((x) => x.k === "when").opts.includes("6月"));
+});
+await t("B20 文字起こしから埋める：既定は下見で何も書かない・confirm で空いている項目だけ書く・合わない値と対象外の項目は書かない・二度読まない", async () => {
+  const vals = { when: "6月", hires: "3名", segments: ["新卒"], competitor: "利用していない", line: "たぶん", mynavi: "掲載あり" };
+  const d = await call(A, "POST", "/api/mccall/fill/transcript", { log: G1, values: vals });
+  assert.equal(d.dry, true); assert.equal(d.plan.length, 4);
+  assert.equal((await q(`SELECT hearing FROM mc_call_leads WHERE id=$1`, [X4])).rows[0].hearing, null, "下見では書かない");
+  const w = await call(A, "POST", "/api/mccall/fill/transcript", { log: G1, values: vals, evidence: { when: "6月から始めます" }, confirm: true });
+  assert.equal(w.n, 4); assert.deepEqual(w.skipped.map((x) => x.k).sort(), ["line", "mynavi"]);
+  const h = (await q(`SELECT hearing FROM mc_call_leads WHERE id=$1`, [X4])).rows[0].hearing;
+  assert.equal(h.when, "6月"); assert.equal(h.target, 3); assert.equal(h.ats, "利用していない"); assert.match(h.need, /新卒/);
+  const lg = (await q(`SELECT DISTINCT via, by_user FROM mc_fill_log WHERE lead_id=$1`, [X4])).rows;
+  assert.deepEqual(lg, [{ via: "transcript", by_user: "SHOBO AI" }], "だれが埋めたかは SHOBO AI（インサイドの件数に混ぜない）");
+  assert.equal((await call(A, "GET", "/api/mccall/fill/transcript")).items.some((x) => x.log === G1), false, "読んだ通話は一覧に出ない");
+  assert.equal((await call(A, "POST", "/api/mccall/fill/transcript", { log: G1, values: vals, confirm: true })).already, true);
+  //   同じ会社の次の通話：すでに分かっている項目は書き換えない
+  const G2 = await trLog(X4, { dur: 90, lines: TALK });
+  const w2 = await call(A, "POST", "/api/mccall/fill/transcript", { log: G2, values: { when: "8月" }, confirm: true });
+  assert.equal(w2.n, 0); assert.equal(w2.skipped[0].k, "when");
+  assert.equal((await q(`SELECT hearing->>'when' AS w FROM mc_call_leads WHERE id=$1`, [X4])).rows[0].w, "6月");
+  //   何も分からなかった通話も、confirm で印が付く
+  assert.equal((await q(`SELECT n FROM mc_tr_fill WHERE log_id=$1`, [G2])).rows[0].n, 0);
+  //   AI・Zoom・SF にはつながない（裏で動くほかの処理のマイナビ・スプレッドシートの読みは、この試験の外）
+  const bad = outside.filter((h) => /generativelanguage|groq|anthropic|openai|zoom\.us|salesforce/.test(h));
+  assert.equal(bad.length, 0, `AI・Zoom・SF につながった：${bad.join(",")}`);
+});
+await t("B21 重さ：録音のある通話 300件（3日分）から一覧を作る", async () => {
+  const { perf } = await import(pathToFileURL(path.join(HERE, "mcperf.mjs")).href);
+  const ids = (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone) SELECT $1, 'csv', 'p' || g, '株式会社重さ' || g, '06-0000-' || lpad(g::text, 4, '0') FROM generate_series(1, 300) g RETURNING id`, [L1])).rows.map((r) => r.id);
+  await q(`INSERT INTO mc_call_logs (lead_id, list_id, caller, reach, outcome, rec, transcript, created_at)
+    SELECT id, $1, $2, 'person', 'other', jsonb_build_object('recId', 'perf-' || id, 'duration', 120), $3::jsonb, now() - (random() * interval '3 days') FROM unnest($4::int[]) AS id`, [L1, U, TR(TALK), ids]);
+  await perf("文字起こしの一覧（20件・候補200件）", () => call(A, "GET", "/api/mccall/fill/transcript?limit=20"), { ms: 5000, block: 5000 });
 });
 
 console.log(`\n${n}件 ok・${failed}件 NG`);

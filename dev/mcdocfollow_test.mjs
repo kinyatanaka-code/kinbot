@@ -1,7 +1,7 @@
 // 資料の追いかけ（server/mcdocfollow.js）の確かめ。node dev/mcdocfollow_test.mjs
 //   ①doc-room の一覧を送付の記録に当てる ②会社ごとにまとめて追いかけの順に並べる ③履歴の1行 ④本番の量での重さ
 import assert from "node:assert/strict";
-import { roomKey, matchRooms, matchRoomsAsync, groupFollow, docViewLine, topPage, LIVE_MS } from "../server/mcdocfollow.js";
+import { roomKey, matchRooms, matchRoomsAsync, groupFollow, docViewLine, topPage, LIVE_MS, pageDetail, docBookRows } from "../server/mcdocfollow.js";
 import { perf, rowsOf, SCALE } from "./mcperf.mjs";
 
 const NOW = Date.parse("2026-12-14T05:00:00Z"), iso = (ms) => new Date(ms).toISOString();
@@ -80,4 +80,40 @@ const mine = rowsOf(500, (i) => row({ id: i, lead_id: i % 300, company: `社${i}
 // 1回の頼み（1人分）で止まるのは 20ms まで（測る道具の刻みが5msなので少し余裕）。${SCALE.users}人がそれぞれ1分に1回なので、別々の頼みとして届く（まとめて止まることはない）
 await perf(`1人の資料の追いかけ 500 行をまとめる（${SCALE.users}人が1分に1回ずつ）`, async () => { for (let k = 0; k < SCALE.users; k++) { groupFollow(mine, NOW); await new Promise((r) => setImmediate(r)); } }, { ms: 300, block: 20 });
 
+
+// ⑤ 資料のどこを見たか（2026-12-15）：ルームの詳細（GET /admin/rooms/:id）→ ページごとの秒数
+{
+  const det = pageDetail({ view_count: 4, total_sec: 133, first_view_at: iso(NOW - 3600e3), last_view_at: iso(NOW - 60e3), cta_clicks: 1, last_cta_at: iso(NOW - 120e3),
+    documents: [
+      { title: "MOCHICA提案書", kind: "pdf", total_sec: 70, page_count: 20, max_page: 5, reach_pct: 25, page_sec: { 5: 40, 1: 10, 3: 20 }, page_titles: { 3: "料金" }, page_tags: '{"5":"事例"}' },
+      { title: "紹介動画", kind: "video", watched_sec: 30, reach_pct: 60 },
+    ],
+    links: [{ kind: "recipient", views: 3, total_sec: 100, pv_sec: 33, last_view_at: iso(NOW - 60e3) }, { parent_token: "x", label: "人事部長", views: 1, total_sec: 33 }, { views: 0 }],
+    live: { at: iso(NOW - 30e3), page_label: "p.3 料金" } });
+  assert.deepEqual(det.docs[0].pages.map((p) => [p.page, p.sec, p.label]), [[1, 10, "1ページ"], [3, 20, "p.3 料金"], [5, 40, "p.5（事例）"]], "ページ順・名前・タグ（文字の JSON も読む）");
+  assert.equal(det.top, "MOCHICA提案書 p.5（事例）", "いちばん長く見たページ");
+  assert.equal(det.pvSec, 33, "冒頭の紹介動画の秒数（ページに入らない分）");
+  assert.deepEqual(det.people.map((p) => p.who), ["送った相手", "共有先（人事部長）"], "見ていないリンクは出さない");
+  assert.equal(det.docs[1].kind, "video"); assert.equal(det.live.label, "p.3 料金"); assert.equal(det.cta, 1);
+  // 調布白雲福祉会の形：合計の秒数はあるのに、ページの記録が無い（冒頭の動画だけ）→ top は空・pvSec で分かる
+  const pvOnly = pageDetail({ view_count: 4, total_sec: 133, documents: [{ title: "提案書", kind: "pdf", page_sec: {} }], links: [{ views: 4, pv_sec: 133 }] });
+  assert.equal(pvOnly.top, ""); assert.equal(pvOnly.pvSec, 133); assert.equal(pvOnly.docs[0].pages.length, 0);
+  assert.equal(pageDetail(null), null);
+}
+// ⑥ 日程調整の動き：資料の「予約する」を押した送付だけ、日程調整の URL と同じ形にする
+{
+  const rows = docBookRows([{ lead_id: 1, cta_clicks: 2, last_cta_at: iso(NOW - 60e3) }, { lead_id: 2, cta_clicks: 0 }, { lead_id: 3, cta_clicks: 0, booked_at: iso(NOW) }, { lead_id: 4, cta_clicks: 1, last_view_at: iso(NOW - 5e3) }]);
+  assert.deepEqual(rows.map((r) => [r.lead_id, r.src, r.open_n, !!r.opened_at, !!r.booked_at]), [[1, "doc", 2, true, false], [3, "doc", 1, false, true], [4, "doc", 1, true, false]]);
+  // 一覧の1行に last_cta_at があれば控える（変わったら書く）
+  const up = matchRooms([{ room_id: "r9", url: "https://doc-room.vercel.app/r/z", view_count: 1, cta_clicks: 1, last_cta_at: iso(NOW - 1000) }],
+    [{ id: 9, url: "https://doc-room.vercel.app/r/z", room_id: "r9", view_count: 1, cta_clicks: 1, last_cta_at: null }], iso(NOW));
+  assert.equal(up.length, 1); assert.equal(up[0].last_cta_at, iso(NOW - 1000));
+  assert.match(docViewLine({ url: "u", view_count: 1, first_view_at: iso(NOW), cta_clicks: 1, last_cta_at: iso(NOW) }), /予約画面を開いた（/);
+}
+// ⑦ 重さ：大きな資料（300ページ・全ページ見た）を 3 ルーム分（1社を開いたときに読む上限）× 同時に開く人数
+{
+  const bigRoom = { view_count: 50, total_sec: 9000, documents: [{ title: "大きな資料", kind: "pdf", page_sec: Object.fromEntries(rowsOf(300, (i) => [i + 1, (i * 7) % 30 + 1])), page_titles: {} }],
+    links: rowsOf(10, (i) => ({ views: i + 1, total_sec: 100, pv_sec: 3 })) };
+  await perf(`資料のどこを見たか 300ページ×3ルーム（${SCALE.users}人がそれぞれ会社を開く）`, async () => { for (let k = 0; k < SCALE.users; k++) { for (let j = 0; j < 3; j++) pageDetail(bigRoom); await new Promise((r) => setImmediate(r)); } }, { ms: 300, block: 20 });
+}
 console.log("OK mcdocfollow");

@@ -16,6 +16,7 @@
 import net from "node:net";
 import { register, createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
 
@@ -57,7 +58,7 @@ const PASS = "test-pass-1";
 Object.assign(process.env, {
   PORT: String(PORT), DATABASE_URL: `postgres://postgres@127.0.0.1:${PG_PORT}/postgres?sslmode=disable`,
   SESSION_SECRET: "test-session-secret", RECALL_API_KEY: "dummy", GEMINI_API_KEY: "dummy",
-  MCCALL_ADMIN_EMAILS: ADMIN.email, PUBLIC_URL: `http://localhost:${PORT}`, MCCALL_RESEARCH_DAILY: "0", MCCALL_CUTWEB_AUTOSTART: "0", MCCALL_SEARCH_GAP_MS: "300",
+  MCCALL_ADMIN_EMAILS: ADMIN.email, PUBLIC_URL: `http://localhost:${PORT}`, MCCALL_NIGHT_OFF: "1", MCCALL_RESEARCH_DAILY: "0", MCCALL_CUTWEB_AUTOSTART: "0", MCCALL_SEARCH_GAP_MS: "300",
 });
 
 let n = 0, failed = 0;
@@ -159,6 +160,13 @@ await t("B1 足りない項目をすべて：検索で公式サイト → トッ
   assert.ok(d.pages <= 3, `ページ ${d.pages}`);
   assert.deepEqual(B1.steps.map((s) => s.k), ["need", "have", "gbiz", "site", "read", "mynavi"]);
   assert.equal(B1.steps.find((s) => s.k === "read").st, "ok");
+});
+await t("B1b 自動の調べ（enqueueMynavi: null）では、AI と有料の検索を使うマイナビの調べに回さない（2026-12-25）", async () => {
+  const n = enq.length; const r = await W.runCompany({ company: "株式会社テスト製作所", need: { mynavi: true } }, { ...deps, enqueueMynavi: null });
+  assert.equal(enq.length, n); assert.equal(r.steps.find((x) => x.k === "mynavi").st, "skip"); assert.deepEqual(r.data.left, []);
+  //   自動で回すところは必ず null を渡し、夜の窓の外では会社を選ばない
+  const src = fs.readFileSync(path.join(ROOT, "server", "mccutweb.js"), "utf8");
+  assert.match(src, /one\(t, \{ enqueueMynavi: null, \.\.\.deps \}\)/); assert.match(src, /if \(!inNight\(\)\) \{ _queue = \[\]; return; \}/);
 });
 await t("B2 検索の上限に達していたら検索しない（明日に回す）", async () => {
   const before = searches;

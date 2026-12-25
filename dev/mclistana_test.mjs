@@ -199,6 +199,34 @@ await t("期間：読めない日付・逆さま・1年を超える期間は 400
   await assert.rejects(() => call(A, "GET", `/api/mccall/listana?from=${jd(1)}&to=${jd(5)}`), /400|後になって/);
   await assert.rejects(() => call(A, "GET", `/api/mccall/listana?from=${jd(400)}&to=${jd(0)}`), /400|長すぎ/);
 });
+// グループごと（2026-12-24 福井さん「リスト分析の画面でグループごとに出せるようにしてください」）
+await t("グループ：選ぶと、そのグループから配った会社に配った日以降にかけた分だけになる。取り消した割り振りは数えない・まだ配っていないグループも一覧に出る", async () => {
+  await call(A, "GET", "/api/mccall/flow/push?fresh=1");   // 今日に入れた記録の表を作らせる
+  const gid = async (name) => (await call(A, "POST", "/api/mccall/cuts/saved", { name, filters: { q: name } })).item.id;
+  const G1 = await gid("製造グループ"), G2 = await gid("物流グループ"), G3 = await gid("未配布グループ");
+  //   ga：両方のグループ・gb：製造だけ。配ったのは10日前。配る前（12日前）の1本は数えない
+  const bl = async (k) => (await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, data) VALUES ($1,'bales',$2,$3,'03-0000-0001','{}') RETURNING id`, [L1, `LK|${k}`, "株式会社 " + k])).rows[0].id;
+  const ga = await bl("ga"), gb = await bl("gb");
+  const push = async (g, name, ks, stopBy = null) => { const id = (await q(`INSERT INTO mc_grp_push (group_id, name, n, at, stop_at, stop_by) VALUES ($1,$2,$3, now() - interval '10 days', CASE WHEN $4::text IS NULL THEN NULL ELSE now() END, $4) RETURNING id`, [g, name, ks.length, stopBy])).rows[0].id;
+    for (const k of ks) await q(`INSERT INTO mc_grp_push_rows (push_id, list_key, row_key, member) VALUES ($1,'LK',$2,'森')`, [id, k]); };
+  await push(G1, "製造グループ", ["ga", "gb"]); await push(G2, "物流グループ", ["ga"]); await push(G3, "未配布グループ", ["gb"], A);   // 人が止めた分は配ったことにしない
+  await log(ga, MORI.email, "person", "apo", null, { days: 12 });
+  await many(4, (i) => log(ga, MORI.email, i < 2 ? "person" : "gate", i < 1 ? "apo" : i < 2 ? "reject" : "absent", i === 1 ? "時期が先" : null));
+  await many(6, (i) => log(gb, OSAWA.email, i < 1 ? "person" : "gate", i < 1 ? "follow" : "absent", null));
+  const r = await ana(); assert.equal(r.tot.calls, 61, "全体は、グループに関係なく全部");
+  const g = Object.fromEntries(r.groups.map((x) => [x.id, x]));
+  assert.deepEqual([g[G1].calls, g[G1].n, g[G2].calls, g[G2].n, g[G3].calls, g[G3].n], [10, 2, 4, 1, 0, 0], JSON.stringify(r.groups));
+  const d = r.dims.find((x) => x.k === "group"); assert.deepEqual(d.items.map((x) => [x.v, x.calls, x.id]), [["製造グループ", 10, G1], ["物流グループ", 4, G2]]);
+  assert.equal(r.members.find((m) => m.who === MORI.email).mix.group["物流グループ"], 4);
+  const of = (id) => call(A, "GET", `/api/mccall/listana?group=${id}`);
+  const x1 = await of(G1), x2 = await of(G2), x3 = await of(G3);
+  assert.deepEqual([x1.group, x1.tot.calls, x1.tot.conn, x1.tot.apo, x1.tot.rej], [G1, 10, 3, 1, 1]);
+  assert.deepEqual(Object.fromEntries(x1.members.map((m) => [m.who, m.calls])), { [MORI.email]: 4, [OSAWA.email]: 6 });
+  assert.deepEqual(x1.reasons, [{ k: "時期が先", n: 1 }]); assert.equal(x1.members.find((m) => m.who === OSAWA.email).days, 1);
+  assert.equal(x1.dims.find((v) => v.k === "list").items[0].calls, 10); assert.ok(!x1.dims.some((v) => v.k === "group"));
+  assert.deepEqual([x2.tot.calls, x2.tot.apo, x2.members.length], [4, 1, 1]); assert.equal(x3.tot.calls, 0); assert.equal(x3.groups.length, r.groups.length);
+  await assert.rejects(() => of(999999), /404/); await assert.rejects(() => call(MORI.email, "GET", `/api/mccall/listana?group=${G1}`), /40[13]/);
+});
 await t("管理者でない人は見られない", async () => {
   await assert.rejects(() => call(MORI.email, "GET", "/api/mccall/listana"), /40[13]/);
 });
@@ -212,10 +240,18 @@ await t("重さ：数え直し（裏で1回）・覚えた答えを30人が同�
     SELECT l.id, $1, 'MOCHICA', 'u' || (i % $3) || '@test.local', CASE WHEN i % 7 = 0 THEN 'person' ELSE 'gate' END,
       CASE WHEN i % 97 = 0 THEN 'apo' WHEN i % 13 = 0 THEN 'reject' ELSE 'absent' END, CASE WHEN i % 13 = 0 THEN '今は必要ない' END, now() - ((i % 85) || ' days')::interval
     FROM generate_series(1, $2::int) i JOIN mc_call_leads l ON l.src_key = 'p' || (1 + i % $4)`, [L1, SCALE.history, SCALE.users, SCALE.leads]);
+  //   グループ30個・1個400社（1.2万社を配った）
+  await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, data) SELECT $1, 'bales', 'LK|w' || i, '株式会社 配' || i, '03-2' || lpad(i::text, 7, '0'), '{}' FROM generate_series(1, 12000) i`, [L1]);
+  await q(`INSERT INTO mc_cut_saved (name, filters) SELECT '重さグループ' || i, '{"q":"配"}'::jsonb FROM generate_series(1, 30) i`);
+  await q(`INSERT INTO mc_grp_push (group_id, name, n, at) SELECT id, name, 400, now() - interval '80 days' FROM mc_cut_saved WHERE name LIKE '重さグループ%'`);
+  await q(`INSERT INTO mc_grp_push_rows (push_id, list_key, row_key, member) SELECT p.id, 'LK', 'w' || ((p.rn - 1) * 400 + i), '森' FROM (SELECT id, row_number() OVER (ORDER BY id) AS rn FROM mc_grp_push WHERE name LIKE '重さグループ%') p, generate_series(1, 400) i`);
+  await q(`INSERT INTO mc_call_logs (lead_id, list_id, biz, caller, reach, outcome, created_at) SELECT l.id, $1, 'MOCHICA', 'u' || (l.id % 30) || '@test.local', 'gate', 'absent', now() - interval '5 days' FROM mc_call_leads l WHERE l.src_key LIKE 'LK|w%'`, [L1]);
   // 数え直しは30分に1回・裏で回る。PGlite は同じ Node の中で動くので、DB の時間も「止まった時間」に入る（本番の PostgreSQL では入らない）。全体の時間で見る
   const r = await perf(`数え直し（記録${SCALE.history}・リード${SCALE.leads}・${SCALE.users}人）`, ana, { ms: 90000, block: 60000, runs: 1 });
   assert.ok(r.tot.calls >= SCALE.history);
   await perf(`覚えた答えを${SCALE.users}人が同時に開く`, () => Promise.all(Array.from({ length: SCALE.users }, () => call(A, "GET", "/api/mccall/listana"))), { ms: 3000, block: 200 });
+  const wg = r.groups.find((x) => /^重さグループ/.test(x.name)); assert.equal(wg.calls, 400);
+  await perf("グループを選ぶ（数え直さない）", () => call(A, "GET", `/api/mccall/listana?group=${wg.id}`), { ms: 300, block: 100 });
   const { summarize } = await import(pathToFileURL(path.join(ROOT, "server", "mclistana.js")).href);
   const rows = Array.from({ length: SCALE.history }, (_, i) => ({ lead: i % SCALE.leads, who: "u" + (i % SCALE.users), calls: 1, conn: i % 7 === 0 ? 1 : 0, apo: 0, rej: 0 }));
   const attrs = new Map(Array.from({ length: SCALE.leads }, (_, i) => [i, { list: "L" + (i % 40), source: "S" + (i % 9), person: i % 2 ? "判明している" : "分からない", emp: "30〜99人", gyokai: "G" + (i % 20), competitor: "なし", hires: "6〜10名" }]));

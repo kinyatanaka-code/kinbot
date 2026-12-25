@@ -14,7 +14,8 @@
 //   ③の点の重みは経験則（★）。自分たちの記録で確かめて、合わなければ直す前提。
 //
 // DB も通信も使わない純粋な関数だけにして、node で直接試せるようにしている（mchot.js と同じ作り）。
-import { mqlPoints } from "./mcmql.js";   // 優先条件（失注の新しさ・前回の結果など）の点（2026-11-23）
+import { mqlPoints } from "./mcmql.js";
+import { OUT_DAYS } from "./mccallable.js";   // かけるリストの「最近かけた」の日数（2026-12-14。受付ブロックの掛け直しも同じ日数）   // 優先条件（失注の新しさ・前回の結果など）の点（2026-11-23）
 
 // ---- 掛け直しの型（ここの数字を変えると、全員の次の掛け直しから変わる） ----
 export const CADENCE = {
@@ -141,7 +142,10 @@ export function nextAfterTalk({ now = new Date(), outcome = "", reason = "", whe
 //   受付の人・時間帯・相手の採用の時期が変われば通ることがあるので、間をあけて回し直す。
 // 決めたこと（福井さん）：30日後に、前回と違う時間帯（午前に断られたら15時台・午後なら10時台）。何回続いても終わりにしない（上限なし）。
 //   人が掛け直しの時刻を選んだとき・BALES に次回アクションの予約があるときは、そちらが優先。
-export const BLOCK = { days: 30 };
+//   2026-12-14 福井さん「受付ブロックも90日にそろえる」（かけるリストの「最近かけた」の日数 RECENT_DAYS と同じ）。
+//   30日のままだと、掛け直しの時刻が「約束」として直近の例外になり、受付ブロックの会社だけ30日で戻ってしまうため
+//   2026-12-22 「最近かけた」は30日に縮めたが、受付ブロックは断りなので90日のまま（OUT_DAYS）
+export const BLOCK = { days: OUT_DAYS };
 //   BALES の最終架電結果で受付ブロックと見なす書き方（mcbalessync.js・mctodayout.js と同じ式を使う）
 export const BLOCK_RE = /受付(?:ブロック|NG|ＮＧ|拒否)/;
 export function nextAfterBlock(now = new Date()) {
@@ -190,10 +194,24 @@ export function priorityOf(l, now = new Date()) {
 // 約束（tier 0）は時刻の早い順。時刻が来た掛け直し（tier 1）は最近過ぎたものから（2026-11-25 福井さん「新しく過ぎた順に出す」）
 //   tier 2 は、夜に学んだアポ確率（apo_p。mcapo.js）の高い順。確率がまだ無いリード（取り込んだばかり）は後ろで、点の高い順（2026-11-27 オーナー「並びはアポ確率で」）。
 //   理由（reasons）も確率の「何で上がった・下がったか」に替える（画面の『なぜこの順か』）
-export function rankQueue(rows, now = new Date()) {
+//   施策（リスト管理の「今日に入れる」で管理者が入れたグループ）の会社は、人が決めた約束（tier 0）のすぐ後ろ・自動の掛け直し（tier 1）より前に出す
+//   （2026-12-23 福井さん「施策が優先的に回るようにして」。足立さんの施策80社が、時刻の過ぎた掛け直し約100件の後ろに並び、丸1日1件もかからなかった）。
+//   meas＝リードの id → { name: 施策の名前, at: 入れた時刻（ミリ秒） }。入れたあとに1回かけた会社は施策としては終わり（db.js mcGrpPushRowsOf と同じ決まり）なので、いつもの順に戻す
+export function measureOf(r, meas) {
+  const m = meas && meas.get(Number(r.id)); if (!m) return "";
+  return r.last_at && new Date(r.last_at).getTime() >= m.at ? "" : m.name || "施策";
+}
+export function rankQueue(rows, now = new Date(), meas = null) {
   const ap = (r) => (r.apo_p == null ? -1 : Number(r.apo_p));
   //   今日の分（かけるリスト）に入っている会社は、作ったときの並び（today_ord＝アポ確率→接続率）の順に出す（2026-12-09 福井さん「上から順にかける」）。並びの無い会社は、その後ろでいつもの並び
   const od = (r) => (r.today_ord == null ? 1e9 : Number(r.today_ord));
-  return rows.map((r) => { const q = { ...r, ...priorityOf(r, now) }; if (q.tier === 2 && Array.isArray(r.apo_why) && r.apo_why.length) q.reasons = r.apo_why.map(apoWhyText); return q; }).sort((a, b) =>
-    a.tier - b.tier || (a.tier === 0 ? new Date(a.next_at) - new Date(b.next_at) : a.tier === 1 ? new Date(b.next_at) - new Date(a.next_at) : od(a) - od(b) || ap(b) - ap(a) || b.score - a.score) || (a.attempts || 0) - (b.attempts || 0) || a.id - b.id);
+  //   前の日までに時刻を過ぎた約束は、施策の後ろ・自動の掛け直しの前に回す（2026-12-23 福井さん「前の日までの約束は施策の後ろに回して」。
+  //   たまった約束（足立さん27件・岩浪さん55件）を終えるまで施策が1件も出なかったため）。今日の約束は最優先のまま。施策の残りが無い人の並びは変えない
+  const day0 = jstDayStart(now).getTime(), hasM = !!meas && rows.some((r) => measureOf(r, meas));
+  const oldP = (r) => hasM && r.tier === 0 && new Date(r.next_at).getTime() < day0;
+  const rk = (r) => (r.measure && (r.tier > 0 || oldP(r)) ? 0.5 : oldP(r) ? 0.7 : r.tier);
+  return rows.map((r) => { const q = { ...r, ...priorityOf(r, now) }; if (q.tier === 2 && Array.isArray(r.apo_why) && r.apo_why.length) q.reasons = r.apo_why.map(apoWhyText);
+    const mn = measureOf(r, meas); if (mn) { q.measure = mn; q.reasons = [`施策：${mn}`, ...(q.reasons || [])].slice(0, 3); }
+    return q; }).sort((a, b) =>
+    rk(a) - rk(b) || (rk(a) === 0.5 ? od(a) - od(b) || ap(b) - ap(a) : a.tier === 0 ? new Date(a.next_at) - new Date(b.next_at) : a.tier === 1 ? new Date(b.next_at) - new Date(a.next_at) : od(a) - od(b) || ap(b) - ap(a) || b.score - a.score) || (a.attempts || 0) - (b.attempts || 0) || a.id - b.id);
 }

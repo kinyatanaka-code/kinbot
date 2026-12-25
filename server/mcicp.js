@@ -15,7 +15,8 @@
 // 重みは SF のコンバート率の差から置いた仮の値（デモの報告 4章）。管理者が画面で直せる（mc_flow_cfg に保存）。
 // DB も通信も使わない関数だけにして、node で直接試せるようにしている（dev/mcicp_check.mjs）。
 
-import { normCode } from "./mcstage.js";   // リードの状況の番号（「アーカイブ」「LS:99」などをそろえる。DB・通信なし）
+import { normCode } from "./mcstage.js";
+import { RECENT_DAYS, OUT_DAYS } from "./mccallable.js";   // 「最近かけた」の日数は1つだけ（2026-12-14 福井さん「かけるリストをすべて一つの定義で」。今日の分・配るも同じ数）   // リードの状況の番号（「アーカイブ」「LS:99」などをそろえる。DB・通信なし）
 
 import { nk as txt } from "./mcmodel_text.js";   // 空白をつめる文字の入口は mcmodel_text.js
 const firstNum = (v) => { const m = txt(v).replace(/[,，]/g, "").match(/\d+/); return m ? Number(m[0]) : null; };
@@ -37,7 +38,8 @@ export const sfArchived = (v) => normCode(v) === "99";
 //     本人が時刻を決めた掛け直し（相手と約束したもの＝next_why が human）は外さない
 export function queueOut(r, { careermixer = false, today = false, human = "" } = {}) {
   if (careermixer || r.src === "cust") return "";
-  if (today && sfArchived(r.st_sf || r.st_b)) return "arch";
+  //   fpass＝流れが「売れる形がはっきりしているので、アーカイブでもかける」と判定した会社（2026-12-15 福井さん。strongOk）は出す
+  if (today && !r.fpass && sfArchived(r.st_sf || r.st_b)) return "arch";
   if (r.next_at && human && r.next_why === human) return "";
   const b = empSmall99(r.emp_t);
   return (b != null ? b : empSmall99(r.emp_r) === true) ? "emp" : "";
@@ -69,6 +71,20 @@ export function icpAttrs(r = {}) {
   };
 }
 
+// 採用人数をどの数で見るか（かけるリストの「採用目標が少ない」）。
+//   架電で聞いた採用目標（heard）があれば、それがいちばん確か（本人の言葉）なのでそれだけを見る。
+//   無ければ、ほかの出どころ（SF の採用人数・企業調査・マイナビの採用予定人数・Web 調べ・夜の従業員数と採用人数の調べ・BALES の列）の
+//   いちばん小さい数で見る。2026-12-15 福井さん「小賀坂さんのかけるリストに採用人数1〜2名が混じっていた」：
+//   前は企業調査・マイナビ・BALES の列の「最初に見つかった1つ」しか見ておらず、夜の調べ（mc_size）や SF の採用人数で
+//   1〜2名と分かっている会社が「分からない」として通っていた（画面の採用人数は全部の出どころを見るので、1〜2名と出ていた）。
+//   どれか1つでも少ないと言っていれば外す（従業員数の 2026-12-14 の決めと同じ向き）
+export function hiresRead(heard, ...others) {
+  const h = Number(heard);
+  if (Number.isFinite(h) && h > 0) return h;
+  const ns = others.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+  return ns.length ? Math.min(...ns) : null;
+}
+
 import { MQL_WHY } from "./mcmql.js";
 
 // ---- 管理者が直せる設定（既定値） ----
@@ -87,9 +103,12 @@ export const OUT_RULES = [
 // 段3「かけられる」で外す条件（2026-11-30 福井さん「かけるリストの定義を切り口タブで直せるように」）。上から順に見て、オンの条件で最初に当たったものを落ちた理由にする。
 //   どれを外すかは管理者が選ぶ（既定は今までどおり全部オン）。当たるかどうかの印は流れを数えるときに DB から作る（server/mcflow.js preOf）
 export const CALL_RULES = [
-  { k: "apo", label: "アポ獲得済み" },
-  { k: "done", label: "MOCHICALL で終わった（お断り・アポなど）" },
-  { k: "rej", label: "お断り" },
+  //   2026-12-23 福井さん「アポ獲得かどうかは条件に含まない。重要なのは未来日で商談予定があるかどうか」「お断りも条件から外して」：
+  //   前の「アポ獲得済み」「お断り」は、昔の架電結果に印が残っているだけで外していた（失注して掘り起こしたい会社が戻れなかった）。
+  //   代わりに、今日以降の商談の予定がある会社だけを外す（server/mcflow.js meetSet・db.js BMEET）。
+  //   断られた直後にかけ直さないための日数（rej30・「最近かけた」の中の断りの90日）は別の条件なので、そのまま
+  { k: "meet", label: "商談の予定がある（今日以降の日付）" },
+  { k: "done", label: "MOCHICALL で終わった（番号違い・窓口一本化など。お断り・アポは日数がたつと戻る）" },
   { k: "arch", label: "アーカイブ・リサイクル" },
   { k: "eout", label: "従業員99人以下（リスト管理の対象外）" },
   { k: "whold", label: "検討時期待ち（2か月より先）" },
@@ -132,10 +151,11 @@ AND (
 )`;
 export const ICP_DEFAULT = Object.freeze({
   mql: Object.fromEntries(MQL_RULES.map((r) => [r.k, true])),
-  call: { apo: true, done: true, rej: true, arch: true, eout: true, whold: true, recent: true, rej30: true, evGrad: true, evEmp: true },
+  call: { meet: true, done: true, arch: true, eout: true, whold: true, recent: true, rej30: true, evGrad: true, evEmp: true },
   out: { kobu: true, hires12: true, emp30: true, noNewgrad: true, hiresMin: true, noShinsotsu: true },
   //   架けるリストの数の条件（2026-12-09）：recentDays＝最近かけたとみなす日数・whenM＝検討時期が今月〜何か月後なら外さない（-1＝例外なし）・hires＝採用目標の下限
-  kp: { recentDays: 180, whenM: 1, hires: 6 },
+  //   recentDays は RECENT_DAYS（server/mccallable.js）に固定（2026-12-14。前は180日で、今日の分の14日と別だった）
+  kp: { recentDays: RECENT_DAYS, whenM: 1, hires: 6 },
   base: 25,
   band: { A: 70, B: 50, C: 30 },
   w: [
@@ -167,7 +187,8 @@ export function cleanCfg(x = {}) {
     .filter((r) => ATTR_LABEL[r.k] && r.v);
   const cond = String(o.cond == null ? d.cond : o.cond).replace(/\r/g, "").slice(0, 4000);
   const ok = o.kp && typeof o.kp === "object" ? o.kp : {};
-  const kp = { recentDays: clampInt(ok.recentDays, 1, 365, d.kp.recentDays), whenM: clampInt(ok.whenM, -1, 6, d.kp.whenM), hires: clampInt(ok.hires, 1, 100, d.kp.hires) };
+  //   recentDays は保存した値を読まない（2026-12-14 かけるリストの定義を1つに。前に保存した180日が残っていても RECENT_DAYS を使う）
+  const kp = { recentDays: RECENT_DAYS, whenM: clampInt(ok.whenM, -1, 6, d.kp.whenM), hires: clampInt(ok.hires, 1, 100, d.kp.hires) };
   return { mql, call, out, kp, base: clampInt(o.base, 0, 100, d.base), band, w, cond };
 }
 
@@ -318,9 +339,28 @@ export function condVars(base = {}, a = {}, sc = { s: null, band: null }) {
 //   当たる印は全部付けておき、どれで外すかはここで決める（管理者が条件を変えても DB を読み直さずに数え直せる）。
 //   戻り値は stageOf に渡す形（{ st: 1, drop } か null）
 const isOn = (r, cfg) => r.lock || !!((cfg[r.g] || ICP_DEFAULT[r.g] || {})[r.k]);
-export function preApply(pre, cfg = ICP_DEFAULT) {
-  if (!pre) return null;
+// 売れる形がはっきりした会社（2026-12-15 福井さん「新卒証拠あり、従業員100名以上、採用人数6名以上であるなら、お断りとアーカイブ・リサイクル条件は無視。
+//   アプローチ禁止は全件はじく」）：新卒媒体の掲載の証拠と従業員100名以上の証拠がそろい（必須の証拠を読めた会社だけ＝pre.mu）、
+//   採用目標が kp.hires 名以上と分かっている会社。昔のお断り・SF のアーカイブ／リサイクルは、もう一度かける理由があるので外さない。
+//   禁止（lock）・商談中・アポ済み・MOCHICALL で終わった・30日以内の断り・最近かけた は今までどおり外す。
+//   戻すときは環境変数 MC_STRONG_OFF=1（前と同じく、お断り・アーカイブはいつも外す）
+export const STRONG_SKIP = ["arch"];   // お断りは 2026-12-23 に条件そのものをやめたので、ここには要らない
+const HIRE_LO = { "1〜2名": 1, "3〜5名": 3, "6〜10名": 6, "11〜20名": 11, "21〜50名": 21, "51名以上": 51 };
+export function strongOk(pre, a, cfg = ICP_DEFAULT) {
+  if (!pre || !pre.mu || !a) return false;
   const f = Array.isArray(pre.flags) ? pre.flags : [];
+  if (f.includes("evGrad") || f.includes("evEmp")) return false;
+  const min = Number((cfg.kp || ICP_DEFAULT.kp).hires) || ICP_DEFAULT.kp.hires;
+  const n = a.hiresN != null ? Number(a.hiresN) : HIRE_LO[a.hires] != null ? HIRE_LO[a.hires] : null;
+  //   環境変数を読むのは遅いので、ほかの条件を満たした会社だけで読む（13万件を数え直すときに重くしないため）
+  return n != null && n >= min && process.env.MC_STRONG_OFF !== "1";
+}
+//   a を渡すと、売れる形がはっきりした会社はお断り・アーカイブ／リサイクルで外さない（上の strongOk）
+export function preApply(pre, cfg = ICP_DEFAULT, a = null) {
+  if (!pre) return null;
+  const f0 = Array.isArray(pre.flags) ? pre.flags : [];
+  //   お断り・アーカイブの印がある会社だけ判定する（印の無い会社に strongOk を回さない）
+  const f = a && f0.some((k) => STRONG_SKIP.includes(k)) && strongOk(pre, a, cfg) ? f0.filter((k) => !STRONG_SKIP.includes(k)) : f0;
   const r = KAKE_RULES.find((x) => x.g !== "out" && f.includes(x.k) && isOn(x, cfg));
   if (r) return { st: 1, drop: r.label };
   return pre.other ? { st: 1, drop: pre.other } : null;
@@ -346,8 +386,15 @@ export function stageOf(pre, a, cfg, condFn, base) {
 export function recentOut(base, cfg = ICP_DEFAULT) {
   if (!base || !((cfg.call || ICP_DEFAULT.call).recent)) return "";
   const kp = cfg.kp || ICP_DEFAULT.kp, d = base.days_since_call, w = base.budget_month_offset;
-  if (d == null || d >= kp.recentDays) return "";
+  //   断られた会社（担当者のお断り・受付ブロック）は90日（2026-12-22 福井さん「断り以外は30日に」）。
+  //   refused_days＝最後に断られてからの日数（そのあと前向きに話せていれば無い。mcflow.js baseOf）
+  const rd = base.refused_days, hitR = rd != null && rd < OUT_DAYS, hitD = d != null && d < kp.recentDays;
+  //   番号が使われていないと分かった会社も90日（かけてもつながらないため。2026-12-22 福井さん）
+  const hitT = d != null && d < OUT_DAYS && base.last_result === "使われていない番号";
+  if (!hitR && !hitD && !hitT) return "";
   if (kp.whenM >= 0 && w != null && w >= 0 && w <= kp.whenM) return "";
+  if (!hitD && hitT) return `使われていない番号と分かってから${OUT_DAYS}日以内`;
+  if (!hitD) return `断られてから${OUT_DAYS}日以内`;
   return `最終架電から${kp.recentDays}日以内`;
 }
 // 段の no は mc_flow_rows.st と同じ数（no の段まで来た＝st が no 以上。no 7 は st 6 以上で担当がある）。idx は画面で見せる段の番号（1〜5）
@@ -378,4 +425,33 @@ export function funnelOf(items) {
   }
   return STEPS.map((s, i) => ({ ...s, n: reach[i], drop: i ? reach[i - 1] - reach[i] : 0,
     top: [...why[i].entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([w, n]) => ({ why: w, n })) }));
+}
+
+// 同じ会社の別の行も、代表の行（統合リード）と同じく条件外にする（2026-12-15 福井さん「足立のかけるリストがかける条件に満たさないものが多い」）。
+//   なぜ：架けるリストの条件は1行ずつ判定していた。BALES の主の行が「お断り」「最近かけた」「アーカイブ」などで外れていても、
+//   同じ会社の ASUMO や CSV の行にはその印が無いので通ってしまい、今日の分・メンバー別の「かけるリスト」に条件外の会社が入っていた
+//   （会社ごとに数えた架けるリストは1,493社なのに、メンバーの今日の分は合計約2,600件あった）。
+//   電話番号とリード元の理由は、行ごとに中身が違う（別の行には使える番号がある・リード元が違う）ので、代表の行の理由を当てはめない。
+//   会社は会社名の鍵で結ぶ。電話だけで結ぶのは、どちらかの行に会社名が無いときだけ（電話が同じでも別の会社がある：2026-12-14 段階2）。
+//   a＝{ st, drop, uni, ck, tel, pass } の配列（同じ並び）。条件外にした行は st・drop を書き換え、pass を外す。返すのは書き換えた行の数
+const ROW_ONLY_DROPS = new Set([MQL_WHY.phone_sf, MQL_WHY.phone_free, MQL_WHY.phone_none, MQL_WHY.source]);
+export function companyCap(a, kakeru = FLOW_KAKERU) {
+  const ckOk = (v) => (v && String(v).length >= 2 ? String(v) : "");
+  const byCk = new Map(), byTel = new Map();
+  for (let i = 0; i < a.st.length; i++) {
+    if (!a.uni[i] || a.st[i] >= kakeru || ROW_ONLY_DROPS.has(a.drop[i])) continue;
+    const ck = ckOk(a.ck[i]);
+    if (ck && !byCk.has(ck)) byCk.set(ck, i);
+    if (a.tel[i] && !byTel.has(a.tel[i])) byTel.set(a.tel[i], i);
+  }
+  let n = 0;
+  for (let i = 0; i < a.st.length; i++) {
+    if (a.uni[i] || a.st[i] < kakeru) continue;
+    const ck = ckOk(a.ck[i]);
+    let j = ck ? byCk.get(ck) : undefined;
+    if (j == null && a.tel[i]) { const t = byTel.get(a.tel[i]); if (t != null && (!ck || !ckOk(a.ck[t]))) j = t; }
+    if (j == null) continue;
+    a.st[i] = 1; a.drop[i] = a.drop[j]; if (a.pass) a.pass[i] = false; n++;
+  }
+  return n;
 }

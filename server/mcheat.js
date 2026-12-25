@@ -31,7 +31,8 @@ const short = (s, n = 40) => { s = String(s || "").replace(/\s+/g, " ").trim(); 
 
 // lead：mc_call_leads の1行（seg・xd・hot・apo_p・hearing を見る）
 // glance：架電画面の「ひと目で」と同じもの（ニーズ・時期の根拠の1文）
-// logs：このリードの架電の記録（新しい順）／books：日程調整メール（mc_book_links）
+// logs：このリードの架電の記録（新しい順）／books：日程調整メール（mc_book_links）と、
+//   資料（doc-room）の中の「予約する」を押した記録（mcdocfollow.js の docBookRows。src:"doc"。2026-12-15 両方で検知する）
 // 戻り値：{ lv: "max"|"hot"|null, pts, why: [{ k, label, pt }], tip }
 export function heatOf({ lead, glance = null, logs = [], books = [], ban = null, now = Date.now() } = {}) {
   const L = lead || {};
@@ -50,7 +51,15 @@ export function heatOf({ lead, glance = null, logs = [], books = [], ban = null,
   // ① 相手が動いている：日程調整メールを開いたのに、まだ予約していない（14日以内）。いちばん強い合図
   const opened = (books || []).filter((b) => b && !b.booked_at && ms(b.opened_at) && now - ms(b.opened_at) < 14 * DAY)
     .sort((a, b) => ms(b.opened_at) - ms(a.opened_at))[0];
-  if (opened) add("book", `日程調整メールを開いている（${opened.open_n > 1 ? `${opened.open_n}回・` : ""}まだ予約なし）`, 4, "日程調整メールを開いています。候補日を2つ出して、その場で決めてもらう");
+  // どこから開いたかを言葉に出す（MOCHICALL の日程調整 URL か、送った資料の中の予約か）。点は同じ（どちらも日程を決めようとしている合図）
+  if (opened) {
+    const fromDoc = opened.src === "doc";
+    const both = (books || []).some((b) => b && !b.booked_at && ms(b.opened_at) && now - ms(b.opened_at) < 14 * DAY && (b.src === "doc") !== fromDoc);
+    const n = opened.open_n > 1 ? `${opened.open_n}回・` : "";
+    add("book", both ? "日程調整の URL と資料の予約画面の両方を開いている（まだ予約なし）"
+      : fromDoc ? `送った資料から予約画面を開いている（${n}まだ予約なし）` : `日程調整メールを開いている（${n}まだ予約なし）`,
+    4, fromDoc && !both ? "資料から予約画面まで開いています。見ていたページの話から入り、候補日を2つ出して決めてもらう" : "日程調整メールを開いています。候補日を2つ出して、その場で決めてもらう");
+  }
 
   // ② 検討時期・更新月が近い（SF・取り込んだ列から。seg に「YYYY-MM」で持っている）
   const w = ymNum(seg.whenYm, nowYm);

@@ -13,6 +13,7 @@ import { corporateSignals, corporateDetailByNumber } from "./mccorporate.js";
 import { fetchPageText, extractEmployeesRegex, employeesFromSite } from "./companyenrich.js";
 import { CHECK_V, recruitClock, freshness, valueFreshness, gradYears, isClosed } from "./mcfresh.js";
 import { lineInHtml } from "./mcxmark.js";
+import { mailsIn, mnJudge, siteFitsMn, mnSite } from "./mcmnid.js";   // マイナビの社名＋問合せ先のメールで同じ名前の別の会社を見分ける（2026-12-15）
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 function withTimeout(url, opts = {}, ms = 12000) {
@@ -115,9 +116,10 @@ export async function gbizFor(name) {
 
 // 公式サイトらしい検索結果を選ぶ（求人サイト・まとめサイトは外す）
 const NOT_OFFICIAL = /(wikipedia|facebook|twitter|x\.com|instagram|linkedin|youtube|tiktok|note\.com|prtimes|indeed|en-gage|en-japan|mynavi|rikunabi|doda|baseconnect|houjin|alarmbox|salesnow|musubu|ycard|nikkei|itmedia|google\.|amazon\.|rakuten\.|wantedly|openwork|vorkers|jobtalk|kaisha-hyouban|en-hyouban|careerconnection|onecareer|unistyle|offerbox|airwork|engage|bizreach|green-japan|type\.jp|hellowork|stanby|kyujinbox|baitoru|townwork|mapion|navitime|itp\.ne\.jp|ekiten|jpnumber|tdb\.co\.jp|tsr-net|minkabu|kabutan|yahoo|goo\.ne|bing\.com|duckduckgo)/i;
-export function pickOfficial(results, name) {
+//   mnDomains＝マイナビの問合せ先のメールのドメイン（分かっているとき）。そのドメインのサイトだけを選ぶ（ほかは同じ名前の別の会社のサイトかもしれない）
+export function pickOfficial(results, name, mnDomains = []) {
   const k = corpKey(name);
-  const cand = results.filter((r) => !NOT_OFFICIAL.test(r.url));
+  const cand = results.filter((r) => !NOT_OFFICIAL.test(r.url) && siteFitsMn(r.url, mnDomains));
   return (cand.find((r) => k && corpKey(r.title).includes(k)) || null);
 }
 
@@ -303,7 +305,8 @@ export async function recruitFacts({ name, results = [], siteText = "", site = "
 // ───── 本体：researchMcLead と同じ形で返す ─────
 //   採用の項目（hiring・roles・headcount・media と、そこから組み立てる issue・hook）は、今の募集と確かめた根拠があるものだけを入れる。
 //   出さなかった候補とその理由は check.dropped に残す（精度の調べ直しと、「なぜ出ないか」の説明に使う）
-export async function researchMcLeadFree({ company = "", corporateNumber = "", website = "", siteText = "", hint = "", now = null } = {}) {
+//   mnDomains＝マイナビの問合せ先のメールのドメイン（mcmnid.js。分かっている会社だけ）。公式サイトを検索で選ぶときの手がかりにする
+export async function researchMcLeadFree({ company = "", corporateNumber = "", website = "", siteText = "", hint = "", now = null, mnDomains = [] } = {}) {
   const name = String(company || "").trim();
   if (!name) return { status: "error", error: "会社名がありません" };
   const at = now ? new Date(now) : new Date();
@@ -318,9 +321,10 @@ export async function researchMcLeadFree({ company = "", corporateNumber = "", w
   ]);
   if (g && g.corporate_number) sources.push(`https://info.gbiz.go.jp/hojin/ichiran?hojinBango=${g.corporate_number}`);
 
-  // 公式サイト：元データ → gBizINFO → 検索
-  let site = String(website || "") || (g && g.company_url) || "";
-  if (!site) { const off = pickOfficial(rCorp, name); if (off) site = off.url.replace(/^(https?:\/\/[^/]+).*$/, "$1"); }
+  // 公式サイト：元データ → gBizINFO → マイナビの問合せ先のメールのドメイン → 検索
+  //   検索で選ぶときは、マイナビのメールのドメインが分かっていれば、そのドメインのサイトだけ（同じ名前の別の会社のサイトを拾わない。2026-12-15）
+  let site = String(website || "") || (g && g.company_url) || mnSite(mnDomains) || "";
+  if (!site) { const off = pickOfficial(rCorp, name, mnDomains); if (off) site = off.url.replace(/^(https?:\/\/[^/]+).*$/, "$1"); }
   if (site && !/^https?:\/\//.test(site)) site = `https://${site}`;
   let text = String(siteText || ""), siteDesc = "", lineUrl = "", siteRead = false;
   if (site) { const r = await readSite(site); if (!text) text = r.text; siteDesc = r.desc; lineUrl = r.line || ""; siteRead = !!r.read; }
@@ -351,7 +355,8 @@ export async function researchMcLeadFree({ company = "", corporateNumber = "", w
 }
 
 // ───── マイナビの掲載（lookupMynavi と同じ形で返す。AI は使わない） ─────
-export async function lookupMynaviFree(companyName) {
+//   domains＝そのリードの会社のメール・Web のドメイン（関数を渡すと、ページにメールがあったときだけ呼ぶ。DB を読む回数を絞るため）
+export async function lookupMynaviFree(companyName, { domains = null } = {}) {
   const name = String(companyName || "").trim();
   if (!name) return { status: "none" };
   const k = corpKey(name);
@@ -364,10 +369,21 @@ export async function lookupMynaviFree(companyName) {
   const page = (hits.find((h) => /\/corp\d+\/outline/.test(h.url)) || hits.find((h) => /\/corp\d+/.test(h.url)) || hits[0]).url;
   const text = String(await fetchPageText(page).catch(() => "") || "");
   if (text && k && !corpKey(text.slice(0, 3000)).includes(k)) return { status: "notfound", checkedAt: new Date().toISOString(), note: "マイナビで見つかったのは別の会社のページでした" };
+  //   社名が同じでも、問合せ先のメールのドメインがリードと違えば同じ名前の別の会社（2026-12-15 福井さん。server/mcmnid.js）
+  //   会社概要の面にはメールが無いことが多い。そのときは採用データの面を読むインテント（mcintent.js observeMedia）が、あとで確かめる
+  const mails = mailsIn((text.match(/(?:問合せ先|問い合わせ先|問合わせ先|連絡先)[\s\S]{0,600}/g) || []).join(" "));
+  let mailMatch = "";
+  if (mails.length) {
+    const doms = typeof domains === "function" ? await domains().catch(() => []) : (domains || []);
+    const j = mnJudge({ name: "", mails }, { name, domains: doms });
+    if (j.v === "other") return { status: "notfound", checkedAt: new Date().toISOString(), note: "マイナビで見つかったのは同じ名前の別の会社でした", other: j.why, otherUrl: page, mail: mails[0], mailDomains: j.domains };
+    mailMatch = j.v;
+  }
   const years = [...new Set([...(page.match(/\/(20\d\d)\//g) || []).map((y) => y.replace(/\//g, "")), ...((`${hits[0].title} ${text.slice(0, 2000)}`).match(/マイナビ\s*(20\d\d)/g) || []).map((y) => y.replace(/\D/g, ""))])].slice(0, 3);
   const hc = text.match(HEADCOUNT_RE);
   const jobs = grab(text, "募集職種", 80).split(/[、,／/・]/).map((x) => x.trim()).filter(Boolean).slice(0, 5);
   const pre = text.match(/プレエントリー候補リスト登録人数\s*[:：]?\s*([0-9０-９,，]+\s*名)/);
   return { status: "listed", url: page, years, jobs, plannedHires: hc ? hc[1].normalize("NFKC").replace(/\s+/g, "") : "", area: grab(text, "勤務地", 40),
-    preEntry: pre ? pre[1].normalize("NFKC") : "", industry: grab(text, "業種", 30), note: "", checkedAt: new Date().toISOString() };
+    preEntry: pre ? pre[1].normalize("NFKC") : "", industry: grab(text, "業種", 30), note: "", checkedAt: new Date().toISOString(),
+    ...(mails.length ? { mail: mails[0], mailDomains: mnJudge({ mails }, {}).domains, mailMatch } : {}) };
 }

@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <script>{ const q = new URLSearchParams(location.search); if (q.get("embed")) document.documentElement.classList.add("kb-embed"); if (q.get("tab")) document.documentElement.classList.add("kb-tab"); }</script>
+    <!-- kinXs に埋め込んで開いたとき（?embed=1）は、kinbot のメニューと上の帯を出さない（2026-12-17 田中さん「kinXsにエディタを設置して欲しい」） -->
+    <style>
+      html.kb-embed .sidebar, html.kb-embed .side-backdrop, html.kb-embed .kb-menu-btn, html.kb-embed .kb-menu, html.kb-embed .kb-sheet-back, html.kb-embed .kb-ver, html.kb-embed .live-banner, html.kb-embed .topbar { display: none !important; }
+      html.kb-embed .main { margin-left: 0 !important; padding-left: 0 !important; }
+      html.kb-embed body { background: transparent; overflow: hidden; }
+          /* 確かめの小窓（ブラウザの確かめの窓の代わり。何度出しても止められない）2026-12-17 */
+      .se-ask { position: fixed; inset: 0; z-index: 9999; background: rgba(13,40,32,.38); display: flex; align-items: center; justify-content: center; }
+      .se-ask-box { background: #fff; border-radius: 14px; box-shadow: 0 10px 34px rgba(0,0,0,.22); padding: 18px 18px 14px; width: min(420px, calc(100vw - 32px)); border-top: 4px solid #1d9e75; }
+      .se-ask-msg { white-space: pre-wrap; font-size: 14px; line-height: 1.6; color: #1f2d28; }
+      .se-ask-btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+      /* 押したときに開くリンクの欄（2026-12-18） */
+      .sm-link { display: flex; gap: 6px; align-items: center; }
+      .sm-link .sm-text { min-height: 0; resize: none; flex: 1 1 auto; }
+      .sm-lk { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 10px; border: 1px solid #d7e0db; background: #fff; color: #1d9e75; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+      .sm-lk.del { color: #b3473b; }
+      .sm-lk:disabled { opacity: .4; cursor: default; }
+      /* モーダルの窓の中身を直す画面（2026-12-18） */
+      .sm-mdsum { background: #f4f8f6; border: 1px solid #dfe9e4; border-radius: 10px; padding: 8px 10px; font-size: 12px; color: #33463f; }
+      .sm-mdk { font-weight: 700; color: #0d5b47; } .sm-mdt { margin-top: 3px; color: #5b6d66; line-height: 1.5; }
+      .se-md { position: fixed; inset: 0; z-index: 9990; background: rgba(13,40,32,.42); display: flex; align-items: center; justify-content: center; }
+      .se-md-box { position: relative; background: #fff; border-radius: 16px; box-shadow: 0 14px 40px rgba(0,0,0,.25); width: min(1040px, calc(100vw - 24px)); height: min(760px, calc(100vh - 24px)); display: flex; flex-direction: column; overflow: hidden; border-top: 4px solid #1d9e75; }
+      /* 「ようこそ」の画面を変える窓（2026-12-24） */
+      .si-box { height: min(600px, calc(100vh - 24px)); } .si-ed { flex-basis: 42%; gap: 16px; } .si-k { font-size: 12.5px; color: #0d5b47; font-weight: 700; margin-bottom: 6px; } .si-n { font-size: 12px; color: #5b6d66; line-height: 1.5; margin-top: 4px; }
+      .si-pv { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; margin-bottom: 10px; } .si-in { width: 250px; max-width: 100%; text-align: center; font-size: 16px; line-height: 1.5; color: #111; } .si-in img { display: block; margin: 0 auto; height: auto; } .si-in div { margin-top: 7px; }
+      .si-go { border: 1.5px solid #12304a; border-radius: 6px; padding: 5px 30px; font-size: 15px; color: #111; }
+      @media (max-width: 720px) { .si-body { flex-direction: column; overflow: auto; } .si-ed, .si-body .se-md-pv { flex: none; overflow: visible; } .si-pv { min-height: 260px; } .si-box .se-md-ft { flex-wrap: wrap; } .si-box .se-md-note { flex-basis: 100%; order: -1; } }
+      .se-md-hd { display: flex; align-items: center; padding: 12px 14px 8px; gap: 8px; }
+      .se-md-ttl { font-weight: 700; color: #0d5b47; font-size: 15px; flex: 1; } .se-md-ttl span { margin-left: 10px; font-weight: 400; color: #5b6d66; font-size: 13px; }
+      .se-md-x { width: 32px; height: 32px; border-radius: 10px; border: 1px solid #d7e0db; background: #fff; color: #5b6d66; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+      .se-md-body { flex: 1; display: flex; gap: 12px; padding: 0 14px; min-height: 0; }
+      .se-md-ed { flex: 0 0 54%; min-width: 0; overflow: auto; padding-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
+      .se-md-pv { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+      .se-md-pvh { font-size: 12px; color: #5b6d66; margin-bottom: 6px; }
+      .se-md-card { flex: 1; overflow: auto; border: 1px solid #dfe9e4; border-radius: 12px; padding: 14px; background: #fff; font-size: 14px; line-height: 1.7; color: #222; }
+      .se-md-card img, .se-md-card video, .se-md-card iframe { max-width: 100%; height: auto; } .se-md-card iframe { aspect-ratio: 16/9; width: 100%; }
+      .se-md-ft { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid #eef2f0; }
+      .se-md-note { flex: 1; font-size: 12px; color: #5b6d66; }
+      .se-md-raw { width: 100%; min-height: 420px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+      .se-md-add { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: #5b6d66; }
+      .se-md-add button { border: 1px dashed #1d9e75; color: #0d5b47; background: #f4faf7; border-radius: 9px; padding: 5px 10px; font-size: 12px; cursor: pointer; }
+      .md-b { border: 1px solid #dfe9e4; border-radius: 12px; padding: 8px; background: #fbfdfc; display: flex; flex-direction: column; gap: 6px; }
+      .md-b .sm-text { width: 100%; box-sizing: border-box; }
+      .md-bh { display: flex; align-items: center; gap: 4px; }
+      .md-bh button { width: 26px; height: 26px; border-radius: 8px; border: 1px solid #d7e0db; background: #fff; color: #1d9e75; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+      .md-bh button:disabled { opacity: .35; cursor: default; } .md-bh .md-del { color: #b3473b; }
+      .md-bk { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: #e6f4ee; color: #0d5b47; }
+      .md-img { display: flex; gap: 8px; align-items: flex-start; } .md-img img { width: 140px; max-height: 100px; object-fit: contain; border-radius: 8px; background: #eef2f0; }
+      .md-imgb { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+      .md-none { flex: 0 0 140px; min-height: 60px; border-radius: 8px; background: #eef2f0; color: #5b6d66; font-size: 12px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 4px; word-break: break-all; }
+      .md-warn { color: #b3473b; font-size: 12px; } .md-empty { color: #8a9a94; font-size: 13px; padding: 10px; }
+      .se-md-pick { position: absolute; inset: 0; z-index: 2; background: rgba(255,255,255,.97); display: flex; }
+      .md-pk { flex: 1; display: flex; flex-direction: column; padding: 14px; min-height: 0; } .md-pkh { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; color: #0d5b47; }
+      .md-pkmsg { font-size: 12px; color: #5b6d66; min-height: 16px; }
+      .md-pkg { flex: 1; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; align-content: start; }
+      .md-pki { border: 1px solid #dfe9e4; border-radius: 10px; background: #f4f8f6; height: 96px; padding: 4px; cursor: pointer; overflow: hidden; font-size: 11px; color: #33463f; word-break: break-all; }
+      .md-pki img { width: 100%; height: 100%; object-fit: contain; } .md-pki:hover { border-color: #1d9e75; }
+      /* 選んだものの中身を直す（2026-12-20） */
+      .sm-ch { display: flex; align-items: center; gap: 8px; color: #0d5b47; font-weight: 700; }
+      .sm-ch .se-type { margin-left: auto; }
+      .sm-file { display: flex; gap: 10px; align-items: center; background: #f4f8f6; border: 1px solid #dfe9e4; border-radius: 10px; padding: 8px; }
+      .sm-file img { width: 64px; height: 64px; object-fit: contain; border-radius: 8px; background: #fff; flex: 0 0 auto; }
+      .sm-fic { width: 64px; height: 64px; border-radius: 8px; background: #e6f4ee; color: #0d5b47; font-weight: 700; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+      .sm-fnm { font-size: 12px; color: #33463f; word-break: break-all; line-height: 1.5; }
+      .md-sz { height: 26px; border: 1px solid #d7e0db; border-radius: 8px; background: #fff; color: #0d5b47; font-size: 12px; padding: 0 6px; margin-right: 4px; }
+      /* 選んだものを大きく見せる（2026-12-20 作り替え） */
+      .sm-pv { background: #f4f8f6; border: 1px solid #dfe9e4; border-radius: 12px; overflow: hidden; display: flex; align-items: center; justify-content: center; min-height: 120px; }
+      .sm-pv > img, .sm-pv > video { display: block; width: 100%; max-height: 240px; object-fit: contain; background: #fff; }
+      .sm-pvnone { color: #7c8f87; font-size: 12px; padding: 30px 0; }
+      .sm-pvnm { font-size: 11px; color: #5b6f67; margin: 4px 2px 0; word-break: break-all; }
+      .sm-acts { display: flex; gap: 6px; margin-top: 8px; }
+      .sm-acts .se-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+      .sm-pvmd { flex-direction: column; align-items: stretch; justify-content: flex-start; min-height: 0; }
+      .sm-pvband { background: #1f4e8c; color: #fff; font-weight: 700; font-size: 13px; text-align: center; padding: 8px 10px; white-space: pre-wrap; }
+      .sm-pvbody { background: #fff; padding: 10px 12px; max-height: 220px; overflow: auto; font-size: 12px; line-height: 1.6; color: #22332d; }
+      .sm-pvbody img, .sm-pvbody video { max-width: 100%; height: auto; }
+      .sm-pvbody p { margin: 0 0 6px; }
+      .sm-pvyt { background: #222; color: #fff; border-radius: 8px; text-align: center; padding: 18px 0; font-weight: 700; margin: 4px 0; }
+      .sm-seg { display: flex; gap: 4px; background: #eef4f1; border-radius: 10px; padding: 3px; }
+      .sm-seg button { flex: 1; border: 0; background: transparent; color: #0d5b47; font-weight: 700; font-size: 12px; padding: 7px 0; border-radius: 8px; cursor: pointer; }
+      .sm-seg button.on { background: #fff; box-shadow: 0 1px 3px rgba(13,91,71,.18); }
+      .sm-h small { font-weight: 400; color: #7c8f87; margin-left: 4px; }
+      /* メニューの中で窓の中身を直す（2026-12-20） */
+      .mi-win { background: #fff; border: 1px solid #dfe9e4; border-radius: 12px; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+      .mi-b { border: 1px solid #edf2ef; border-radius: 10px; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+      .mi-b:hover { border-color: #cfe3da; }
+      .mi-bh { display: flex; align-items: center; gap: 4px; }
+      .mi-bh button { width: 26px; height: 26px; border: 1px solid #d7e0db; background: #fff; border-radius: 8px; color: #0d5b47; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+      .mi-bh button:disabled { opacity: .35; cursor: default; }
+      .mi-bh button.md-del { color: #b3473b; }
+      .mi-text { width: 100%; box-sizing: border-box; border: 1px dashed #cfe3da; border-radius: 8px; padding: 6px 8px; font: inherit; line-height: 1.6; color: #22332d; resize: vertical; background: #fbfdfc; }
+      .mi-text:focus { outline: none; border-style: solid; border-color: #5DCAA5; background: #fff; }
+      .mi-media { overflow-x: auto; text-align: center; background: #f7faf8; border-radius: 8px; }
+      .mi-media > img, .mi-media > video, .mi-media > div { max-width: none; height: auto; display: inline-block; vertical-align: top; }
+      .mi-sz, .mi-all { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #33463f; }
+      .mi-sz input, .mi-all input { flex: 1; accent-color: #1d9e75; }
+      .mi-wv { min-width: 40px; text-align: right; color: #0d5b47; }
+      .mi-all { background: #eef4f1; border-radius: 10px; padding: 6px 10px; margin-bottom: 6px; font-weight: 700; }
+      .mi-row { display: flex; gap: 6px; }
+      .mi-row .se-btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+      .mi-html { font-size: 12px; max-height: 160px; overflow: auto; }
+      .mi-html img { max-width: 100%; height: auto; }
+      .mi-add { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 6px; font-size: 12px; color: #5b6f67; }
+      .mi-add button { border: 1px solid #cfe3da; background: #fff; color: #0d5b47; border-radius: 999px; padding: 4px 10px; font-weight: 700; font-size: 12px; cursor: pointer; }
+      .mi-add button:hover { background: #e6f4ee; }
+      #seReload { position: relative; color: #0d5b47; }
+      #seReload:not(:disabled)[data-n]:not([data-n=""])::after { content: attr(data-n); position: absolute; top: -4px; right: -4px; min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border-radius: 999px; background: #1d9e75; color: #fff; font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; }
+      /* 窓の中身をワードのように直す（2026-12-20） */
+      .w-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; background: #f4f8f6; border: 1px solid #dfe9e4; border-radius: 10px 10px 0 0; padding: 5px 6px; position: sticky; top: 0; z-index: 3; }
+      .w-bar select { height: 28px; border: 1px solid #d7e0db; border-radius: 8px; background: #fff; color: #0d5b47; font-size: 12px; padding: 0 4px; max-width: 120px; }
+      .w-bar button, .w-ibar button { height: 28px; min-width: 28px; border: 1px solid #d7e0db; background: #fff; border-radius: 8px; color: #0d5b47; display: inline-flex; align-items: center; justify-content: center; gap: 4px; cursor: pointer; font-size: 12px; padding: 0 6px; }
+      .w-bar button:hover, .w-ibar button:hover { background: #e6f4ee; }
+      .w-bar .w-ins { font-weight: 700; }
+      .w-sep { width: 1px; height: 20px; background: #d7e0db; margin: 0 2px; }
+      .w-color { position: relative; height: 28px; width: 30px; border: 1px solid #d7e0db; border-radius: 8px; background: #fff; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-weight: 700; color: #0d5b47; }
+      .w-color input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+      .w-linkrow { display: flex; gap: 6px; padding: 6px; background: #f4f8f6; border: 1px solid #dfe9e4; border-top: 0; }
+      .w-linkrow input { flex: 1; }
+      .w-wrap { position: relative; border: 1px solid #dfe9e4; border-top: 0; border-radius: 0 0 12px 12px; background: #fff; max-height: 60vh; overflow: auto; }
+      .w-doc { min-height: 160px; padding: 12px; outline: none; font-size: 14px; line-height: 1.7; color: #22332d; word-break: break-word; }
+      .w-doc p { margin: 0 0 8px; }
+      .w-doc img { max-width: 100%; height: auto; cursor: pointer; }
+      .w-doc video, .w-doc iframe { max-width: 100%; }
+      .w-doc a { color: #1d6fd1; }
+      .w-sel { position: absolute; border: 2px solid #1d9e75; box-sizing: border-box; pointer-events: none; z-index: 2; }
+      .w-sel i { position: absolute; width: 12px; height: 12px; background: #fff; border: 2px solid #1d9e75; border-radius: 3px; pointer-events: auto; }
+      .w-sel i[data-wh=nw] { left: -7px; top: -7px; cursor: nwse-resize; } .w-sel i[data-wh=se] { right: -7px; bottom: -7px; cursor: nwse-resize; }
+      .w-sel i[data-wh=ne] { right: -7px; top: -7px; cursor: nesw-resize; } .w-sel i[data-wh=sw] { left: -7px; bottom: -7px; cursor: nesw-resize; }
+      .w-sel b { position: absolute; right: 4px; bottom: 4px; background: #0d5b47; color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 6px; }
+      .w-ibar { position: absolute; z-index: 4; display: flex; align-items: center; gap: 3px; background: #fff; border: 1px solid #cfe3da; border-radius: 10px; padding: 3px; box-shadow: 0 4px 14px rgba(13,91,71,.15); }
+      .w-ibar button.del { color: #b3473b; }
+      /* 全画面（上の帯ごと）：別のタブで開いたときと同じく、帯を 3D の上に重ねる（2026-12-20） */
+      .se-wrap:fullscreen { height: 100vh; gap: 0; position: relative; background: #0f2a22; }
+      .se-wrap:fullscreen .se-bar { position: absolute; z-index: 8; top: 10px; left: 12px; right: 470px; pointer-events: none; }
+      .se-wrap:fullscreen .se-bar > * { pointer-events: auto; }
+      .se-wrap:fullscreen .se-view { border-radius: 0; }
+      .se-wrap:fullscreen .se-tools { top: 10px; }
+      .se-wrap:fullscreen .se-view .se-side { top: 56px; }
+      .sm-mvto { display: flex; gap: 6px; align-items: center; } .sm-mvto select { flex: 1; height: 36px; }
+      /* 使い方の案内をしまう・出す（2026-12-20） */
+      .se-hint-x { position: absolute; top: 4px; right: 6px; width: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: #cfeee2; cursor: pointer; pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; }
+      .se-hint-x:hover { background: rgba(255,255,255,.14); color: #fff; }
+      .se-hint { padding-right: 32px; padding-left: 32px; }
+      .se-hint-chip { height: 34px; flex: none; border-radius: 10px; border: 1px solid #d7e0db; background: rgba(255,255,255,.96); color: #0d5b47; font-size: 12px; font-weight: 700; padding: 0 10px; cursor: pointer; }
+      .se-hint-chip:hover { background: #e6f4ee; }
+      .se-gear-wrap { position: relative; display: inline-flex; }
+      .se-pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 40; width: 300px; background: #fff; border: 1px solid #d7e0db; border-radius: 14px; box-shadow: 0 10px 30px rgba(13,43,35,.18); padding: 12px; font-size: 12.5px; color: #22332d; }
+      .se-pop h4 { margin: 0 0 8px; font-size: 13px; color: #0d5b47; }
+      .se-pop .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+      .se-pop input[type=range] { flex: 1; accent-color: #1d9e75; }
+      .se-pop .val { min-width: 46px; text-align: right; font-weight: 700; color: #0d5b47; }
+      .se-pop .se-btn { flex: 1; }
+      .se-pop .note { color: #6b857b; font-size: 11.5px; line-height: 1.5; margin-top: 6px; }
+      /* 間取り図（2026-12-21） */
+      .se-viewsw { position: absolute; left: 12px; bottom: 12px; z-index: 9; display: flex; gap: 2px; background: rgba(255,255,255,.96); border: 1px solid #d7e0db; border-radius: 12px; padding: 3px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+      .se-viewsw button { border: 0; background: transparent; color: #4d6a60; font-weight: 700; font-size: 12.5px; padding: 7px 14px; border-radius: 9px; cursor: pointer; }
+      .se-viewsw button.on { background: #0d5b47; color: #fff; }
+      .se-floor { position: absolute; inset: 0; z-index: 6; background: #f4f8f6; display: flex; }
+      .fl-stage { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 64px 16px 64px 16px; box-sizing: border-box; }
+      .fl-tabs { display: flex; gap: 4px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+      .fl-tabs button { border: 1px solid #d7e0db; background: #fff; color: #4d6a60; font-weight: 700; font-size: 12.5px; padding: 6px 14px; border-radius: 9px; cursor: pointer; }
+      .fl-tabs button.on { background: #e6f4ee; color: #0d5b47; border-color: #b7dccd; }
+      .fl-tabs .add { border-style: dashed; }
+      .fl-tabs .pdf { display: inline-flex; align-items: center; gap: 4px; color: #0d5b47; border-color: #b7dccd; }
+      .fl-box { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+      .fl-paper { position: relative; background-color: #fff; background-image: linear-gradient(#eef3f1 1px, transparent 1px), linear-gradient(90deg, #eef3f1 1px, transparent 1px); background-size: 32px 32px; border: 1px solid #d7e0db; border-radius: 14px; box-shadow: 0 4px 18px rgba(13,43,35,.08); overflow: hidden; touch-action: none; }
+      .fl-paper > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; }
+      .fl-paper svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+      .fl-pin { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #1d9e75; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(13,43,35,.35); box-sizing: border-box; cursor: grab; padding: 0; }
+      .fl-pin.cur { box-shadow: 0 0 0 4px rgba(93,202,165,.55), 0 2px 6px rgba(13,43,35,.35); }
+      .fl-pin.on { width: 32px; height: 32px; margin: -16px 0 0 -16px; background: #0d5b47; z-index: 3; }
+      .fl-pin.warn { background: #e8913f; }
+      .fl-lab { position: absolute; transform: translate(-50%, 0); margin-top: 14px; font-size: 11.5px; font-weight: 600; color: #1f2d28; white-space: nowrap; pointer-events: none; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+      .fl-lab.on { font-weight: 800; color: #0d5b47; margin-top: 18px; }
+      .fl-cone { position: absolute; width: 110px; height: 96px; margin: -96px 0 0 -55px; background: rgba(29,158,117,.18); clip-path: polygon(50% 100%, 0 0, 100% 0); transform-origin: 50% 100%; pointer-events: none; }
+      .fl-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #6b857b; font-size: 13px; pointer-events: none; text-align: center; line-height: 1.8; }
+      .fl-side { width: 320px; flex: none; box-sizing: border-box; background: #fff; border-left: 1px solid #dfe9e4; padding: 64px 16px 16px; overflow: auto; display: flex; flex-direction: column; gap: 12px; font-size: 12.5px; color: #22332d; }
+      .fl-side h4 { margin: 0; font-size: 13px; color: #0d5b47; }
+      .fl-card { border: 2px solid #1d9e75; border-radius: 12px; padding: 12px; background: #f4fbf8; display: flex; flex-direction: column; gap: 6px; }
+      .fl-card b.t { font-size: 15px; }
+      .fl-row { display: flex; gap: 6px; } .fl-row > * { flex: 1; }
+      .fl-un { display: flex; align-items: center; gap: 8px; min-height: 36px; border: 1px dashed #b7cdc4; border-radius: 10px; padding: 4px 10px; background: #fbfdfc; cursor: grab; user-select: none; }
+      .fl-un b { flex: 1; font-weight: 600; }
+      .fl-un small, .fl-note { color: #66796f; font-size: 11.5px; }
+      .fl-ghost { position: fixed; z-index: 99999; pointer-events: none; background: #0d5b47; color: #fff; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; transform: translate(-50%, -140%); }
+      .fl-ghost::after { content: ""; position: absolute; left: 50%; bottom: -14px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: #1d9e75; border: 2px solid #fff; }
+      .fl-room { position: absolute; box-sizing: border-box; border: 3px solid #c3d3cc; border-radius: 4px; pointer-events: none; }
+      .fl-room span { position: absolute; left: 8px; top: 5px; font-size: 11px; font-weight: 700; color: #5e766c; white-space: nowrap; max-width: calc(100% - 12px); overflow: hidden; text-overflow: ellipsis; }
+      .fl-room.on { border-color: #1d9e75; box-shadow: inset 0 0 0 2px rgba(29,158,117,.25); }
+      .fl-dot { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; border: 2px solid #fff; box-sizing: border-box; color: #fff; font-size: 9px; font-weight: 800; line-height: 14px; text-align: center; padding: 0; cursor: pointer; box-shadow: 0 1px 3px rgba(13,43,35,.3); z-index: 2; }
+      .fl-dot:hover { transform: scale(1.25); z-index: 4; }
+      .fl-tagbar { display: inline-flex; gap: 4px; align-items: center; margin-left: 12px; flex-wrap: wrap; }
+      .fl-taglab { font-size: 12px; color: #5b6f67; font-weight: 700; }
+      .fl-tabs .fl-tag { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px 4px 5px; border-radius: 999px; font-size: 12px; }
+      .fl-tabs .fl-tag[data-fltag=""] { padding: 4px 12px; }
+      .fl-tabs .fl-tag.on { background: #0d5b47; color: #fff; border-color: #0d5b47; }
+      .fl-tag i { font-style: normal; width: 18px; height: 18px; border-radius: 50%; color: #fff; font-size: 10px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
+      .fl-dot.on { transform: scale(1.35); box-shadow: 0 0 0 3px rgba(232,145,63,.6); z-index: 5; }
+      .fl-photo { width: 100%; aspect-ratio: 2 / 1; object-fit: cover; border-radius: 8px; background: #e6efeb; }
+      .fl-pv { width: 100%; max-height: 220px; object-fit: contain; border-radius: 8px; background: #fff; border: 1px solid #e3ece8; }
+      .fl-dotk { font-style: normal; width: 22px; height: 22px; border-radius: 50%; color: #fff; font-size: 11px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+      .fl-eb { border-top: 1px solid #f1e2d2; padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+      .fl-eb select { height: 34px; }
+      .fl-eb .se-btn.on { background: #e8913f; color: #fff; border-color: #e8913f; }
+      .fl-eh { position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px; border-radius: 50%; background: #fff; border: 4px solid #e8913f; box-sizing: border-box; padding: 0; cursor: grab; z-index: 6; box-shadow: 0 2px 6px rgba(0,0,0,.25); touch-action: none; }
+      .fl-eh:hover { transform: scale(1.2); }
+      .fl-pin.drop { box-shadow: 0 0 0 6px rgba(232,145,63,.55); }
+</style>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Editor｜kinXs</title>
+    <link rel="stylesheet" href="style.css?v=20261224f" />
+    <!-- 空間エディタ（2026-12-16 田中さん）。アチコチバースの空間を、お客様が見るのと同じ表示（A-Frame）で開き、
+         ホットスポットをつかんで動かす・大きさを変える。保存は WordPress の鍵が入ってから（管理者だけ） -->
+    <style>
+      main.report-page { max-width: none !important; width: auto; }
+      .se-wrap { display: flex; flex-direction: column; gap: 10px; height: calc(100vh - 92px); min-height: 520px; }
+      .se-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      .se-bar select, .se-bar input { border: 1px solid #d7e0db; border-radius: 10px; padding: 7px 10px; font: inherit; font-size: 13.5px; background: #fff; color: #173a30; }
+      .se-bar .grow { flex: 1; }
+      .se-pick { position: relative; }
+      .se-pick input { width: 270px; }
+      .se-dd { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; width: 320px; max-height: 340px; overflow: auto; background: #fff; border: 1px solid #d7e0db; border-radius: 12px; box-shadow: 0 8px 24px rgba(13,91,71,.14); padding: 4px; }
+      .se-dd button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 7px 10px; border-radius: 8px; font: inherit; font-size: 13px; color: #173a30; cursor: pointer; }
+      .se-dd button small { color: #8a9a93; margin-left: 6px; font-size: 11px; }
+      .se-dd button.on, .se-dd button:hover { background: #e6f4ee; }
+      .se-dd .se-dd-none { padding: 8px 10px; font-size: 12.5px; color: #8a9a93; }
+      .se-btn { border: 0; border-radius: 10px; padding: 8px 14px; font: inherit; font-weight: 700; font-size: 13px; cursor: pointer; background: #0d5b47; color: #fff; display: inline-flex; align-items: center; gap: 6px; }
+      .se-btn.ghost { background: #fff; color: #0d5b47; border: 1px solid #d7e0db; }
+      .se-btn[hidden] { display: none; }
+      .se-btn:disabled { opacity: .45; cursor: default; }
+      .se-body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+      .se-tools { position: absolute; top: 12px; right: 12px; z-index: 7; display: flex; gap: 6px; align-items: center; }
+      .se-tools .se-btn { height: 34px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+      .se-tools .se-sep { width: 1px; height: 22px; background: rgba(255,255,255,.7); margin: 0 2px; }
+      .se-ic { width: 34px; height: 34px; border-radius: 10px; border: 1px solid rgba(255,255,255,.5); background: rgba(255,255,255,.92); color: #0d5b47; display: grid; place-items: center; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+      .se-ic:hover { background: #fff; color: #1d9e75; }
+      .se-ic:disabled { color: #9fb3ab; cursor: default; background: rgba(255,255,255,.82); }
+      .se-view .se-side { position: absolute; top: 54px; right: 12px; bottom: 12px; width: 300px; z-index: 6; background: rgba(255,255,255,.93); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 8px 28px rgba(0,0,0,.22); }
+      .se-view.fold .se-side { display: none; }
+      /* ホットスポットの一覧はいったんしまう（あとで作り直す）。たたむボタンも一緒に */
+      .se-view .se-side, #sePanelBtn { display: none !important; }
+      /* 右上は「読み直す」と「全画面」だけにする。保存・元に戻す・状態の文字は、ホットスポットの画面を作り直すまでしまう（2026-12-17 田中さん「右上は読み直すと全画面のやつ」） */
+      #seUndo, #seSt { display: none !important; }
+      #seSave { height: 34px; padding: 0 14px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+      #seSave:disabled { background: rgba(255,255,255,.9); color: #9fb3ab; border: 1px solid #d7e0db; opacity: 1; box-shadow: none; }
+      /* 「コピーしました」はコピーのボタンの右に重ねて出す（保存のボタンを押しのけない） */
+      .se-bar { position: relative; }
+      .se-copied { position: absolute; z-index: 9; top: 50%; margin-top: -15px; left: var(--cpx, 0px); }
+      /* 左下のメニュー */
+      .se-menu-btn { position: relative; width: 34px; height: 34px; flex: none; border-radius: 10px; border: 1px solid #d7e0db; background: rgba(255,255,255,.96); color: #0d5b47; display: grid; place-items: center; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+      .se-menu-btn.on, .se-menu-btn:hover { background: #0d5b47; color: #fff; }
+      .se-menu-badge { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; border-radius: 9px; background: #e0742c; color: #fff; font-size: 11px; line-height: 18px; padding: 0 5px; }
+      .se-menu-badge[hidden] { display: none; }
+      .se-menu { position: absolute; z-index: 8; left: 12px; bottom: 66px; width: 380px; height: 420px; min-width: 280px; min-height: 220px; max-width: calc(100% - 8px); max-height: calc(100% - 8px); overflow: visible; display: flex; flex-direction: column; background: rgba(255,255,255,.96); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); border-radius: 16px; box-shadow: 0 12px 36px rgba(0,0,0,.3); }
+      .se-menu[hidden] { display: none; }
+      .sm-top { display: flex; align-items: center; gap: 4px; padding: 8px 8px 6px; border-bottom: 1px solid #e3ebe7; cursor: grab; user-select: none; border-radius: 16px 16px 0 0; }
+      .se-menu.moving .sm-top { cursor: grabbing; }
+      .se-menu .sm-body { border-radius: 0 0 16px 16px; }
+      .sm-rz { position: absolute; z-index: 3; width: 18px; height: 18px; }
+      .sm-rz[data-c="nw"] { left: -5px; top: -5px; cursor: nwse-resize; }
+      .sm-rz[data-c="ne"] { right: -5px; top: -5px; cursor: nesw-resize; }
+      .sm-rz[data-c="sw"] { left: -5px; bottom: -5px; cursor: nesw-resize; }
+      .sm-rz[data-c="se"] { right: -5px; bottom: -5px; cursor: nwse-resize; }
+      .sm-rz::after { content: ""; position: absolute; inset: 5px; border-radius: 3px; border: 2px solid transparent; }
+      .sm-rz[data-c="nw"]::after { border-left-color: #1d9e75; border-top-color: #1d9e75; }
+      .sm-rz[data-c="ne"]::after { border-right-color: #1d9e75; border-top-color: #1d9e75; }
+      .sm-rz[data-c="sw"]::after { border-left-color: #1d9e75; border-bottom-color: #1d9e75; }
+      .sm-rz[data-c="se"]::after { border-right-color: #1d9e75; border-bottom-color: #1d9e75; }
+      .se-menu:not(:hover) .sm-rz::after { opacity: .35; }
+      .sm-top .grow { flex: 1; }
+      .sm-tab { border: 0; background: transparent; font: inherit; font-size: 13px; font-weight: 700; color: #5b746a; padding: 6px 12px; border-radius: 10px; cursor: pointer; }
+      .sm-tab.on { background: #e6f4ee; color: #0d5b47; }
+      .sm-x { border: 0; background: transparent; color: #5b746a; width: 30px; height: 30px; border-radius: 8px; cursor: pointer; display: grid; place-items: center; }
+      .sm-x:hover { background: #eef3f1; }
+      .sm-body { flex: 1; overflow: auto; padding: 10px 12px 12px; font-size: 13px; color: #173a30; }
+      .sm-body[hidden] { display: none; }
+      .sm-h { font-size: 11.5px; font-weight: 800; color: #5b746a; margin: 10px 0 6px; }
+      .sm-h:first-child { margin-top: 0; }
+      .sm-empty { font-size: 12.5px; color: #8a9a93; line-height: 1.7; }
+      .sm-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+      .sm-chips span { background: #e6f4ee; color: #0d5b47; border-radius: 99px; padding: 3px 9px; font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .sm-size { display: flex; align-items: center; gap: 8px; }
+      .sm-size input { flex: 1; accent-color: #1d9e75; }
+      .sm-size b { width: 44px; text-align: right; font-size: 12.5px; }
+      .se-gizmo { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; }
+      .sm-seg { display: inline-flex; border: 1px solid #cfe3d9; border-radius: 10px; overflow: hidden; }
+      .sm-seg button { border: 0; background: #fff; font: inherit; font-size: 12.5px; font-weight: 700; color: #0d5b47; padding: 7px 12px; cursor: pointer; }
+      .sm-seg button + button { border-left: 1px solid #cfe3d9; }
+      .sm-seg button.on { background: #0d5b47; color: #fff; }
+      .sm-seg small { margin-left: 6px; font-size: 10.5px; opacity: .7; }
+      .sm-text { width: 100%; box-sizing: border-box; border: 1px solid #d7e0db; border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 13px; resize: vertical; min-height: 54px; }
+      .sm-text:focus { outline: 2px solid #5DCAA5; border-color: #5DCAA5; }
+      .sm-alist { display: flex; flex-direction: column; gap: 4px; }
+      .sm-alist .it { display: flex; align-items: center; gap: 6px; border: 1px solid #e3ebe7; border-radius: 10px; padding: 6px 8px; font-size: 12.5px; }
+      .sm-alist .it .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .sm-alist .it small { color: #8a9a93; font-size: 11px; white-space: nowrap; }
+      .sm-alist .it button { border: 1px solid #1d9e75; background: #fff; color: #0d5b47; font: inherit; font-size: 11.5px; font-weight: 700; border-radius: 8px; padding: 4px 8px; cursor: pointer; white-space: nowrap; }
+      .sm-alist .it button:hover { background: #1d9e75; color: #fff; }
+      .sm-list { display: flex; flex-direction: column; gap: 3px; max-height: 220px; overflow: auto; border: 1px solid #e3ebe7; border-radius: 10px; padding: 4px; }
+      .sm-list label { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 8px; cursor: pointer; font-size: 12.5px; }
+      .sm-list label:hover { background: #f1f7f4; }
+      .sm-list label.on { background: #e6f4ee; }
+      .sm-list input { accent-color: #1d9e75; margin: 0; }
+      .sm-list .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .sm-list small { font-size: 10.5px; color: #1d9e75; background: #e6f4ee; border-radius: 99px; padding: 1px 6px; }
+      .sm-list .se-dirty { width: 7px; height: 7px; border-radius: 50%; background: #e0742c; flex: none; }
+      .sm-pad { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+      .sm-pad button { min-width: 36px; height: 34px; border: 1px solid #cfe3d9; background: #fff; border-radius: 10px; color: #0d5b47; display: inline-grid; place-items: center; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 700; touch-action: none; user-select: none; }
+      .sm-pad button.wide { padding: 0 12px; }
+      .sm-pad button:hover { background: #e6f4ee; }
+      .sm-pad button:active { background: #1d9e75; color: #fff; border-color: #1d9e75; }
+      .sm-sep { width: 1px; height: 22px; background: #dfe8e3; margin: 0 4px; }
+      .sm-lab { font-size: 11.5px; color: #5b746a; font-weight: 700; margin-left: 4px; }
+      .sm-lab:first-child { margin-left: 0; }
+      .sm-hint { font-size: 11px; color: #8a9a93; margin-top: 4px; }
+      .sm-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+      .sm-row span { flex: 1; font-size: 12.5px; line-height: 1.6; }
+      .sm-row input { flex: 1; min-width: 120px; border: 1px solid #d7e0db; border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 13px; }
+      .sm-groups { display: flex; flex-wrap: wrap; gap: 6px; }
+      .sm-groups button { border: 1px solid #cfe3d9; background: #fff; border-radius: 10px; padding: 6px 10px; font: inherit; font-size: 12.5px; font-weight: 700; color: #0d5b47; cursor: pointer; }
+      .sm-groups small { margin-left: 6px; color: #8a9a93; font-weight: 600; }
+      #seMenuSel:not([hidden]) { display: flex; flex-direction: column; }
+      #seMenuSel > * { flex: none; }   /* 縦に並べるとき、一覧などがつぶれないように */
+      /* ホットスポットの一覧は、窓の残りいっぱいまで伸ばして中で送る（2026-12-17 田中さん「ここもモーダルいっぱいにスクロールできるように」）。
+         選んで下に操作が並ぶときは、一覧は少し縮み（最低 170px）、窓ごと送る */
+      #seMenuSel > .sm-list { flex: 1 1 170px; min-height: 170px; max-height: none; }
+      #seMenuSel > .sm-seg { align-self: flex-start; }
+      .sm-foot { position: sticky; bottom: -12px; margin: auto -12px -12px; margin-top: auto; padding: 10px 12px; background: #f4f8f6; border-top: 1px solid #e3ebe7; display: flex; align-items: center; gap: 8px; }
+      .sm-foot span { flex: 1; font-size: 12px; color: #5b746a; }
+      .se-btn:disabled { opacity: .5; cursor: default; }
+      .sm-drop { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1.5px dashed #b9d6c9; border-radius: 12px; padding: 10px; background: #f6fbf8; }
+      .sm-drop span { flex: 1; font-size: 11.5px; color: #5b746a; min-width: 140px; }
+      .sm-msg { font-size: 12px; color: #0d5b47; margin: 6px 0; min-height: 1em; }
+      .sm-mlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+      .sm-media { border: 1px solid #e3ebe7; border-radius: 10px; overflow: hidden; background: #fff; display: flex; flex-direction: column; }
+      .sm-th { aspect-ratio: 4 / 3; background: #eef3f1; display: grid; place-items: center; overflow: hidden; }
+      .sm-th img { width: 100%; height: 100%; object-fit: cover; }
+      .sm-mt { font-size: 11px; color: #33443d; padding: 4px 6px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .sm-ma { display: flex; gap: 4px; padding: 4px 6px 6px; flex-wrap: wrap; }
+      .sm-ma button { border: 1px solid #d7e0db; background: #fff; border-radius: 7px; font: inherit; font-size: 11px; font-weight: 700; color: #0d5b47; padding: 3px 6px; cursor: pointer; }
+      .se-copy { width: 34px; height: 34px; box-shadow: none; border: 1px solid #d7e0db; }
+      .se-copy:disabled { opacity: .45; cursor: default; }
+      .se-copy.done { background: #1d9e75; color: #fff; border-color: #1d9e75; }
+      /* 「コピーしました」はコピーのボタンのすぐ右に出す（2026-12-17 田中さん「コピーボタンのとなりに表示させて」） */
+      .se-copied { font-size: 12.5px; font-weight: 700; color: #fff; background: #0d5b47; border-radius: 999px; padding: 6px 12px; white-space: nowrap; opacity: 0; transform: translateX(-6px); transition: opacity .15s, transform .15s; pointer-events: none; box-shadow: 0 4px 12px rgba(0,0,0,.18); }
+      .se-copied.on { opacity: 1; transform: none; }
+      .se-copied.bad { background: #b3473b; }
+      #seToast { position: fixed; z-index: 50; left: 50%; top: 18px; transform: translate(-50%, -12px); opacity: 0; pointer-events: none; background: #0d5b47; color: #fff; font-size: 13.5px; font-weight: 700; padding: 10px 18px; border-radius: 999px; box-shadow: 0 8px 24px rgba(0,0,0,.25); transition: opacity .18s, transform .18s; }
+      #seToast.on { opacity: 1; transform: translate(-50%, 0); }
+      #seToast.bad { background: #b3473b; }
+      html.kb-tab body, html.kb-tab { overflow: hidden; }
+      .se-view:fullscreen { border-radius: 0; }
+      .se-view:-webkit-full-screen { border-radius: 0; width: 100%; height: 100%; }
+      .se-view { position: relative; border-radius: 16px; overflow: hidden; background: #1c2b26; min-height: 0; }
+      .se-view a-scene { position: absolute; inset: 0; width: 100%; height: 100%; }
+      /* 使い方は上の真ん中に出す（2026-12-20 田中さん「これは上に出して欲しい」）。選んだものに合わせて中身が変わる */
+      .se-hint { position: absolute; left: 50%; transform: translateX(-50%); top: 12px; z-index: 5; max-width: min(760px, calc(100% - 24px)); background: rgba(13, 43, 35, .8); color: #fff; font-size: 12px; line-height: 1.55; border-radius: 12px; padding: 7px 12px; pointer-events: none; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 1px; }
+      .se-hint b { font-size: 12.5px; color: #9ff0cf; }
+      .se-hint { transition: opacity .6s; } .se-hint.gone { opacity: 0; visibility: hidden; }
+      .se-hint-soft { color: #ffd98a; }
+      html.kb-tab .se-hint, .se-wrap:fullscreen .se-hint { top: 56px; }
+      .se-msg { position: absolute; inset: 0; display: grid; place-items: center; color: #cfe3da; font-size: 14px; text-align: center; padding: 20px; z-index: 4; }
+      .se-side { background: #fff; border: 1px solid #e3ece7; border-radius: 16px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+      .se-side h3 { margin: 0; padding: 12px 14px 8px; font-size: 13px; color: #0d5b47; }
+      .se-list { overflow-y: auto; padding: 0 10px 10px; display: flex; flex-direction: column; gap: 6px; max-height: 40%; }
+      .se-item { display: flex; align-items: center; gap: 8px; border: 1px solid #e3ece7; border-radius: 10px; padding: 6px 9px; cursor: pointer; font-size: 12.5px; background: #fff; text-align: left; font-family: inherit; }
+      .se-item:hover { background: #f4fbf8; }
+      .se-item.on { border-color: #1d9e75; box-shadow: 0 0 0 2px #E1F5EE; }
+      .se-item .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .se-type { font-size: 10.5px; border-radius: 999px; padding: 1px 7px; background: #eef5f1; color: #0d5b47; white-space: nowrap; }
+      .se-dirty { width: 8px; height: 8px; border-radius: 50%; background: #e0a23b; flex: 0 0 auto; }
+      .se-det { border-top: 1px solid #e3ece7; padding: 10px 14px 14px; overflow-y: auto; flex: 1; font-size: 12.5px; display: flex; flex-direction: column; gap: 8px; }
+      .se-det .k { color: #6b857b; font-size: 11.5px; }
+      .se-det .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+      .se-det img { max-width: 100%; border-radius: 8px; border: 1px solid #e3ece7; }
+      .se-num { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; color: #33443d; background: #f4f7f5; border-radius: 8px; padding: 4px 6px; word-break: break-all; }
+      .se-in { width: 100%; box-sizing: border-box; border: 1px solid #d7e0db; border-radius: 9px; padding: 6px 9px; font: inherit; font-size: 12.5px; background: #fff; color: #173a30; }
+      .se-in:focus { outline: none; border-color: #1d9e75; }
+      .se-empty { color: #8a9a93; font-size: 12.5px; padding: 6px 4px; }
+      @media (max-width: 900px) { .se-view { min-height: 420px; } .se-view .se-side { width: auto; left: 12px; top: auto; height: 46%; } }
+      /* kinXs に埋め込んだときは、上の帯がないぶん 3D を縦いっぱいに */
+      html.kb-embed main.report-page { padding: 0 !important; margin: 0 !important; }
+      html.kb-embed .se-wrap { height: calc(100vh - 8px); }
+      /* 別のタブで開いたとき（kinXs の Editor のボタン）は、画面いっぱいに空間を出す（2026-12-17 田中さん「別タブで、画面に大きくVRが出るように」） */
+      html.kb-tab body { background: #0f2a22; }
+      html.kb-tab .se-wrap { height: 100vh; gap: 0; position: relative; }
+      html.kb-tab .se-bar { position: absolute; z-index: 8; top: 10px; left: 12px; right: 470px; pointer-events: none; }
+      /* 上の帯は透明な部分まで押せないものにして、右上の ← → ⟳ 全画面 を隠さない（2026-12-17 田中さん「ここクリックしても戻らない」：帯が右上のボタンにかぶっていた） */
+      html.kb-tab .se-bar > * { pointer-events: auto; }
+      html.kb-tab .se-view { border-radius: 0; }
+      html.kb-tab .se-tools { top: 10px; }
+      html.kb-tab .se-view .se-side { top: 56px; }
+      /* メディアから空間へ落とせるとき：3D の画面のふちを光らせる */
+  #seView.se-dropok{outline:3px dashed #5DCAA5;outline-offset:-6px;}
+  .sm-media[draggable=true]{cursor:grab;} .sm-media[draggable=true]:active{cursor:grabbing;}
+  /* ＋ホットスポットを足す窓 */
+  .se-add{position:absolute;top:56px;left:12px;width:min(560px,calc(100% - 24px));max-height:calc(100% - 70px);display:flex;flex-direction:column;background:#fff;border-radius:16px;box-shadow:0 14px 40px rgba(0,0,0,.28);z-index:30;overflow:hidden;font-size:13px;color:#14302A;}
+  .sa-h{display:flex;align-items:center;gap:10px;padding:14px 16px 8px;} .sa-h b{font-size:15px;} .sa-sub{color:#6b857b;font-size:12px;} .sa-x{margin-left:auto;border:0;background:transparent;font-size:20px;color:#6b857b;cursor:pointer;}
+  .sa-kinds{display:flex;gap:6px;padding:0 16px 10px;flex-wrap:wrap;} .sa-kinds button{display:flex;align-items:center;gap:6px;border:1px solid #d7e0db;background:#fff;border-radius:10px;padding:8px 12px;font:inherit;font-weight:700;color:#33463E;cursor:pointer;} .sa-kinds button.on{background:#0d5b47;border-color:#0d5b47;color:#fff;}
+  .sa-body{flex:1;overflow:auto;padding:4px 16px 12px;display:flex;flex-direction:column;gap:10px;}
+  .sa-body label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:#6b857b;} .sa-body input,.sa-body textarea,.sa-body select{border:1px solid #d7e0db;border-radius:9px;padding:7px 9px;font:inherit;font-size:13px;color:#14302A;font-weight:500;} .sa-body textarea{resize:vertical;min-height:54px;}
+  .sa-row{display:flex;gap:10px;} .sa-row > label{flex:1;}
+  .sa-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px;max-height:260px;overflow:auto;padding:2px;}
+  .sa-m{border:2px solid transparent;border-radius:10px;background:#F2F8F5;cursor:pointer;overflow:hidden;display:flex;flex-direction:column;} .sa-m.on{border-color:#1d9e75;box-shadow:0 0 0 2px rgba(29,158,117,.25);}
+  .sa-m .th{height:70px;display:grid;place-items:center;background:#E6F0EB;} .sa-m img{width:100%;height:70px;object-fit:cover;} .sa-m span{font-size:11px;padding:4px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#33463E;}
+  .sa-note{font-size:12px;color:#8a5a00;background:#FFF6E0;border-radius:8px;padding:7px 10px;} .sa-hint{font-size:12px;color:#6b857b;}
+  .sa-foot{display:flex;align-items:center;gap:10px;padding:10px 16px;border-top:1px solid #EEF2F0;} .sa-msg{flex:1;font-size:12px;color:#6b857b;}
+  /* 一覧の「非表示」「削除」 */
+  .sm-list .sm-ib{flex:none;display:grid;place-items:center;width:24px;height:24px;border:0;border-radius:7px;background:transparent;color:#8aa39a;cursor:pointer;padding:0;opacity:.55;}
+  .sm-list label:hover .sm-ib{opacity:1;} .sm-list .sm-ib:hover{background:#e6f4ee;color:#0d5b47;} .sm-list .sm-ib.del:hover{background:#fde8e8;color:#c0392b;}
+  .sm-list label.off{opacity:.6;cursor:default;} .sm-list label.off:hover{opacity:1;} .sm-list .sm-off{background:#eee !important;color:#6b857b !important;}
+  /* メニューの「足す」の中の「新しく足す」 */
+  #seMenuAdd .sa-kinds{padding:0 0 8px;} #seMenuAdd .sa-body{padding:0;overflow:visible;flex:none;} #seMenuAdd .sa-foot{padding:8px 0 0;border-top:0;}
+  #seMenuAdd .sa-grid{max-height:240px;} #seMenuAdd .sa-kinds button{padding:6px 10px;font-size:12.5px;}
+  #seAddBody.sa-drop{outline:2px dashed #5DCAA5;outline-offset:4px;border-radius:10px;background:#F2FBF7;}
+  .sm-face{display:inline-flex;align-items:center;gap:6px;border:1px solid #d7e0db;background:#fff;border-radius:9px;padding:6px 12px;font:inherit;font-size:12.5px;font-weight:700;color:#0d5b47;cursor:pointer;} .sm-face:hover{background:#e6f4ee;}
+</style>
+  </head>
+  <body>
+    <div class="app">
+      <nav class="sidebar">
+        <div class="side-brand"><span class="brand-mark"></span><span>kinbot</span></div>
+        <a class="side-item" href="home.html"><span class="side-ico ico-home"></span><span class="side-label">ホーム</span></a>
+        <a class="side-item" href="index.html"><span class="side-ico ico-rec"></span><span class="side-label">レコーディング</span></a>
+        <a class="side-item" href="history.html"><span class="side-ico ico-hist"></span><span class="side-label">商談履歴</span></a>
+        <div class="side-wrap"><a class="side-item" href="apo.html"><span class="side-ico ico-apo"></span><span class="side-label">アポ履歴</span><span class="side-arrow">›</span></a>
+          <div class="side-sub">
+            <div class="side-sub-head">アポ履歴</div>
+            <a class="side-sub-item" href="apo.html?tab=list">アポ一覧</a>
+            <a class="side-sub-item" href="report.html?panel=interns">インターンアポ</a>
+            <a class="side-sub-item" href="apo.html?tab=rot">割り振り設定</a>
+            <a class="side-sub-item" href="apo.html?tab=team">チーム実績</a>
+            <a class="side-sub-item" href="apo.html?tab=mail">メール設定</a>
+          </div></div>
+        <a class="side-item" href="docs.html"><span class="side-ico ico-doc"></span><span class="side-label">資料トラッキング</span></a>
+        <div class="side-sep"></div>
+        <div class="side-wrap"><a class="side-item side-app" href="/kincall">
+          <img class="side-app-ico" src="/kincall.svg" alt="" /><span class="side-label">kincall</span></a></div>
+        <div class="side-wrap"><a class="side-item side-app" href="sf-launch.html">
+          <span class="side-ico ico-deal"></span><span class="side-label">Salesforce</span></a></div>
+        <div class="side-wrap"><a class="side-item side-app" href="ai.html">
+          <span class="side-ico ico-rec"></span><span class="side-label">AI社員</span></a></div>
+        <div class="side-wrap"><a class="side-item side-app" href="report.html">
+          <span class="side-ico ico-ana"></span><span class="side-label">その他ツール</span></a></div>
+        <div class="side-foot"><a href="settings.html" class="side-set" title="設定">設定</a><span id="who" class="who"></span><a href="#" id="logout" class="side-logout">ログアウト</a></div>
+      </nav>
+
+      <div class="main">
+        <header class="topbar"><div class="brand"><img class="topbar-bot" src="kinbot.svg" alt="" /><span class="brand-name">Editor（空間）</span></div></header>
+        <main class="report-page">
+          <div class="se-wrap">
+            <div class="se-bar">
+              <!-- 会社は文字を打って探せるようにする（63社あると一覧から探しにくい・2026-12-17 田中さん「会社を選ぶは検索できるように」）。選んだ値は隠した select に入れて、ほかの処理はそのまま使う -->
+              <div class="se-pick"><input id="seSiteQ" type="search" placeholder="会社（空間）を探す…" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="seSiteDd" /><div id="seSiteDd" class="se-dd" role="listbox" hidden></div></div>
+              <select id="seSite" hidden><option value="">会社（空間）を選ぶ…</option></select>
+              <select id="seScene" disabled><option value="">場面</option></select>
+              <!-- 表示しているシーンを、本番の空間で別のタブに開く（2026-12-17 田中さん。前はシーンIDのコピー） -->
+              <button class="se-ic se-copy" id="seCopyScenes" type="button" title="表示しているシーンを本番の空間で開く（別のタブ）" disabled><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 4.5h6v6"/><path d="M19.5 4.5l-8.5 8.5"/><path d="M17.5 13.5v4a2.5 2.5 0 0 1-2.5 2.5H7a2.5 2.5 0 0 1-2.5-2.5V9A2.5 2.5 0 0 1 7 6.5h4"/></svg></button>
+              <span class="se-copied" id="seCopied" aria-live="polite"></span>
+              <!-- 並び（2026-12-21 田中さん）：左上は 会社・場面・その場面を本番で開く・設定・ヘルプ・使い方。右上は 保存・メニュー・足す・←・→・戻す・全画面 -->
+              <!-- 場面の設定（2026-12-21 田中さん「設定ギアのアイコンを出して、そのシーンの最初の画角も編集できるようにしたい」） -->
+              <span class="se-gear-wrap"><button type="button" class="se-menu-btn" id="seGearBtn" title="場面の設定（名前・最初に向く方向）" disabled><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+                <div class="se-pop" id="seGearPop" hidden></div></span>
+              <!-- 使い方をロボに聞く（2026-12-20 田中さん「＋の隣に？ボタンをつけ、kinbotロボみたいに、使い方をチャットでも聞けるように」） -->
+              <button type="button" class="se-menu-btn" id="seHelpBtn" title="使い方をロボに聞く（上の使い方の案内も、もう一度出します）"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.4-2.7 4"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/></svg></button>
+              <!-- 使い方を出す（しまったときだけ出る）は、上の帯のボタンと同じ列に並べる（2026-12-21 田中さん） -->
+              <button type="button" class="se-hint-chip" id="seHintChip" hidden title="しまった使い方の案内を、また出す">使い方を出す</button>
+              <!-- ホットスポットの一覧・中身の欄は、あとで作り直すので一旦しまう（2026-12-17 田中さん「ホットスポットのところは一旦いらない、あとから設計する」） -->
+              <label hidden style="font-size:12.5px;color:#33443d;align-items:center"><input type="checkbox" id="seHidden" />隠れているものも出す</label>
+              <span class="grow"></span>
+              <span id="seSt" style="font-size:12.5px;color:#6b857b"></span>
+              <button class="se-btn ghost" id="seUndo" type="button" hidden style="color:#b3473b">元に戻す</button>
+            </div>
+            <div class="se-body">
+              <!-- 3D はできるだけ大きく出し、ホットスポットの一覧と中身は 3D の上に重ねて出す（2026-12-17 田中さん「3Dの中にホットスポットとかが見れるように」）。たためるし、全画面にもできる -->
+              <div class="se-view" id="seView"><div class="se-msg" id="seMsg">上で会社（空間）を選んでください</div><div class="se-hint" id="seHint" hidden>ドラッグで見回す・ホットスポットをつかむと動かせます（Shift で複数選ぶ）</div>
+                <canvas class="se-gizmo" id="seGizmo"></canvas>
+                <!-- 間取り図（2026-12-21 田中さん「左下に3Dと間取り図で切り替えられるボタン」）。3D の上にかぶせて出す -->
+                <div class="se-floor" id="seFloor" hidden>
+                  <div class="fl-stage" id="flStage"><div class="fl-tabs" id="flTabs"></div><div class="fl-box" id="flBox"><div class="fl-paper" id="flPaper"></div></div></div>
+                  <aside class="fl-side" id="flSide"></aside>
+                </div>
+                <div class="se-viewsw" id="seViewSw" role="group" aria-label="見え方"><button type="button" data-vw="3d" class="on">3D</button><button type="button" data-vw="map">間取り図</button></div>
+                <!-- 左下のメニュー（2026-12-17 田中さん）：押すと、大きさを変えられる窓が出る。「選んだもの」（大きさ・グループ・保存）と「メディア」 -->
+                <div class="se-menu se-ov" id="seMenu" hidden>
+                  <!-- 4つのかど、どこをつかんでも大きさを変えられる。上の帯をつかむと動かせる（2026-12-17 田中さん） -->
+                  <i class="sm-rz" data-c="nw"></i><i class="sm-rz" data-c="ne"></i><i class="sm-rz" data-c="sw"></i><i class="sm-rz" data-c="se"></i>
+                  <div class="sm-top" id="seMenuTop" title="つかんで動かせます"><button type="button" class="sm-tab" data-mtab="sel">選んだもの</button><button type="button" class="sm-tab" data-mtab="media">メディア</button><button type="button" class="sm-tab" data-mtab="add">足す</button><span class="grow"></span><button type="button" class="sm-x" id="seMenuClose" title="閉じる"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+                  <div class="sm-body" id="seMenuSel"></div>
+                  <!-- ほかの空間のホットスポットを写して足す（2026-12-17 田中さん「ネオキャリアのロボットを設置したい」） -->
+                  <div class="sm-body" id="seMenuAdd" hidden>
+                    <div class="sm-h">新しく足す <span class="sa-sub" id="seAddWhere"></span></div>
+                    <div class="sa-kinds" id="seAddKinds"></div>
+                    <div class="sa-body" id="seAddBody"></div>
+                    <div class="sa-foot"><span class="sa-msg" id="seAddMsg2"></span><button type="button" class="se-btn" id="seAddGo" disabled>足す</button></div>
+                    <div class="sm-h" style="margin-top:16px;padding-top:12px;border-top:1px solid #e3ebe7">ほかの空間から写す</div>
+                    <div class="sm-h" style="margin-top:0;font-weight:600">どの空間から写しますか</div>
+                    <div class="sm-row" style="margin-top:0"><input id="seAddSrc" list="seAddSrcList" placeholder="例：https://neo-career.aticoti.com" value="https://neo-career.aticoti.com" /><button type="button" class="se-btn" id="seAddLoad">読む</button></div>
+                    <datalist id="seAddSrcList"></datalist>
+                    <div class="sm-row"><input id="seAddFilter" placeholder="名前で絞る（例：ロボット）" /></div>
+                    <div class="sm-msg" id="seAddMsg">写したいものの「この場面に足す」を押すと、いま見ている向きの正面に置きます。ファイル（3Dモデル・画像・動画）は、この空間の WordPress に入れ直します</div>
+                    <div class="sm-alist" id="seAddList"></div>
+                  </div>
+                  <div class="sm-body" id="seMenuMedia" hidden>
+                    <div class="sm-drop"><button type="button" class="se-btn" id="seMediaPick">画像・動画を足す</button><span>ここにファイルを落としても足せます（20MB まで・お客様の空間の WordPress に入ります）</span><input type="file" id="seMediaFile" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime" multiple hidden /></div>
+                    <div class="sm-msg" id="seMediaMsg"></div>
+                    <div class="sm-mlist" id="seMenuMediaList"></div>
+                  </div>
+                </div>
+                <div class="se-tools se-ov">
+              <!-- 保存は左上（2026-12-17 田中さん）。直したものがあると件数が出て押せる -->
+              <button class="se-btn" id="seSave" type="button" disabled>保存</button>
+              <!-- メニューは保存のとなり（2026-12-17 田中さん「メニューボタンは左上、保存のとなりに」） -->
+              <button type="button" class="se-menu-btn" id="seMenuBtn" title="メニュー（大きさ・グループ・保存・メディア）"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><b class="se-menu-badge" id="seMenuBadge" hidden>0</b></button>
+              <!-- ホットスポットを足す（＋）（2026-12-17 田中さん「＋ボタンで、パネル・モーダル・動画・3D・移動を選んで、メディアも選んで追加」） -->
+              <button type="button" class="se-menu-btn" id="seAddBtn" title="ホットスポットを足す"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
+                  <!-- ← 直したのを戻す・→ やり直す（保存前）・時計の矢印＝保存したものを1つ前に戻す（2026-12-20 田中さん。前は読み直す）、その右に全画面 -->
+                  <button type="button" class="se-ic" id="seBack" title="ひとつ前に戻す（まだ保存していない直しの中で。お客様の空間には触りません）Ctrl+Z" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5.5M11 6l-6 6 6 6"/></svg></button>
+                  <button type="button" class="se-ic" id="seFwd" title="やり直す（戻した直しを、もう一度）Ctrl+Shift+Z" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13.5M13 6l6 6-6 6"/></svg></button>
+                  <button type="button" class="se-ic" id="seReload" title="保存したものを1つ前に戻す" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4.2h4.2"/><path d="M12 8.5V12l2.5 1.5"/></svg></button>
+                  <button type="button" class="se-ic" id="seFull" title="全画面で見る"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/></svg></button>
+                  <button type="button" class="se-ic" id="sePanelBtn" title="ホットスポットの一覧をたたむ・出す"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="M14.5 4v16"/></svg></button>
+                </div>
+                <div class="se-side se-ov" id="seSide">
+                  <h3 id="seListH">ホットスポット</h3>
+                  <div class="se-list" id="seList"><div class="se-empty">場面を選ぶと出ます</div></div>
+                  <div class="se-det" id="seDet"><div class="se-empty">ホットスポットを選ぶと、中身と位置が出ます</div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+    <script src="nav.js?v=20261224f"></script>
+    <script src="spaceedit.js?v=20261224f"></script>
+  </body>
+</html>

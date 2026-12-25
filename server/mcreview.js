@@ -5,6 +5,10 @@
 //   サーバーは「次に集める会社」を渡し、集めた要点を受け取って会社（会社名の鍵）×職種で持ち、架電画面に出すだけ。
 //   AI も外のサービスも呼ばない（お金が増えない）。
 import { dbPool, normCompanyKey } from "./db.js";
+import { heatOf } from "./mcheat.js";          // 架電画面の「激アツ・アツい」の帯と同じ決め方
+import { DOC_BOOK_SQL } from "./mcdocfollow.js";   // 資料（doc-room）の予約画面も日程調整の動きに数える（2026-12-15）
+import { leadOfKeys } from "./mcrowlink.js";   // 今日かけるリストの行 → MOCHICALL のリード
+import { jstDay } from "./mcnormalize.js";
 
 // 要点の上限。これより長いものは断る（切って残すと、本文の頭をそのまま写したものが残るため）
 export const GIST_MAX = 120;
@@ -140,6 +144,44 @@ export function sortForLead(items, cats) {
     .sort((a, b) => hit(b) - hit(a) || String(b.posted || "").localeCompare(String(a.posted || "")) || (b.id || 0) - (a.id || 0));
 }
 
+// 口コミの要点（2026-12-15 福井さん「口コミがめちゃくちゃ見にくい。テレアポで活用できそうなものに絞り、一目でわかるようにまとめて表示」）。
+//   口コミを「テーマ」に分け、テレアポで使える順（採用の困りごと → 選考の進め方 → 働き方 → 良い点）に、テーマごとに代表の1件を出す。
+//   分け方は言葉の決まりだけ（AI を呼ばない＝お金は増えない・開くたびに同じ結果になる）。1件が複数のテーマに入ることもある。
+//   kind：pain＝採用の困りごと（人材サービスの話につながる）、info＝話のきっかけ、good＝求人で打ち出せる良い点
+export const REVIEW_THEMES = [
+  { k: "teichaku", label: "定着・離職", kind: "pain", re: /辞め|離職|定着|退職|退社|続かな|入れ替わ|若手が(少|い)な|中堅が育|人の出入り/ },
+  { k: "ikusei", label: "教育・育成", kind: "pain", re: /教育|研修|OJT|育成|育た|育ち|教わ|教えて|指導|マニュアル|丸投げ|手探り/ },
+  { k: "hitode", label: "人手不足", kind: "pain", re: /人手不足|人が足り|人手が足り|人員|少ない人数|欠員|人材不足|穴埋め|人材を?確保/ },
+  { k: "senko", label: "選考の進め方", kind: "info", re: /面接|選考/, topic: /面接|選考/ },
+  { k: "hataraki", label: "残業・休み", kind: "info", re: /残業|休日出勤|連勤|有給|有休|年休|休暇|夜勤|交代|拘束|代休|年間休日|土曜も|土日/ },
+  { k: "kyuyo", label: "給与・評価", kind: "info", re: /給与|給料|年収|昇給|昇格|評価|賞与|ボーナス|基本給|等級|待遇/ },
+  { k: "good", label: "良い点", kind: "good" },   // 評価4以上の口コミ（サイトの5段階）
+];
+export function themesOf(x) {
+  const txt = String(x.gist || ""), tp = String(x.topic || "");
+  return REVIEW_THEMES.filter((t) => (t.k === "good" ? x.rating != null && +x.rating >= 4
+    : t.k === "senko" ? x.kind === "student" || t.topic.test(tp) || t.re.test(txt) : t.re.test(txt))).map((t) => t.k);
+}
+//   items は sortForLead のあと（募集職種と同じ → 新しい順）。テーマごとの代表は ids の先頭。
+//   困りごとのテーマは評価の低い口コミ（不満がはっきりしたもの）を先に、良い点は評価の高いものを先に。同じ評価なら元の並び
+//   （「キャリアのために前向きに辞めた」のような口コミが「定着・離職」の代表に出ないように。2026-12-15 デモで見つけた）
+export function digestReviews(items) {
+  const by = new Map(REVIEW_THEMES.map((t) => [t.k, []]));
+  items.forEach((x, i) => { for (const k of (x.themes || themesOf(x))) by.get(k).push({ id: x.id, i, r: x.rating == null ? 3 : +x.rating }); });
+  const order = (kind) => (a, b) => (kind === "pain" ? a.r - b.r : kind === "good" ? b.r - a.r : 0) || a.i - b.i;
+  const themes = REVIEW_THEMES.map((t) => ({ k: t.k, label: t.label, kind: t.kind, n: by.get(t.k).length, ids: by.get(t.k).sort(order(t.kind)).map((x) => x.id) })).filter((t) => t.n);
+  // 代表（pick）は、ほかのテーマの代表と同じ口コミにしない（1件が「定着」と「教育」の両方に入ると、同じ文が2行並んで見にくいため）。
+  //   代わりが無ければ同じものを使う
+  const used = new Set();
+  for (const t of themes) { t.pick = t.ids.find((id) => !used.has(id)) ?? t.ids[0]; used.add(t.pick); }
+  const pains = themes.filter((t) => t.kind === "pain").sort((a, b) => b.n - a.n);
+  // トークのきっかけ：困りごとの声が2件以上ある会社だけ、多いテーマ（2つまで）を1文で
+  const hook = pains.length && pains.reduce((s, t) => s + t.n, 0) >= 2
+    ? `多い困りごと：${pains.slice(0, 2).map((t) => `「${t.label}」`).join("")}。決めつけず「〜でお困りでは？」と聞く形で`
+    : "";
+  return { themes, hook, used: new Set(themes.flatMap((t) => t.ids)).size };
+}
+
 // 次に集める会社を選ぶ（rows はかける順に並んだリード）。会社名の鍵が同じものは1社にまとめ、最近見た会社は飛ばす
 export function pickQueue(rows, checked, limit) {
   const out = [], seen = new Set();
@@ -151,6 +193,32 @@ export function pickQueue(rows, checked, limit) {
   }
   return out;
 }
+
+// 今日かけるリストを優先して集める順（2026-12-15 福井さん「今日かけるリストの中で推定アポ率が高い企業、アツい・激熱の企業を優先的に口コミ調査」）。
+//   架電の前に口コミが入っていないと、かける人がトークに使えない。いちばん効くのは「今日かける・アポになりそうな会社」なので、
+//   激アツ → アツい（架電画面の帯と同じ heatOf）→ 推定アポ率（apo_p）の高い順 → ホット度の高い順に並べる。
+//   rows：今日の分のリード（heat に heatOf の lv を入れたもの）。並べ替えるだけの純粋な関数（試験で直接呼ぶ）
+const HEAT_RANK = { max: 2, hot: 1 };
+export function rankToday(rows) {
+  const n = (v) => (v == null || !Number.isFinite(+v) ? -1 : +v);
+  return rows.slice().sort((a, b) => (HEAT_RANK[b.heat] || 0) - (HEAT_RANK[a.heat] || 0) || n(b.apo_p) - n(a.apo_p) || n(b.hot) - n(a.hot) || (a.id || 0) - (b.id || 0));
+}
+// 今日の分（全員の今日かけるリスト。未割り振りの入れ物は除く）の会社を読むSQL。$1＝日付、$2＝商材。
+//   今日の分は、各メンバーが「かける」を開いたときに作られる（毎朝の自動はオフ）。朝いちばんはまだ無いので、
+//   その日の分が無ければ、いちばん新しい日の分を使う（2026-12-15 朝、今日の分が0件で一覧が空になった）
+//   今日の分の表は「リストの鍵・行の鍵」で持っているので、リードは src_key で引く（重複の印が付いたものより元のリードを先に）
+export const TODAY_DAY_SQL = `SELECT max(day) AS day FROM mochica_bales_today WHERE day <= $1 AND right(owner_key, 1) <> '|'`;
+export const TODAY_SQL = `WITH td AS (
+    SELECT t.list_key AS l, k.v AS k, substr(t.owner_key, strpos(t.owner_key, '|') + 1) AS who FROM mochica_bales_today t,
+      jsonb_array_elements_text(CASE WHEN jsonb_typeof(t.keys) = 'array' THEN t.keys ELSE '[]'::jsonb END) AS k(v) WHERE t.day = $1 AND right(t.owner_key, 1) <> '|'
+    UNION SELECT e->>0, e->>1, substr(t.owner_key, strpos(t.owner_key, '|') + 1) FROM mochica_bales_today t,
+      jsonb_array_elements(CASE WHEN jsonb_typeof(t.ext) = 'array' THEN t.ext ELSE '[]'::jsonb END) AS e WHERE t.day = $1 AND right(t.owner_key, 1) <> '|')
+  SELECT DISTINCT ON (c.id) c.id, c.company, c.assigned_to, c.next_at, c.research->>'roles' AS roles, c.research->>'site' AS site,
+      c.research->>'location' AS location, c.research->>'biz' AS biz, c.hot, c.apo_p, c.seg, c.xd, c.hearing, c.done, c.dup_of, td.who
+    FROM td JOIN LATERAL (SELECT c1.* FROM mc_call_leads c1 WHERE ${leadOfKeys("c1", "td.l", "td.k")} ORDER BY (c1.dup_of IS NULL) DESC, c1.id DESC LIMIT 1) c ON true
+    JOIN mc_call_lists l ON l.id = c.list_id
+    WHERE l.biz = $2 AND NOT l.closed AND NOT c.done AND c.dup_of IS NULL AND COALESCE(btrim(c.company), '') <> ''
+    ORDER BY c.id`;
 
 export function registerMcReviews(app, { guard, adminOnly, leadOk, BIZ = "MOCHICA", pool = null }) {
   const P = () => pool || dbPool();
@@ -193,7 +261,8 @@ export function registerMcReviews(app, { guard, adminOnly, leadOk, BIZ = "MOCHIC
       if (!REVIEW_SOURCES[k] || !v || v.none) continue;
       sources[k] = { name: REVIEW_SOURCES[k].name, score: v.score == null ? null : +v.score, count: v.count == null ? null : +v.count, url: urlOk(k, v.url) ? v.url : "" };
     }
-    res.json({ ok: true, items, total: rs.rows.length, matchCats: [...cats], roles, sources, checkedAt: c ? c.checked_at : null });
+    for (const x of items) x.themes = themesOf(x);
+    res.json({ ok: true, items, digest: digestReviews(items), total: rs.rows.length, matchCats: [...cats], roles, sources, checkedAt: c ? c.checked_at : null });
   }));
 
   // ---- 集める側（Claude in Chrome）：次に集める会社 ----
@@ -205,8 +274,10 @@ export function registerMcReviews(app, { guard, adminOnly, leadOk, BIZ = "MOCHIC
     const limit = Math.max(1, Math.min(50, parseInt(req.query.limit, 10) || 10));
     // source を付けると、そのサイトをまだ見ていない会社を返す（Indeed が人の確認で止まって飛ばした会社を、あとから Indeed だけ集め直すため）
     const only = REVIEW_SOURCES[req.query.source] ? String(req.query.source) : "";
+    // prio=today：今日かけるリストの会社だけを、激アツ → アツい → 推定アポ率の高い順に返す（rankToday）
+    const prio = req.query.prio === "today" ? "today" : "";
     const [rows, ck, st] = await Promise.all([
-      P().query(`SELECT c.id, c.company, c.assigned_to, c.next_at, c.research->>'roles' AS roles, c.research->>'site' AS site,
+      prio ? todayRows() : P().query(`SELECT c.id, c.company, c.assigned_to, c.next_at, c.research->>'roles' AS roles, c.research->>'site' AS site,
           c.research->>'location' AS location, c.research->>'biz' AS biz
         FROM mc_call_leads c JOIN mc_call_lists l ON l.id = c.list_id
         WHERE l.biz=$1 AND NOT l.closed AND NOT c.done AND c.dup_of IS NULL AND COALESCE(btrim(c.company),'') <> ''
@@ -216,11 +287,29 @@ export function registerMcReviews(app, { guard, adminOnly, leadOk, BIZ = "MOCHIC
           (SELECT count(DISTINCT ckey) FROM mc_reviews) AS companies`),
     ]);
     const picked = pickQueue(rows.rows, new Set(ck.rows.map((r) => r.ckey)), limit);
-    res.json({ ok: true, gistMax: GIST_MAX, ttlDays: REVIEW_TTL_DAYS, only, sources: Object.fromEntries(Object.entries(REVIEW_SOURCES).map(([k, v]) => [k, { name: v.name, kind: v.kind }])),
+    res.json({ ok: true, gistMax: GIST_MAX, ttlDays: REVIEW_TTL_DAYS, only, prio, ...(prio ? { day: rows.day || "" } : {}), sources: Object.fromEntries(Object.entries(REVIEW_SOURCES).map(([k, v]) => [k, { name: v.name, kind: v.kind }])),
       stats: { checked: +st.rows[0].checked, reviews: +st.rows[0].reviews, companies: +st.rows[0].companies },
       items: picked.map((r) => ({ leadId: r.id, company: r.company, ckey: r.ckey, roles: r.roles || "", site: r.site || "", location: r.location || "", biz: (r.biz || "").slice(0, 80),
-        q: searchName(r.company) })) });
+        q: searchName(r.company), ...(prio ? { heat: r.heat || "", apoP: r.apo_p == null ? null : +r.apo_p, who: r.who || "" } : {}) })) });
   }));
+  // 今日の分のリードに、架電画面と同じ熱さ（最後の記録・14日以内に開いた日程調整メールから）を付けて並べる。
+  //   今日の分は全員で数百〜千数百社。記録とメールは1回ずつまとめて読む（会社ごとに聞かない）
+  async function todayRows() {
+    const day = (await P().query(TODAY_DAY_SQL, [jstDay()])).rows[0]?.day || "";
+    if (!day) return { rows: [], day };
+    const leads = (await P().query(TODAY_SQL, [day, BIZ])).rows;
+    if (!leads.length) return { rows: [], day };
+    const ids = leads.map((r) => r.id);
+    const [lg, bk, dk] = await Promise.all([
+      P().query(`SELECT DISTINCT ON (lead_id) lead_id, outcome, created_at FROM mc_call_logs WHERE lead_id = ANY($1::int[]) AND NOT undone ORDER BY lead_id, created_at DESC`, [ids]).catch(() => ({ rows: [] })),
+      P().query(`SELECT lead_id, opened_at, booked_at, open_n FROM mc_book_links WHERE lead_id = ANY($1::int[]) AND opened_at >= now() - interval '14 days'`, [ids]).catch(() => ({ rows: [] })),
+      P().query(DOC_BOOK_SQL, [ids]).catch(() => ({ rows: [] })),
+    ]);
+    const last = new Map(lg.rows.map((r) => [r.lead_id, r])), books = new Map();
+    for (const b of [...bk.rows, ...dk.rows]) books.set(b.lead_id, [...(books.get(b.lead_id) || []), b]);
+    const withHeat = leads.map((r) => ({ ...r, heat: heatOf({ lead: r, logs: last.has(r.id) ? [last.get(r.id)] : [], books: books.get(r.id) || [] }).lv || "" }));
+    return { rows: rankToday(withHeat), day };
+  }
 
   // ---- 集める側：集めた口コミを入れる ----
   //   { companies: [{ leadId, company, sources: { openwork: { score, count, url, none } … }, items: [{ source, extId, role, rating, topic, posted, gist, url }] }] }

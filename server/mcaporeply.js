@@ -14,7 +14,7 @@ import { jstDay } from "./mcnormalize.js";   // 日本時間の日付・時刻�
 import { dbPool } from "./db.js";
 import { gmailSearchThreads, gmailGetThread, deleteCalendarEvent } from "./google.js";
 import { describeOpportunity, updateOpportunity, postChatter } from "./salesforce.js";
-import { notifyPerson } from "./chat.js";
+import { notifyPerson } from "./mcchat.js";
 
 const P = () => dbPool();
 const SCAN_MS = 3 * 60e3;   // 同じ人の Gmail を見に行く間隔（何人が何度タブを開いても、これより多くは見に行かない）

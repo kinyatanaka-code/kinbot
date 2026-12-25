@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { perf, rowsOf, SCALE, BUDGET } from "./mcperf.mjs";
-import { registerMcCs, titleHasCompany, csMerge, acctIndex, RENEW_STAGES, cleanPatch, cleanPhases, impMap, impRows, impPlan, voiceParse, meetingText, aidOk, aidOf, PHASES_DEFAULT } from "../server/mccs.js";
+import { registerMcCs, titleHasCompany, csMerge, acctIndex, RENEW_STAGES, planPrice, rnGross, cleanPatch, cleanPhases, impMap, impRows, impPlan, voiceParse, meetingText, aidOk, aidOf, PHASES_DEFAULT, prevMon, fitEnd, rowEnd } from "../server/mccs.js";
 
 let pass = 0;
 const ok = (name) => { pass++; console.log("ok", name); };
@@ -88,11 +88,11 @@ else {
   };
   let cust = [{ id: "001000000000001AAA", name: "株式会社あおば工業", active: true, owner: "営業A", since: "2026-01-01", renew: "2027-01-31" },
     { id: "", key: "みなと物流", name: "みなと物流", inCsv: true }, { id: "001000000000003AAA", name: "解約した会社", active: false }];
-  let custCsv = null, accList = [];
+  let custCsv = null, accList = [], custV = 0;
   let llmCalls = 0, llmAns = '{"items":[{"kind":"要望","title":"応募者の一覧を選考の段階で絞りたい","detail":"","quote":"一覧を絞りたい"}]}';
   registerMcCs(app, { pool, mochicaSet: async () => new Set(["cs@example.com"]), isAdmin: (req) => req.user === "admin@example.com",
     custData: async () => ({ rows: cust, sfBase: "https://example.my.salesforce.com", notes: [], ...(custCsv ? { csv: custCsv } : {}) }),
-    csvAccounts: async () => accList,
+    csvAccounts: async () => accList, custVer: () => custV,
     listMembers: async () => [{ email: "cs@example.com", name: "担当A", active: true, businesses: ["MOCHICA"], roles: [], biz_roles: { MOCHICA: ["cs"] } }, { email: "doc@example.com", name: "DOCの人", active: true, businesses: ["DOC"], roles: ["cs"] }],
     getMeeting: async (id) => (await pool.query(`SELECT * FROM mochica_miitel_events WHERE id=$1`, [id])).rows[0] || null,
     llm: async () => { llmCalls++; return llmAns; } });
@@ -206,9 +206,78 @@ else {
   await call("PUT", `/api/mochica/cs/phases`, { user: "admin@example.com", body: { phases: PHASES_DEFAULT } });   // 書き込みで一覧の控えを作り直させる
   ov = await call("GET", "/api/mochica/cs/overview");
   assert.equal(ov.rows.find((x) => x.aid === A).rnStage, "");
+  // シートの列（2026-12-14 福井さん「今のシートとほとんど変わらない使用感で」）：届いた項目だけ書く・選択肢の外は断る・Sarcus回収と進捗はつながる
+  const A2 = A; cust[0].csvRow = { ...cust[0].csvRow, end: "2027-02" };
+  await call("PUT", `/api/mochica/cs/phases`, { user: "admin@example.com", body: { phases: PHASES_DEFAULT } });
+  assert.equal((await call("PUT", `/api/mochica/cs/renew/${A2}`, { body: { kakudo: "◎" } })).code, 400);
+  assert.equal((await call("PUT", `/api/mochica/cs/renew/${A2}`, { body: { rate: "150%" } })).code, 400);
+  r = await call("PUT", `/api/mochica/cs/renew/${A2}`, { body: { kakudo: "〇", joukyou: "稟議OK", rate: "30%", planAfter: "スタンダード" } });
+  assert.deepEqual([r.rn.kakudo, r.rn.joukyou, r.rn.rate, r.rn.planAfter, r.stage], ["〇", "稟議OK", 0.3, "スタンダード", "日程調整メール"]);
+  r = await call("PUT", `/api/mochica/cs/renew/${A2}`, { body: { sarcus: true } });
+  assert.deepEqual([r.rn.sarcus, r.stage, r.rn.kakudo], [true, "サーカス回収", "〇"]);   // ほかの列は消えない
+  r = await call("PUT", `/api/mochica/cs/renew/${A2}`, { body: { memo: "稟議は1/20", sarcusNo: "https://sarcus.example.com/x?id=1", result: "競合負け" } });
+  assert.equal(r.rn.memo, "稟議は1/20");
+  assert.equal((await call("PUT", `/api/mochica/cs/renew/${A2}`, { body: { sarcusNo: "<script>" } })).code, 400);
+  ov = await call("GET", "/api/mochica/cs/overview");
+  const rA = ov.rows.find((x) => x.aid === A2);
+  assert.deepEqual([rA.rn.rate, rA.rn.sarcus, rA.rn.keijo, rA.rn.result, rA.rnStage], [0.3, true, false, "競合負け", "サーカス回収"]);
+  assert.ok(ov.rnOpts.kakudo.includes("✕") && ov.rnOpts.lost.length > 20);
+  // 次の年の更新では、率は「前回」として出る（打ち直さなくてよい）
+  cust[0].csvRow = { ...cust[0].csvRow, end: "2029-02" };
+  await call("PUT", `/api/mochica/cs/phases`, { user: "admin@example.com", body: { phases: PHASES_DEFAULT } });
+  ov = await call("GET", "/api/mochica/cs/overview");
+  assert.deepEqual([ov.rows.find((x) => x.aid === A2).rn.rate, ov.rows.find((x) => x.aid === A2).rn.ratePrev, ov.rows.find((x) => x.aid === A2).rnStage], [null, 0.3, ""]);
+  d = await call("GET", `/api/mochica/cs/accounts/${A2}`);
+  assert.ok(d.history.some((h) => h.kind === "renew" && h.body.includes("確度 空 → 〇")));
+  assert.deepEqual([planPrice("ミニマムプラン"), planPrice("ライト"), planPrice("ライトプラン700"), rnGross("ミニマムプラン", 0.7), rnGross("スタンダード", null)], [360000, 240000, 480000, 108000, 720000]);
   const u = await call("GET", "/api/mochica/cs/users");
   assert.deepEqual(u.rows.map((x) => x.mcid), ["11", "12"]);
-  ok("更新管理（段階・更新月ごと・活動記録）とユーザー（CSV のアカウント）・CSV に無い会社は入らない");
+  // 顧客リストの CSV が無いと全部の画面が空になるので、理由（noCsv）と前の CSV（prev）を一覧に付けて返す。
+  //   顧客リストが変わったら（custVer）、だれも CS管理に書いていなくても、1分待たずに作り直す
+  custCsv = { noCsv: true, file: "", n: 0, prev: { id: 3, file: "list.csv", n: 420, ends: 400, at: "2026-12-10T03:00:00Z" } };
+  const saved = cust; cust = cust.map((x) => ({ ...x, inCsv: false }));
+  assert.equal((await call("GET", "/api/mochica/cs/overview")).rows.length, 2);   // 顧客リストが変わった印が無いあいだは控えのまま
+  custV++;
+  ov = await call("GET", "/api/mochica/cs/overview");
+  assert.deepEqual([ov.rows.length, ov.noCsv, ov.csv.noCsv, ov.csv.prev.file, ov.csv.prev.n], [0, true, true, "list.csv", 420]);
+  cust = saved; custCsv = { file: "list.csv", n: 2 }; custV++;
+  ov = await call("GET", "/api/mochica/cs/overview");
+  assert.deepEqual([ov.rows.length, ov.noCsv, ov.csv.prev], [2, false, null]);
+  ok("更新管理（段階・更新月ごと・活動記録）とユーザー（CSV のアカウント）・CSV に無い会社は入らない・CSV が無いときの知らせ");
+
+  // ---- 更新月：SF の完了予定日の前の月／CS管理シートの月を正にする（2026-12-15 福井さん「更新月がひと月づつずれている」）----
+  {
+    assert.deepEqual([prevMon("2027-04"), prevMon("2027-01"), prevMon("")], ["2027-03", "2026-12", ""]);
+    assert.deepEqual([fitEnd("2026-03", "2027-03"), fitEnd("2026-07", "2027-06"), fitEnd("2026-12", "2027-01"), fitEnd("2026-11", ""), fitEnd("", "2027-02")], ["2027-03", "2027-07", "2026-12", "2026-11", "2027-02"]);
+    assert.equal(rowEnd({ id: "001000000000099AAA", renew: "2027-04-01" }), "2027-03");   // SF の完了予定日（計上月）の前の月
+    const keep = { cust, custCsv };
+    const sid = (n) => `0010000000000${n}AAA`;
+    cust = [{ id: sid(11), name: "株式会社みどり産業", active: true, renew: "2027-04-01" }, { id: sid(12), name: "あさひ建設株式会社", active: true, renew: "2027-07-01" },
+      { id: sid(13), name: "株式会社ひかり", active: true, renew: "2024-01-06" }, { id: sid(14), name: "そら商事", active: true, renew: "" }, { id: sid(15), name: "株式会社うみ", active: true, renew: "2027-02-01" }].map((x) => ({ ...x, inCsv: true }));
+    custCsv = { file: "list.csv", n: 5 }; custV++;   // 本番と同じく顧客リスト（CSV）がある形
+    const items = [{ name: "みどり産業株式会社", ym: "2026/03" }, { name: "あさひ建設", ym: "2026/07" }, { name: "株式会社ひかり", ym: "2026/11" }, { name: "そら商事 \n", ym: "2027/1" },
+      { name: "見つからない会社", ym: "2026/05" }, { name: "株式会社うみ", ym: "あとで" }];
+    assert.equal((await call("POST", "/api/mochica/cs/endfix", { body: { items } })).code, 403);   // 管理者だけ
+    assert.equal((await call("GET", "/api/mochica/cs/endfix")).code, 403);
+    let e = await call("POST", "/api/mochica/cs/endfix", { user: "admin@example.com", body: { items, dry: true } });
+    assert.deepEqual([e.code, e.n, e.miss, e.bad], [200, 4, ["見つからない会社"], ["株式会社うみ"]]);
+    assert.equal((await pool.query(`SELECT count(*)::int AS n FROM mc_cs_endfix`)).rows[0].n, 0);   // 下見では書かない
+    e = await call("POST", "/api/mochica/cs/endfix", { user: "admin@example.com", body: { items } });
+    assert.deepEqual([e.code, e.n], [200, 4]);
+    const g = await call("GET", "/api/mochica/cs/endfix", { user: "admin@example.com" });
+    const kinds = Object.fromEntries(g.rows.map((x) => [x.name, [x.kind, x.end]]));
+    assert.deepEqual(kinds, { "株式会社みどり産業": ["ok", "2027-03"], "あさひ建設株式会社": ["month", "2027-07"], "株式会社ひかり": ["stale", "2026-11"], "そら商事": ["nosf", "2027-01"], "株式会社うみ": ["nosheet", "2027-01"] });
+    const ovE = await call("GET", "/api/mochica/cs/overview");
+    assert.deepEqual(Object.fromEntries(ovE.rows.map((x) => [x.name, x.end])), Object.fromEntries(Object.entries(kinds).map(([k, v]) => [k, v[1]])));   // 一覧も同じ更新月
+    r = await call("PUT", `/api/mochica/cs/renew/${sid(12).slice(0, 15)}`, { body: { stage: "アプローチ中", cycle: "2027-07" } });   // 更新管理もシートの月で持つ
+    assert.deepEqual([r.code, r.cycle], [200, "2027-07"]);
+    e = await call("POST", "/api/mochica/cs/endfix", { user: "admin@example.com", body: { items: [{ name: "あさひ建設", ym: "" }] } });   // 空で送ると外れる
+    assert.equal((await call("GET", "/api/mochica/cs/endfix", { user: "admin@example.com" })).rows.find((x) => x.name === "あさひ建設株式会社").end, "2027-06");
+    await pool.query(`DELETE FROM mc_cs_endfix`); await pool.query(`DELETE FROM mc_cs_renew WHERE aid=$1`, [sid(12).slice(0, 15)]);
+    await call("GET", "/api/mochica/cs/endfix", { user: "admin@example.com" });   // 覚えている月を読み直させる
+    cust = keep.cust; custCsv = keep.custCsv; custV++;
+  }
+  ok("更新月：SF の完了予定日の前の月・CS管理シートの月を正にする（取り込み・食い違いの一覧・一覧と更新管理も同じ月）");
 
   // ---------- 3. 現場の量で重くないか ----------
   const N = SCALE.customers;

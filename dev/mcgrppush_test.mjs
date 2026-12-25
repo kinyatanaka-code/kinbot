@@ -220,6 +220,76 @@ await t("確定：今日の分を作ってある人はその場で作り直す�
   assert.equal([...keys].filter((k) => gset.has(k)).length, moriN, "グループの会社が全部今日の分に入っていない");
 });
 
+// 2026-12-23 福井さん（姜さんの問い合わせ）「追加したリストがインターン生のページから見れない・施策が優先的に回るように」
+await t("「かける」：約束の掛け直し → 施策 → 時刻が来た自動の掛け直し の順。施策の名前と件数を返す", async () => {
+  //   1回目で今日の分を MOCHICALL に入れる。トークの無いリストは「かける」に出ないので、入れ先のリストにトークを付けてから読む
+  const t0 = (await call(MORI, "GET", "/api/mccall/queue?list=0")).today;
+  await call(A, "PUT", `/api/mccall/lists/${t0.list}/talks`, { talks: [{ label: "A", body: "試験のトーク" }] });
+  const first = await call(MORI, "GET", "/api/mccall/queue?list=0");
+  if (!first.today || !first.today.measures) throw new Error(JSON.stringify({ t: first.today, why: first.why, n: first.items.length }).slice(0, 600));
+  assert.deepEqual(first.today.measures.map((m) => m.name), ["今日入れる試験"], JSON.stringify(first.today));
+  assert.ok(first.today.measures[0].n > 0 && first.today.measures[0].n <= moriN, JSON.stringify(first.today.measures));
+  //   グループの外の会社に、過ぎた自動の掛け直しを付ける（足立さんの12/23と同じ形）
+  const up = await q(`UPDATE mc_call_leads SET next_at = now() - interval '1 hour', next_why = '自動' WHERE src_key LIKE $1 AND assigned_to = $2 RETURNING id`, [`${LK}|h%`, MORI]);
+  assert.ok(up.rowCount > 0, "自動の掛け直しにする会社が無い");
+  const redial = new Set(up.rows.map((r) => Number(r.id)));
+  const pid = up.rows[0].id; redial.delete(Number(pid));
+  await q(`UPDATE mc_call_leads SET next_why = '記録した人が決めた時刻' WHERE id = $1`, [pid]);
+  const { items } = await call(MORI, "GET", "/api/mccall/queue?list=0");
+  assert.equal(Number(items[0].id), Number(pid), "人が約束した掛け直しが先頭でない");
+  const lastM = items.map((x) => !!x.measure).lastIndexOf(true), firstR = items.findIndex((x) => redial.has(Number(x.id)));
+  assert.ok(items[1].measure === "今日入れる試験" && items[1].why[0] === "施策：今日入れる試験", JSON.stringify(items[1]).slice(0, 300));
+  assert.ok(firstR < 0 || firstR > lastM, `自動の掛け直し（${firstR}番目）が施策（${lastM}番目まで）より前にある`);
+  assert.ok(!("last_at" in items[0]), "画面に要らない last_at を返している");
+  //   調べ終わった掛け直しが60件以上あっても、まだ企業調査の済んでいない施策の会社が出る（12/23 の本番で、ここで落ちて出なかった）
+  await q(`INSERT INTO mc_call_leads (list_id, src, src_key, company, phone, assigned_to, next_at, next_why, research, research_at)
+    SELECT $1, 'csv', 'rd' || i, '掛け直し社' || i, '052-111-' || lpad(i::text, 4, '0'), $2, now() - interval '2 hours', '自動', '{"status":"ok"}', now() FROM generate_series(1, 100) AS i`, [t0.list, MORI]);
+  const un = +(await q(`SELECT count(*) FROM mc_call_leads WHERE src_key LIKE $1 AND assigned_to = $2 AND research_at IS NULL`, [`${LK}|g%`, MORI])).rows[0].count;
+  assert.ok(un > 0, "試験の前提：調査の済んでいない施策の会社がある");
+  const w = await call(MORI, "GET", "/api/mccall/queue?list=0");
+  assert.equal(w.items[1].measure, "今日入れる試験", `調査の済んでいない施策の会社が候補から落ちた：${JSON.stringify(w.items[1])}`.slice(0, 300));
+  assert.equal(new Set(w.items.map((x) => x.id)).size, w.items.length, "同じ会社が2回出ている");
+  await q(`DELETE FROM mc_call_leads WHERE src_key ~ '^rd[0-9]+$'`);
+  await q(`UPDATE mc_call_leads SET next_at = NULL, next_why = NULL WHERE src_key LIKE $1`, [`${LK}|h%`]);
+});
+
+// 2026-12-24 福井さん「かけるリストに入ると混ざって見れないから、施策のグループ別にリスト選択で別に出したい」
+await t("施策を1つ選ぶ：その施策の会社だけが出る・2つの施策に入る会社はどちらにも出る・掛け直しも出る・無い施策なら「かけるリスト」に戻す・ほかの人の施策は見えない", async () => {
+  const moriIds = async () => new Set((await q(`SELECT c.id FROM mc_grp_push_rows pr JOIN mc_grp_push p ON p.id = pr.push_id AND p.stop_at IS NULL JOIN mc_call_leads c ON c.src_key = pr.list_key || '|' || pr.row_key WHERE pr.member=$1`, [MORI_N])).rows.map((r) => Number(r.id)));
+  const G = await moriIds();
+  const all = await call(MORI, "GET", "/api/mccall/queue");
+  assert.ok(!("grp" in all) && !("grpGone" in all), "選んでいないのに施策の印が付いている");
+  assert.ok(all.today.measures[0].id === GID, JSON.stringify(all.today.measures));
+  //   グループの外に約束の掛け直しがあっても、施策を選んだときは出ない（ふだんは先頭に出る）
+  const out = (await q(`UPDATE mc_call_leads SET next_at = now() - interval '1 minute', next_why = '記録した人が決めた時刻' WHERE src_key = $1 RETURNING id`, [`${LK}|h1`])).rows[0].id;
+  assert.equal(Number((await call(MORI, "GET", "/api/mccall/queue")).items[0].id), Number(out), "試験の前提：約束が先頭");
+  const g = await call(MORI, "GET", `/api/mccall/queue?grp=${GID}`);
+  assert.deepEqual(g.grp, { id: GID, name: "今日入れる試験" });
+  assert.ok(g.items.length > 0 && g.items.every((x) => G.has(Number(x.id))), "施策の外の会社が混ざっている");
+  assert.equal(g.today.measures[0].n, all.today.measures[0].n, "選ぶ前と後で残りの件数が違う");
+  assert.equal(g.today.left, (await call(MORI, "GET", "/api/mccall/queue")).today.left, "かけるリストの残りが、施策を選ぶと変わる");
+  //   1回かけて掛け直しの時刻が来た会社：残り（n）から外れ、掛け直し（redo）として出る
+  const one = g.items[0].id;
+  await q(`UPDATE mc_call_leads SET last_at = now(), next_at = now() - interval '1 second', next_why = '自動' WHERE id = $1`, [one]);
+  const g2 = await call(MORI, "GET", `/api/mccall/queue?grp=${GID}`), m2 = g2.today.measures.find((m) => m.id === GID);
+  assert.deepEqual([m2.n, m2.redo], [all.today.measures[0].n - 1, 1], JSON.stringify(m2));
+  await q(`UPDATE mc_call_leads SET last_at = NULL, next_at = NULL, next_why = NULL WHERE id = ANY($1::int[])`, [[one, out]]);
+  //   2つ目の施策（1つ目と2社かぶる・1社は森さん、1社は内藤さんの別の施策）
+  const two = (await q(`SELECT pr.row_key FROM mc_grp_push_rows pr JOIN mc_call_leads c ON c.src_key = pr.list_key || '|' || pr.row_key WHERE pr.member=$1 AND c.id = ANY($2::int[]) LIMIT 2`, [MORI_N, g.items.map((x) => x.id)])).rows.map((r) => r.row_key);
+  const p2 = (await q(`INSERT INTO mc_grp_push (group_id, name, n) VALUES (9001, '2つ目の施策', 2) RETURNING id`)).rows[0].id, p3 = (await q(`INSERT INTO mc_grp_push (group_id, name, n) VALUES (9002, '内藤さんの施策', 1) RETURNING id`)).rows[0].id;
+  for (const k of two) await q(`INSERT INTO mc_grp_push_rows (push_id, list_key, row_key, member) VALUES ($1,$2,$3,$4)`, [p2, LK, k, MORI_N]);
+  await q(`INSERT INTO mc_grp_push_rows (push_id, list_key, row_key, member) VALUES ($1,$2,'o2',$3)`, [p3, LK, NAITO_N]);
+  const s = await call(MORI, "GET", "/api/mccall/queue?grp=9001");
+  assert.deepEqual(s.grp, { id: 9001, name: "2つ目の施策" }, JSON.stringify(s).slice(0, 300));
+  assert.equal(s.items.length, 2); assert.ok(s.items.every((x) => x.measure === "2つ目の施策"), JSON.stringify(s.items.map((x) => x.measure)));
+  assert.deepEqual(s.today.measures.map((m) => m.id).sort((a, b) => a - b), [GID, 9001].sort((a, b) => a - b), "ほかの人の施策が見える・施策が欠けた");
+  assert.equal(s.today.measures.find((m) => m.id === GID).n, all.today.measures[0].n, "2つの施策に入る会社が、1つ目の残りから消えた");
+  //   ほかの人だけの施策・無い施策：空にせず、いつもの「かけるリスト」を返して知らせる
+  for (const id of [9002, 77777]) { const x = await call(MORI, "GET", `/api/mccall/queue?grp=${id}`); assert.equal(x.grpGone, true); assert.ok(!x.grp && x.items.length > 2, "空の画面で止まる"); }
+  await q(`DELETE FROM mc_grp_push_rows WHERE push_id = ANY($1::int[])`, [[p2, p3]]); await q(`DELETE FROM mc_grp_push WHERE id = ANY($1::int[])`, [[p2, p3]]);
+  await todayOf(MORI_N);
+});
+
 // ---------- 3. かけた会社・付け替えた会社 ----------
 const moriG = (await q(`SELECT row_key FROM mochica_bales_rows WHERE list_key=$1 AND row_key LIKE 'g%' AND assign_name=$2 ORDER BY row_key`, [LK, MORI_N])).rows.map((r) => r.row_key);
 await t("かけた会社は次の作り直しで外れる（MOCHICALL でかけた・BALES でかけた）", async () => {
@@ -327,6 +397,17 @@ await t("上限なし・重さ：3000件のグループ（森さんが所有者�
   assert.ok(b.n >= b.grp.n && b.grp.other === 0, JSON.stringify({ n: b.n, grp: b.grp }));
   const mine1 = +(await q(`SELECT count(*) FROM mochica_bales_rows WHERE list_key=$1 AND row_key ~ '^(h|c|p)[0-9]' AND assign_name=$2`, [LK, MORI_N])).rows[0].count;
   assert.equal(mine1, mine0, "グループの分で300件を超えたとして、森さんのほかの担当を外した");
+  //   施策の会社を先に出すための読み込み（2026-12-23）：3000件の施策の人が「かける」を開いても待たせない
+  await call(MORI, "GET", "/api/mccall/queue?list=0");
+  const qq = await perf(`「かける」：施策${N}件の人`, () => call(MORI, "GET", "/api/mccall/queue?list=0"), { ms: 1500, block: 1500 });
+  assert.ok(qq.items[0].measure === "大口", JSON.stringify(qq.items[0]).slice(0, 200));
+  const G2Q = await perf(`「かける」：施策${N}件を選んだとき`, () => call(MORI, "GET", `/api/mccall/queue?grp=${G2}`), { ms: 1500, block: 1500 });
+  assert.ok(G2Q.grp && G2Q.items.length === 60 && G2Q.today.measures[0].more, JSON.stringify(G2Q.today.measures));
+  const { mcGrpPushMarks, mcGrpPushGroups } = await import(pathToFileURL(path.join(ROOT, "server", "db.js")).href);
+  const mk = await perf(`施策の印の読み込み：${N}件`, () => mcGrpPushMarks(MORI_N, Array.from({ length: N }, (_, i) => `${LK}|big${i + 1}`)), { ms: 300, block: 300 });
+  assert.ok(mk.size >= N - 10, `印 ${mk.size}件`);
+  const gg = await perf(`施策ごとの会社の読み込み：${N}件`, () => mcGrpPushGroups(MORI_N), { ms: 300, block: 300 });
+  assert.equal(gg.get(G2).ids.size, N);
   await perf(`様子の数え直し：${N}件`, () => call(A, "GET", "/api/mccall/flow/push?fresh=1"), { ms: 1000, block: 1000 });
   await perf("様子：30人が同時に開く（ためた答え）", () => Promise.all(rowsOf(30, () => call(MORI, "GET", "/api/mccall/flow/push"))), { ms: 1000, block: 200 });
 });

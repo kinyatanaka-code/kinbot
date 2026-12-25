@@ -13,7 +13,7 @@
 //   ・禁止を付けるのは取り消しにくいので、承認できるのは「管理者」か「申請者のチームの社員」だけ（インターン生は承認できない）
 //   ・同じリードに「申請中」があれば二重に出さない（部分ユニーク索引で、同時に押されても1件だけ）
 import { dbPool, loadApproachBans } from "./db.js";
-import { notifyPerson } from "./chat.js";
+import { notifyPerson } from "./mcchat.js";
 import { loadBanOk, addBanOk, leadBansAll, leadBanPhones, banShow } from "./mcbanok.js";
 
 const P = () => dbPool();

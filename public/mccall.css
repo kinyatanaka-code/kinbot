@@ -2,7 +2,7 @@
    決まり：ボタンの種類は3つだけ（.mcc-btn／.mcc-choice／.mcc-chip）。余白は 4 の倍数。色はここの変数だけを使う。
    上の知らせ欄は高さを固定して、知らせが増えても下の部品がずれないようにしている（押そうとした瞬間にボタンが動かない）。 */
 /* 色は確認ダイアログ（body 直下に出る .mcc-dlg）にも渡す。渡さないと実行ボタンが白文字・背景なしで見えなかった（2026-11-18） */
-.mcc,.mcc-dlg,.mcc-head,.mca,.mcc-ready{--c-accent:#0E9AA7;--c-deep:#0B6E78;--c-soft:#E6F6F8;--c-ink:#12292C;--c-muted:#5C7377;--c-line:#D9ECEE;--c-bg:#F2F9FA;
+.mcc,.mcc-dlg,.mcc-head,.mca,.mcc-ready,.bk{--c-accent:#0E9AA7;--c-deep:#0B6E78;--c-soft:#E6F6F8;--c-ink:#12292C;--c-muted:#5C7377;--c-line:#D9ECEE;--c-bg:#F2F9FA;
   --c-doc:#1d9e75;--c-doc-soft:#E3F4EC;--c-danger:#B4441F;--c-danger-soft:#FDECE6;--c-warn:#A2480C;--c-warn-soft:#FFF1E6;--c-sf:#2563A8;--c-sf-soft:#E8F0FA;
   /* 動きの長さと止まり方（2026-12-06）：押した瞬間は 100ms、色の変わりは 160ms。はね返らずに、すっと止まる */
   --m-press:100ms;--m-move:160ms;--e-out:cubic-bezier(.2,.8,.2,1);}
@@ -108,6 +108,9 @@
 .mcc-ti .t.long{cursor:pointer;}
 .mcc-ti .t.long:not(.open):hover{color:var(--c-deep);}
 .mcc-ti button{border:0;background:none;font:inherit;font-size:11.5px;font-weight:800;color:var(--c-deep);cursor:pointer;padding:0;text-decoration:underline;}
+/* 「…全文を読む」（2026-12-15 福井さん）。はみ出した長い文のすぐ下に、押す先と分かる緑の文字で出す */
+button.mcc-tmore{display:block;border:0;background:none;font:inherit;font-size:11.5px;font-weight:800;color:#1d9e75;cursor:pointer;padding:0;margin-top:2px;text-decoration:none;}
+button.mcc-tmore:hover{color:#0d5b47;text-decoration:underline;}
 .mcc-nextco{border:1px dashed var(--c-line);border-radius:12px;padding:12px;margin-top:16px;font-size:12.5px;line-height:1.6;}
 .mcc-nextco small{display:block;font-weight:800;color:var(--c-muted);font-size:11.5px;}
 .mcc-empty{padding:32px 16px;text-align:center;color:var(--c-muted);font-size:13.5px;line-height:1.9;}
@@ -170,6 +173,14 @@
 /* 「電話が同じ」（会社名に共通点が無い別の会社）：親子・支店の札と取り違えないよう、電話の印つきの見出しで分ける。前に関係のある会社が並ぶときは少し離す */
 .mcc-rel-ph{display:inline-flex;align-items:center;gap:4px;}
 .mcc-rel-ph svg{width:14px;height:14px;}
+/* つながった先の会社を1タップで決める行（持ち主を決めきれない番号のときだけ・発信したあと） */
+.mcc-telown{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:4px;padding:4px 8px;border-radius:8px;background:var(--c-soft);}
+.mcc-telown-q{font-size:12px;font-weight:700;color:var(--c-ink);margin-right:4px;white-space:nowrap;}
+.mcc-telown .mcc-chip{height:28px;padding:0 8px;font-size:12px;max-width:100%;min-width:0;}
+.mcc-telown .mcc-chip b{min-width:0;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.mcc-telown .mcc-chip small{font-size:11px;color:var(--c-muted);}
+.mcc-telown .mcc-chip[aria-pressed="true"] small{color:#fff;}
+.mcc-telown-ok{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--c-ink);min-width:0;margin-right:auto;overflow-wrap:anywhere;}
 .mcc-rel-go + .mcc-rel-ph,.mcc-rel-more + .mcc-rel-ph{margin-left:8px;}
 .mcc-contacts{display:grid;gap:4px;margin:8px 0;padding:8px 12px;border:1px solid var(--c-line);border-radius:12px;font-size:13px;}
 .mcc-contacts small{color:var(--c-muted);font-weight:700;margin:0 6px;}
@@ -604,6 +615,9 @@
 .mch-missing button:focus-visible{outline:2px solid var(--c-accent);outline-offset:1px;}
 .mch-from-memo{display:block;color:var(--c-deep);font-size:10px;line-height:1.2;}
 .mch-stat.ng{background:var(--c-danger-soft);color:var(--c-danger);}
+.mch-bymail{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:#0d5b47;cursor:pointer;margin:2px 0 6px;}
+.mch-bymail input{accent-color:#1d9e75;width:16px;height:16px;}
+.mch-stat .mch-bymail + .mcc-note{color:var(--c-muted);margin:0 0 6px;}
 .mch-stat.ok{background:var(--c-doc-soft);color:#0d5b47;}
 .mch-warn{margin:4px 0 0;padding:4px 10px;border-radius:8px;background:var(--c-warn-soft);color:var(--c-warn);font-size:12px;}
 .mch #mccHMail{margin-top:8px;height:30px;font-size:12.5px;}
@@ -1001,6 +1015,25 @@ body:has(.bl-sheet-bg) .mcc-toast{z-index:950;}
 .mcc-rv-r{font-size:10.5px;font-weight:800;color:#0d5b47;}
 .mcc-rv-list a{color:inherit;text-decoration:underline;text-decoration-color:#5DCAA5;text-underline-offset:2px;}
 .mcc-rv-list a:hover{color:#0d5b47;text-decoration-color:#0d5b47;}
+/* 口コミの要点（2026-12-15 福井さん「めちゃくちゃ見にくい。テレアポで使えるものに絞って一目で」）。
+   テーマの札＋代表の1件（2行まで）を1行ずつ。採用の困りごとは赤み、話のきっかけは青緑、良い点は緑。札を押すとそのテーマの口コミだけ開く */
+.mcc-rv summary .mcc-rv-sc{margin-left:auto;font-size:11px;font-weight:700;color:#0d5b47;white-space:nowrap;}
+.mcc-rv-hook{margin:0 0 6px;padding:6px 8px;border-radius:8px;background:#f2fbf7;border:1px solid #B7E2CF;font-size:12px;line-height:1.5;color:#0d5b47;font-weight:700;}
+.mcc-rv-dig{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;}
+.mcc-rv-dig>li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;align-items:start;}
+.mcc-rv-t{display:inline-flex;align-items:center;gap:4px;height:22px;border-radius:999px;padding:0 8px;font:inherit;font-size:11px;font-weight:800;cursor:pointer;border:1px solid var(--c-line);background:var(--c-soft);color:var(--c-deep);white-space:nowrap;}
+.mcc-rv-t b{font-size:10.5px;opacity:.8;}
+.mcc-rv-t[aria-expanded="true"]{outline:2px solid currentColor;outline-offset:-1px;}
+.mcc-rv-ts{display:flex;flex-direction:column;align-items:flex-start;gap:2px;}
+.mcc-rv-t.pain{background:#FFF1E6;border-color:#F6D7BC;color:#A2480C;}
+.mcc-rv-t.good{background:#E3F4EC;border-color:#B7E2CF;color:#0d5b47;}
+.mcc-rv-g{font-size:12px;line-height:1.5;color:var(--c-ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding-top:2px;}
+a.mcc-rv-g{text-decoration:none;} a.mcc-rv-g:hover{color:#0d5b47;text-decoration:underline;text-decoration-color:#5DCAA5;}
+.mcc-rv-dig .mcc-rv-list{grid-column:1/-1;margin:2px 0 4px;max-height:220px;}
+.mcc-rv-all{margin-top:6px;}
+.mcc-rv-all>summary{cursor:pointer;font-size:11.5px;font-weight:700;color:var(--c-muted);padding:2px 0;}
+.mcc-rv-all>summary:hover{color:var(--c-deep);}
+.mcc-rv-all[open]>summary{margin-bottom:4px;}
 .mcc-facts summary:focus-visible{outline:2px solid var(--c-accent);outline-offset:2px;border-radius:6px;}
 /* BALES（DOC）の欄もたたむ（2026-12-06 オーナー決定）。電話番号が複数ある会社でも左の列を 1440×900 でスクロールなしにするため、
    左の列の中の見出しとたたんだ欄の上下の余白を少しだけ詰める（4 の倍数にそろえる） */
@@ -1111,7 +1144,8 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-opp-c small{display:inline-block;margin-right:6px;color:#1d9e75;font-size:11px;font-weight:700;}
 .mcc-opp-c .mcc-opp-t{margin-left:4px;color:var(--c-muted);font-size:11px;font-weight:400;}
 .mcc-opp-c.none{background:var(--c-line);color:var(--c-muted);font-weight:400;}
-.mcc-opp-d{margin:3px 0 0;font-size:12px;color:var(--c-ink);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+.mcc-opp-d{margin:3px 0 0;font-size:12px;line-height:1.65;color:var(--c-ink);white-space:pre-wrap;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;}
+.mcc-opp-d.open{display:block;} .mcc-opp-d.long{cursor:pointer;}
 
 /* ---- コールモード（2026-12-05 福井さん「架電結果入力したら自動で次の架電が始まる」）。中身は public/mccm.js ----
    上の帯：いまの状態の札（オンのときだけ「休憩」のチップ）。中央：発信ボタンのすぐ下に、カウントダウン・止まった理由の1行。
@@ -1259,3 +1293,49 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-df-tag{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;border:1px solid var(--c-line);font-size:10.5px;font-weight:700;color:var(--c-muted);background:#fff;}
 .mcc-df-tag.hot{border-color:#5DCAA5;color:#0d5b47;background:#e6f5ef;}
 .mcc-df-err{color:#a15c00;}
+/* 資料のどこを見たか（2026-12-15）：送った資料のページごとの見た秒数。履歴の上にカードで出す */
+.mcc-dp{display:flex;flex-direction:column;gap:8px;margin:0 0 10px;}
+.mcc-dp-one{border:1px solid #cfe9df;background:#f4fbf8;border-radius:12px;padding:10px 12px;}
+.mcc-dp-h{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.mcc-dp-h b{color:#0d5b47;font-size:13px;}
+.mcc-dp-h small{color:#5f6f69;font-size:11px;}
+.mcc-dp-sum{font-size:12px;color:#33443e;margin:4px 0 6px;}
+.mcc-dp-live{display:inline-block;font-size:12px;font-weight:700;color:#fff;background:#1d9e75;border-radius:999px;padding:2px 10px;margin:0 0 6px;}
+.mcc-dp-doc{font-size:12px;font-weight:700;color:#0d5b47;margin:6px 0 2px;display:flex;gap:6px;align-items:baseline;}
+.mcc-dp-doc small{font-weight:400;color:#5f6f69;}
+.mcc-dp-row{display:grid;grid-template-columns:minmax(0,1fr) 38% 52px;align-items:center;gap:6px;font-size:12px;padding:1px 0;}
+.mcc-dp-row .l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#33443e;}
+.mcc-dp-row .b{height:8px;background:#e3f2ec;border-radius:999px;overflow:hidden;}
+.mcc-dp-row .b i{display:block;height:100%;background:#5DCAA5;border-radius:999px;}
+.mcc-dp-row .s{text-align:right;color:#5f6f69;font-variant-numeric:tabular-nums;}
+.mcc-dp-row.top .l{font-weight:700;color:#0d5b47;}
+.mcc-dp-row.top .b i{background:#1d9e75;}
+.mcc-dp-who{display:block;color:#5f6f69;font-size:11px;margin-top:4px;}
+/* ネオキャリアとの接点（NEOEN。2026-12-21 福井さん）：口コミと同じたたむ欄。数字3つ→優先度→先方の人→事業部の札→社内で聞ける人→最近の接点→取引履歴の順 */
+.mcc-neo summary .mcc-neo-i{flex:0 0 auto;align-self:center;color:#0d5b47;}
+.mcc-neo summary b{color:#0d5b47;}
+.mcc-neo-note{font-size:12px;color:var(--c-muted);padding:2px 0;}
+.mcc-neo-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin:2px 0 6px;}
+.mcc-neo-s{background:#f3f9f6;border-radius:8px;padding:4px 7px;}
+.mcc-neo-s span{display:block;font-size:10.5px;color:#6b857b;}
+.mcc-neo-s b{font-size:14px;color:#0d5b47;}
+.mcc-neo-sub{font-size:12px;color:#33443d;margin:2px 0;}
+.mcc-neo-sub b{color:#0d5b47;}
+.mcc-neo-l{font-size:11px;font-weight:700;color:#6b857b;margin:7px 0 3px;}
+.mcc-neo-tags{display:flex;flex-wrap:wrap;gap:4px;}
+.mcc-neo-tags span{background:#E1F5EE;color:#0d5b47;border-radius:6px;padding:1px 7px;font-size:11.5px;}
+.mcc-neo-tags span.deal{background:#E3F0FB;color:#1F5C8C;}
+.mcc-neo-p{display:flex;align-items:baseline;gap:6px;padding:1px 0;font-size:12.5px;}
+.mcc-neo-p b{color:#33443d;font-weight:700;}
+.mcc-neo-p span{color:#8aa39a;font-size:11.5px;}
+.mcc-neo-at{font-size:10.5px;color:#8aa39a;text-align:right;margin-top:5px;}
+/* 架電メモから会社の情報を最新に（2026-12-22 福井さん）：メモの下に「記録すると更新」の下書き。前の値は打ち消し線、新しい値は緑 */
+.mcc-memofx{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin:-6px 0 10px;padding:6px 10px;border:1px solid #5DCAA5;border-radius:10px;background:#F1FAF6;font-size:12px;line-height:1.5;}
+.mcc-memofx b{color:#0d5b47;font-size:11.5px;}
+.mcc-memofx s{color:var(--c-muted);}
+.mcc-memofx em{font-style:normal;font-weight:800;color:#0d5b47;}
+/* 「最新のヒアリング情報」の見出しの右に「直す」 */
+.mcc-glance h3{display:flex;align-items:center;justify-content:space-between;gap:6px;}
+.mcc-hedit{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin-top:12px;}
+.mcc-hedit .mcc-hedit-wide{grid-column:1 / -1;}
+.mcc-hedit select,.mcc-hedit input{width:100%;}

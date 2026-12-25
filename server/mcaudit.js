@@ -39,6 +39,7 @@ const 操作名 = [
   [/^POST \/api\/mccall\/leads\/[^/]+\/book-mail\/preview$/, "日程調整メールを下書き"],
   [/^POST \/api\/mccall\/leads\/[^/]+\/book-mail\/send$/, "日程調整メールを送付"],
   [/^POST \/api\/mccall\/leads\/[^/]+\/book-link$/, "日程調整のURLを作成"],
+  [/^POST \/api\/mccall\/book-me$/, "自分の日程調整URLを作成・変更"],
   [/^POST \/api\/mccall\/pub\/book\/[^/]+$/, "お客様が日程調整のURLから予約"],
   [/^POST \/api\/mochica\/miitel\/webhook$/, "MiiTelから会議を受信"],
   [/^POST \/api\/mochica\/miitel\/ext\/video\/[^/]+\/seg$/, "拡張機能から会議の文字起こしを受信"],
@@ -71,7 +72,11 @@ const MCP操作名 = { mochica_miitel_import: "MCPでMiiTelの会議を取り込
   // SHOBO の SF の操作（2026-12-06 福井さん）：取り消せない立ち上げと、ステージの書き込みは、試しも含めて「だれがいつ呼んだか」を残す
   mochicall_sf_launch: "MCPでSFの商談を立ち上げ", mochicall_sf_launch_run: "MCPでSFにリードを作る（下見・実行・止める）",mochica_sf_stage_fill: "MCPでSFの商談ステージを更新",
   // 案件共有（2026-12-09 福井さん）：先方の連絡先を読む道具なので、だれがいつ呼んだかを残す
-  mochicall_case_share: "MCPで案件共有の下書き" };
+  mochicall_case_share: "MCPで案件共有の下書き",
+  // 文字起こしから埋める（2026-12-15 福井さん）：SF のリードに書くので、だれがいつ呼んだかを残す
+  mochicall_transcript_fill: "MCPで文字起こしからSFを埋める",
+  // コール分析の定性面（2026-12-18 餌取さん）：文字起こしを読み、分析を書くので、だれがいつ呼んだかを残す
+  mochicall_callqual: "MCPでコール分析の定性面を作る" };
 export const MCP監査対象 = new Set(Object.keys(MCP操作名));
 
 function 名前を付ける(method, path) {

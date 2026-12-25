@@ -16,6 +16,7 @@ import { dbPool } from "./db.js";
 import { analyzeMcCallRecording } from "./analyzer.js";
 import { schedPump } from "./mcsched.js";
 import { researchMcLeadFree } from "./mcresearch.js";
+import { mnDomainsOf } from "./mcmnid.js";   // マイナビの問合せ先のメールのドメイン（2026-12-15）
 import { leadCorporateNumber } from "./mccorporate.js";
 import { CHECK_V, STALE_DAYS } from "./mcfresh.js";   // 企業調査は AI を使わず Web 検索・gBizINFO で（2026-11-20 福井さん）
 import { zoomPhoneConfigured, zoomPhoneRecordings, zoomDownload, zoomPhoneUsers } from "./zoomphone.js";
@@ -154,7 +155,7 @@ function hintOf(lead) {
   return out.join("\n");
 }
 async function researchOne(id) {
-  const lead = (await P().query(`SELECT id, company, data, info, src FROM mc_call_leads WHERE id=$1`, [id])).rows[0];
+  const lead = (await P().query(`SELECT id, company, data, info, src, seg->>'ckey' AS ckey FROM mc_call_leads WHERE id=$1`, [id])).rows[0];
   if (!lead) return;
   let r;
   try {
@@ -162,7 +163,9 @@ async function researchOne(id) {
     // トップページは researchMcLeadFree の中で1回だけ読む（ここでも読んでいて2回になっていた）。
     //   1社にかける時間に上限をつける（R_MAX_MS）。超えたら「調べられなかった」として「かける」に出す
     let tm; const cap = new Promise((_, no) => { tm = setTimeout(() => no(new Error(`調べるのに${Math.round(R_MAX_MS / 1000)}秒を超えたので打ち切りました`)), R_MAX_MS); });
-    r = await Promise.race([researchMcLeadFree({ company: lead.company, corporateNumber: leadCorporateNumber(lead), website: url, hint: hintOf(lead) }), cap]).finally(() => clearTimeout(tm));
+    //   マイナビの問合せ先のメールのドメイン（分かっている会社だけ）を公式サイト探しの手がかりにする（同じ名前の別の会社のサイトを拾わない。server/mcmnid.js）
+    const mnDomains = url ? [] : await mnDomainsOf(lead.ckey).catch(() => []);
+    r = await Promise.race([researchMcLeadFree({ company: lead.company, corporateNumber: leadCorporateNumber(lead), website: url, hint: hintOf(lead), mnDomains }), cap]).finally(() => clearTimeout(tm));
   } catch (e) { r = { status: "error", error: String(e.message || e).slice(0, 200) }; }
   await P().query(`UPDATE mc_call_leads SET research=$2, research_at=now() WHERE id=$1 AND company IS NOT DISTINCT FROM $3
     AND info IS NOT DISTINCT FROM $4::jsonb AND data IS NOT DISTINCT FROM $5::jsonb`, [id, { ...r, at: new Date().toISOString() }, lead.company, lead.info, lead.data]);

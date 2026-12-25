@@ -12,7 +12,8 @@ import { perf, rowsOf, SCALE } from "./mcperf.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, "..");
 const M = await import(pathToFileURL(path.join(ROOT, "server", "mcreview.js")).href);
-const { roleCat, roleCats, normPosted, urlOk, cleanReviewItem, sortForLead, pickQueue, GIST_MAX, registerMcReviews, linkOf, pageOf, searchName, REVIEW_SOURCES } = M;
+const { roleCat, roleCats, normPosted, urlOk, cleanReviewItem, sortForLead, pickQueue, GIST_MAX, registerMcReviews, linkOf, pageOf, searchName, REVIEW_SOURCES, rankToday, themesOf, digestReviews } = M;
+const { heatOf } = await import(pathToFileURL(path.join(ROOT, "server", "mcheat.js")).href);
 let fail = 0;
 const t = async (name, fn) => { try { await fn(); console.log("ok  ", name); } catch (e) { fail++; console.log("FAIL", name, "\n   ", e.message); } };
 
@@ -93,7 +94,51 @@ await t("集める会社：同じ会社は1社に・最近見た会社は飛ば�
   assert.equal(pickQueue(rows, new Set(), 1).length, 1);
 });
 
+await t("今日の分を集める順：激アツ → アツい → 推定アポ率 → ホット度（2026-12-15）", () => {
+  const rows = [
+    { id: 1, heat: "", apo_p: 0.08, hot: 1 }, { id: 2, heat: "hot", apo_p: 0.01, hot: 0 }, { id: 3, heat: "max", apo_p: null, hot: 0 },
+    { id: 4, heat: "", apo_p: 0.12, hot: 0 }, { id: 5, heat: "", apo_p: null, hot: 3 }, { id: 6, heat: "", apo_p: 0.08, hot: 2 },
+  ];
+  assert.deepEqual(rankToday(rows).map((r) => r.id), [3, 2, 4, 6, 1, 5]);
+  assert.deepEqual(rows.map((r) => r.id), [1, 2, 3, 4, 5, 6], "元の並びは変えない");
+});
+
+await t("口コミの要点：テーマに分け、採用の困りごとを先に・代表は並びのいちばん上（2026-12-15）", () => {
+  assert.deepEqual(themesOf({ gist: "若手がすぐ辞めて定着しない。教育の仕組みも無い" }), ["teichaku", "ikusei"]);
+  assert.deepEqual(themesOf({ gist: "面接は2回で最終は社長", topic: "" }), ["senko"]);
+  assert.deepEqual(themesOf({ gist: "人事と役員の最終面接", kind: "student" }), ["senko"]);
+  assert.deepEqual(themesOf({ gist: "残業が多く有給が取りにくい", rating: 4 }), ["hataraki", "good"]);
+  assert.deepEqual(themesOf({ gist: "インフラ向けの製品が強み" }), []);
+  const items = [
+    { id: 1, gist: "人手不足で残業が多い" }, { id: 2, gist: "若手の離職が多い" }, { id: 3, gist: "人手が足りない" },
+    { id: 4, gist: "面接はオンライン", topic: "面接・選考" }, { id: 5, gist: "製品が強み" },
+  ];
+  const d = digestReviews(items);
+  assert.deepEqual(d.themes.map((x) => [x.k, x.n, x.ids[0]]), [["teichaku", 1, 2], ["hitode", 2, 1], ["senko", 1, 4], ["hataraki", 1, 1]]);
+  assert.equal(d.used, 4, "テーマに入らない口コミ（製品が強み）は要点に数えない");
+  assert.match(d.hook, /「人手不足」「定着・離職」/, "困りごとは多い順に2つまで");
+  // 困りごとの代表は評価の低いもの、良い点の代表は評価の高いもの
+  const d2 = digestReviews([{ id: 1, gist: "キャリアのために前向きに退職した", rating: 3.5 }, { id: 2, gist: "若手がすぐ辞める", rating: 1 }, { id: 3, gist: "x", rating: 4 }, { id: 4, gist: "y", rating: 5 }]);
+  assert.deepEqual(d2.themes.find((x) => x.k === "teichaku").ids, [2, 1]);
+  assert.deepEqual(d2.themes.find((x) => x.k === "good").ids, [4, 3]);
+  // 同じ口コミを2つのテーマの代表にしない（代わりが無いときだけ同じもの）
+  const d3 = digestReviews([{ id: 1, gist: "若手が辞めて育たない", rating: 1 }, { id: 2, gist: "研修が少ない", rating: 2 }]);
+  assert.deepEqual(d3.themes.map((x) => [x.k, x.pick]), [["teichaku", 1], ["ikusei", 2]]);
+  const d4 = digestReviews([{ id: 1, gist: "若手が辞めて育たない", rating: 1 }]);
+  assert.deepEqual(d4.themes.map((x) => [x.k, x.pick]), [["teichaku", 1], ["ikusei", 1]]);
+  assert.equal(digestReviews([{ id: 1, gist: "面接は1回" }]).hook, "", "困りごとが無ければきっかけの文は出さない");
+});
+
 // ---- 3) 重さ ----
+await t(`重さ：口コミ30件をテーマに分けて要点にする（${SCALE.users}人が同時に開く）`, async () => {
+  const items = rowsOf(30, (i) => ({ id: i, gist: ["若手が辞める・教育が手薄で人手不足", "面接は2回", "残業が多く給与が低い", "製品が強み"][i % 4], rating: i % 5, topic: i % 3 ? "" : "面接・選考" }));
+  await perf("口コミ：30件を要点にする ×30人", async () => { for (let u = 0; u < SCALE.users; u++) digestReviews(items.map((x) => ({ ...x, themes: themesOf(x) }))); }, { ms: 50 });
+});
+await t("重さ：今日の分 3,000社に熱さを付けて並べる（全員の今日の分の最大くらい）", async () => {
+  const now = Date.now(), ym = new Date(now + 9 * 3600e3).toISOString().slice(0, 7);
+  const rows = rowsOf(3000, (i) => ({ id: i, company: `会社${i}`, hot: i % 4, apo_p: (i % 97) / 1000, seg: i % 7 ? {} : { whenYm: ym }, hearing: {}, xd: {} }));
+  await perf("口コミ：今日の分 3,000社に熱さを付けて並べる", async () => rankToday(rows.map((r) => ({ ...r, heat: heatOf({ lead: r, now }).lv || "" }))), { ms: 50 });
+});
 await t("重さ：リード3,000行（会社名の鍵を作る）から10社を選ぶ・すべて見た後の最悪の場合も", async () => {
   const rows = rowsOf(3000, (i) => ({ id: i, company: `株式会社テスト商事${i % 2500}` }));
   const all = new Set(rows.map((r) => `テスト商事${r.id % 2500}`.toLowerCase()));
@@ -186,6 +231,37 @@ if (PGlite) {
     assert.equal(ji.only, "indeed");
     const jj = (await call("GET /api/mccall/reviews/queue", { query: { source: "jobtalk" } })).j;   // 転職会議は「ページが無かった」と見た印がある
     assert.deepEqual(jj.items.map((x) => x.company), ["ベータ商事株式会社"]);
+    // prio=today：今日かけるリストの会社だけを、激アツ → アツい → 推定アポ率の順に（2026-12-15）
+    const day = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10), ym = day.slice(0, 7);
+    await db.exec(`ALTER TABLE mc_call_leads ADD COLUMN src TEXT, ADD COLUMN src_key TEXT, ADD COLUMN hot SMALLINT, ADD COLUMN apo_p REAL, ADD COLUMN seg JSONB, ADD COLUMN xd JSONB, ADD COLUMN hearing JSONB;
+      CREATE TABLE mochica_bales_today (list_key TEXT, owner_key TEXT, day TEXT, keys JSONB, ext JSONB);
+      CREATE TABLE mc_call_logs (id SERIAL, lead_id INT, outcome TEXT, created_at TIMESTAMPTZ DEFAULT now(), undone BOOLEAN DEFAULT false);
+      CREATE TABLE mc_book_links (lead_id INT, opened_at TIMESTAMPTZ, booked_at TIMESTAMPTZ, open_n INT);
+      INSERT INTO mc_call_leads (list_id, company, src, src_key, hot, apo_p, seg) VALUES
+        (1, '低い商事', 'bales', 'L1|r1', 0, 0.01, '{}'),
+        (1, '高い工業', 'bales', 'L1|r2', 0, 0.09, '{}'),
+        (1, '激アツ製作所', 'bales', 'L1|r3', 3, 0.02, '{"whenYm":"${ym}"}'),
+        (1, '断られた激アツ', 'bales', 'L1|r4', 3, 0.5, '{"whenYm":"${ym}"}'),
+        (1, '今日の分に無い会社', 'bales', 'L1|r9', 3, 0.9, '{"whenYm":"${ym}"}'),
+        (1, '未割り振りの会社', 'bales', 'L1|r8', 0, 0.8, '{}');
+      INSERT INTO mochica_bales_today VALUES
+        ('L1', 'owner|岩浪', '${day}', '["r1","r2"]', '[["L1","r3"]]'),
+        ('L1', 'owner|内藤', '${day}', '["r4"]', NULL),
+        ('L1', 'owner|', '${day}', '["r8"]', NULL),
+        ('L1', 'owner|岩浪', '2000-01-01', '["r9"]', NULL);
+      INSERT INTO mc_call_logs (lead_id, outcome) SELECT id, 'reject' FROM mc_call_leads WHERE company = '断られた激アツ';`);
+    const jt = (await call("GET /api/mccall/reviews/queue", { query: { prio: "today" } })).j;
+    assert.equal(jt.prio, "today");
+    assert.deepEqual(jt.items.map((x) => x.company), ["激アツ製作所", "断られた激アツ", "高い工業", "低い商事"], JSON.stringify(jt.items));
+    assert.equal(jt.items[0].heat, "max"); assert.equal(jt.items[1].heat, "", "30日以内に断られた会社は熱さを出さない（架電画面と同じ）");
+    assert.equal(jt.items[0].who, "岩浪"); assert.equal(jt.items[2].apoP, 0.09);
+    assert.equal((await call("GET /api/mccall/reviews/queue")).j.items[0].heat, undefined, "ふだんの一覧には熱さを付けない");
+    assert.equal(jt.day, day);
+    // 朝いちばん（今日の分をまだだれも作っていない）は、いちばん新しい日の分を使う
+    await db.exec(`UPDATE mochica_bales_today SET day = '1999-01-01' WHERE day = '${day}'`);
+    const jy = (await call("GET /api/mccall/reviews/queue", { query: { prio: "today" } })).j;
+    assert.equal(jy.day, "2000-01-01"); assert.deepEqual(jy.items.map((x) => x.company), ["今日の分に無い会社"]);
+    await db.exec(`UPDATE mochica_bales_today SET day = '${day}' WHERE day = '1999-01-01'`);
     admin = false;
     assert.equal((await call("POST /api/mccall/reviews/import", { body: { companies: [] } })).code, 403);
     admin = true;

@@ -16,7 +16,7 @@
 //   1回 0.035 ドル（1,000回 35 ドル。Google の料金表での見込み。月 1,000回までの無料枠があれば、その分は 0 円）。
 //   1社あたり 1〜2回（電話番号 → 会社名＋都道府県。MCCALL_HOURS_MAXQ）＝ 約 5.5〜11 円。
 //   1日の上限は 100社（MCCALL_HOURS_DAILY）＝ 最大でも 1日 約 1,100 円。AI（Gemini の検索）での補いは入れていない。
-//   動かす鍵は3つ：環境変数 MCCALL_HOURS=1（田中さんの許可のあとで入れる）・GOOGLE_PLACES_API_KEY・管理者が画面で件数を確かめて押す。
+//   動かす鍵は3つ：環境変数 MCCALL_HOURS=1（田中さんの許可のあとで入れる）・MOCHICA_PLACES_API_KEY（MOCHICA の契約の鍵。DOC の鍵は使わない）・管理者が画面で件数を確かめて押す。
 //   自動では回さない（押したときだけ）。kincall が前に取った営業時間（place_hours）があれば、Google を呼ばずにそれを使う（0 円）。
 import { dbPool, getPlaceHoursByCompanies } from "./db.js";
 import { jstAt, nextWeekday } from "./mccadence.js";
@@ -137,7 +137,8 @@ export async function hoursForLead(lead) {
 const DAILY = () => Math.max(0, Math.min(2000, parseInt(process.env.MCCALL_HOURS_DAILY || "100", 10) || 0));   // 1日に調べる会社の上限
 const MAXQ = () => Math.max(1, Math.min(3, parseInt(process.env.MCCALL_HOURS_MAXQ || "2", 10) || 2));           // 1社で Google を呼ぶ回数の上限
 const YEN_Q = () => Math.max(0, Number(process.env.MCCALL_HOURS_YEN_PER_QUERY) || 5.5);                         // 1回の見込みの値段（円）。0.035ドル×157円
-const placesKey = () => String(process.env.GOOGLE_PLACES_API_KEY || "").trim();
+//   DOC 側の Google Cloud の鍵（GOOGLE_PLACES_API_KEY）は使わない。MOCHICA の契約の鍵だけ（2026-12-22 田中さん）
+const placesKey = () => String(process.env.MOCHICA_PLACES_API_KEY || "").trim();
 export const hoursPaidOn = () => process.env.MCCALL_HOURS === "1" && !!placesKey();
 const ENDPOINT = "https://places.googleapis.com/v1/places:searchText";
 const hasHours = (p) => !!(p && p.regularOpeningHours && Array.isArray(p.regularOpeningHours.periods) && p.regularOpeningHours.periods.length);
