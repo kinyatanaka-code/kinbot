@@ -412,9 +412,19 @@
       <p>${j.applied ? "項目を入れた" : "取り込むと項目が入る"}会社：${j.change} 社${cols ? `（${cols}）` : ""}</p>
       ${j.oddN ? `<p>一覧にない値で入れなかったもの ${j.oddN} 件：${j.odd.slice(0, 6).map(esc).join("、")}${j.oddN > 6 ? " ほか" : ""}</p>` : ""}
       ${(j.off || []).length ? `<details><summary>顧客リストに無い会社（${m.off} 社）</summary><p>${j.off.map(esc).join("、")}</p></details>` : ""}
-      <div class="bar">${j.applied ? "" : `<button type="button" class="btn pri" data-act="rn-imp-go" data-v="fill">取り込む（空いている項目だけ埋める）</button>
-        <button type="button" class="btn" data-act="rn-imp-go" data-v="over" title="SHOBO で入れた値も、シートに値があればシートの値にする">シートの値で上書きして取り込む</button>`}
+      ${rnImpDiffs(j)}
+      <div class="bar">${j.applied ? (j.run ? `<button type="button" class="btn" data-act="rn-imp-undo" data-v="${esc(j.run)}" title="控え ${esc(j.run)}">この取り込みを戻す</button>` : "") : `<button type="button" class="btn pri" data-act="rn-imp-go" data-v="truth" title="確度・状況・計上は表の値にする（人が最近直した値は残す）。ほかの項目は空いているところだけ埋める">表を正にして取り込む</button>
+        <button type="button" class="btn" data-act="rn-imp-go" data-v="fill">空いている項目だけ埋める</button>`}
         <button type="button" class="btn" data-act="rn-imp-close">閉じる</button></div></div>`;
+  }
+  // 確度・状況・計上の変わる中身と、人が直したので残す値（表を正にする入れ方のとき）
+  const rnVal = (col, v) => (col === "keijo" ? (v ? "済" : "未") : v == null || v === "" ? "空" : String(v));
+  function rnImpDiffs(j) {
+    if (!j.diffs && !j.kept) return "";
+    const by = Object.entries(j.diffN || {}).map(([k, n]) => `${esc(RN_COL_LABEL[k] || k)} ${n}`).join("・");
+    const li = (x, extra) => `<li>${esc(x.name)}（${esc(x.cycle.replace("-", "/"))}）${esc(RN_COL_LABEL[x.col] || x.col)}：SHOBO ${esc(rnVal(x.col, x.shobo))} → 表 ${esc(rnVal(x.col, x.sheet))}${extra || ""}</li>`;
+    return `${(j.diffs || []).length ? `<details><summary>表の値に変わる 確度・状況・計上（${by}）</summary><ul>${j.diffs.map((x) => li(x)).join("")}</ul></details>` : ""}
+      ${(j.kept || []).length ? `<details open><summary>人が最近 SHOBO で直したので、上書きしない値（${j.kept.length} 件）</summary><ul>${j.kept.map((x) => li(x, `・${esc(x.by)} ${esc(String(x.at || "").slice(0, 10))}`)).join("")}</ul></details>` : ""}`;
   }
 
   // ---------- 納品管理（2026-12-15 福井さん・2026-12-21 月ごとの一覧に） ----------
@@ -1195,11 +1205,16 @@
     if (a === "rn-sort") { if (S.rnSort === v) S.rnDir = -S.rnDir; else { S.rnSort = v; S.rnDir = 1; } return drawRenewBody(); }
     if (a === "rn-out") return renewOut();
     if (a === "rn-imp" || a === "rn-imp-go") return busy(b, async () => {
-      // 1回目は下見（dry）。下見の結果を見てから、入れ方を選んで取り込む
+      // 1回目は下見（dry）。下見は「表を正にする」入れ方で、何社の何が変わるか・人が直したので残す値を出す（2026-12-25 オーナー「表の〇✕を正」）
       const mode = a === "rn-imp-go" ? v : "";
-      const j = await api("POST", "/api/mochica/cs/sheet-import", mode ? { mode } : { dry: true });
+      const j = await api("POST", "/api/mochica/cs/sheet-import", mode ? { mode } : { dry: true, mode: "truth" });
       S.rnImp = j;
       if (j.applied) { toast(`更新進捗シートから ${j.n} 社を取り込みました（項目を入れた ${j.change} 社）`); await load(true); } else drawRenew();
+    });
+    if (a === "rn-imp-undo") return busy(b, async () => {
+      if (!confirm("この取り込みで入れた値を、取り込みの前の値に戻します（あとから人が直した項目は戻しません）。戻しますか？")) return;
+      const j = await api("POST", "/api/mochica/cs/sheet-import/undo", { run: v });
+      S.rnImp = null; toast(`取り込みを戻しました（${j.renew} 社${j.skipped.length ? `・あとから直された ${j.skipped.length} 項目は残しました` : ""}）`); await load(true);
     });
     if (a === "rn-imp-close") { S.rnImp = null; return drawRenew(); }
     if (a === "dl-fy") { S.dlFy = Number(v); S.dlMon = ""; return drawDeliver(); }

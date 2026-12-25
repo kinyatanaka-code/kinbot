@@ -13,7 +13,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { perf, rowsOf, SCALE, BUDGET } from "./mcperf.mjs";
 import { registerMcCs, RENEW_STAGES, aidOf, sheetOverlay, renewMap } from "../server/mccs.js";
-import { sheetParse, sheetMatch, sheetPatch, lostIndex, lostBefore, offAid } from "../server/mccssheet.js";
+import { sheetParse, sheetMatch, sheetPatch, manualEdits, lostIndex, lostBefore, offAid, SHEET_ID } from "../server/mccssheet.js";
 import { deliverRows, deliverPatch, STEPS, EDIT, onbSoql } from "../server/mccsdeliver.js";
 
 let pass = 0;
@@ -109,6 +109,34 @@ const SHEET = [HEAD1, HEAD2,
   ok("納品管理：受注にオンボーディングを当てる・直せる項目と値を絞る・見えない項目は読まない");
 }
 
+// ---------- 1b. 表を正にする入れ方（2026-12-25 オーナー「表の〇✕を正」） ----------
+{
+  assert.equal(SHEET_ID, "1OhL73E1necBElUJYwB0faYQfCWDDZFsXnwprrX4AcBI");
+  const s = { planAfter: "スタンダード", kakudo: "✕", joukyou: "懸念点あり", keijo: false, memo: "表のメモ", rate: null, sarcus: false };
+  const cur = { plan_after: "ミニマムプラン", kakudo: "〇", joukyou: "稟議OK", keijo: true, memo: "" };
+  // 確度・状況・計上は表の値に（計上は済→未も）。プランは SHOBO の値を残し、空のメモだけ埋める
+  assert.deepEqual(sheetPatch(cur, s, "truth"), { kakudo: "✕", joukyou: "懸念点あり", keijo: false, memo: "表のメモ" });
+  assert.deepEqual(sheetPatch(cur, s, "fill"), { memo: "表のメモ" });
+  // まだ行の無い会社で表が未なら書かない・済なら書く・同じ値なら書かない
+  assert.deepEqual(sheetPatch(null, { ...s, kakudo: "", joukyou: "" }, "truth"), { plan_after: "スタンダード", memo: "表のメモ" });
+  assert.deepEqual(sheetPatch(null, { ...s, kakudo: "", joukyou: "", keijo: true }, "truth").keijo, true);
+  assert.deepEqual(sheetPatch({ ...cur, kakudo: "✕", joukyou: "懸念点あり", keijo: false, memo: "x" }, s, "truth"), {});
+  // 表が空の確度は SHOBO の値を消さない
+  assert.equal("kakudo" in sheetPatch(cur, { ...s, kakudo: "" }, "truth"), false);
+  ok("表を正にする入れ方：確度・状況・計上は表の値に・ほかは空だけ埋める");
+
+  const m = manualEdits([
+    { aid: "A", at: "2026-12-20T01:00:00Z", by_user: "CS山田", body: "更新（2026/12 終了分）：確度 △ → 〇、計上 未 → 済" },
+    { aid: "A", at: "2026-12-22T01:00:00Z", by_user: "CS鈴木", body: "更新（2026/12 終了分）：確度 〇 → ✕" },
+    { aid: "A", at: "2026-12-23T01:00:00Z", by_user: "管理者", body: "更新（2026/12 終了分）：更新進捗シートから 3 項目を入れた（シートの値で上書き）" },
+    { aid: "B", at: "2026-12-21T01:00:00Z", by_user: "CS山田", body: "更新（2027/01 終了分）：メモ （直した） → （直した）、状況 ー → 稟議OK" },
+    { aid: "C", at: "2026-12-21T01:00:00Z", by_user: "CS山田", body: "架電：つながった" },
+  ]);
+  assert.deepEqual([...m.keys()].sort(), ["A|2026-12|kakudo", "A|2026-12|keijo", "B|2027-01|joukyou"]);
+  assert.deepEqual([m.get("A|2026-12|kakudo").by, m.get("A|2026-12|kakudo").to, m.get("B|2027-01|joukyou").to], ["CS鈴木", "✕", "稟議OK"]);
+  ok("人が画面で直した確度・状況・計上を活動記録から拾う（シートの取り込みは数えない・最後の1回）");
+}
+
 // ---------- 2. 重さ（現場の量） ----------
 {
   const big = [HEAD1, HEAD2, ...rowsOf(3000, (i) => sr({ ID: String(i), 企業名: `株式会社テスト${i}`, 更新月: `2026/${String((i % 12) + 1).padStart(2, "0")}`, プラン_更新前: "ミニマムプラン", 確度: "〇", 状況: "稟議OK", メモ: "x".repeat(300) }))];
@@ -122,6 +150,10 @@ const SHEET = [HEAD1, HEAD2,
   const opps = rowsOf(400, (i) => ({ Id: `006${String(i).padStart(12, "0")}AAA`, AccountId: `001${String(i).padStart(12, "0")}AAA`, Account: { Name: `会社${i}` }, CloseDate: "2026-01-01" }));
   const onbs = rowsOf(400, (i) => ({ Id: `a0P${String(i).padStart(12, "0")}AAA`, Opptunity__c: i % 3 ? `006${String(i).padStart(12, "0")}AAA` : null, Account__c: `001${String(i).padStart(12, "0")}AAA`, CreatedDate: "2026-01-02" }));
   await perf("納品管理 受注400件にオンボーディングを当てる", () => deliverRows(opps, onbs), { ms: BUDGET.blockMs });
+  // 表を正にする下見：30日分の活動記録（多めに2万行）から手直しを拾い、3000行の入れ方を決める
+  const hist = rowsOf(20000, (i) => ({ aid: `A${i % 3000}`, at: new Date(Date.now() - i * 60000).toISOString(), by_user: "CS", body: `更新（2026/${String((i % 12) + 1).padStart(2, "0")} 終了分）：確度 △ → 〇、計上 未 → 済` }));
+  await perf("活動記録2万行から手直しを拾う", () => manualEdits(hist), { ms: BUDGET.onceMs });
+  await perf("3000行の表を正にする入れ方を決める", () => parsed.rows.map((r) => sheetPatch({ kakudo: "△", joukyou: "ー", keijo: true }, r, "truth")), { ms: BUDGET.blockMs });
   ok("現場の量で重くない");
 }
 
@@ -205,6 +237,56 @@ else {
   assert.equal((await pool.query(`SELECT memo FROM mc_cs_renew WHERE aid=$1 AND cycle='2026-05'`, [offAid("解約した会社")])).rows[0].memo, "解約済み");
   assert.equal(sheetCalls, 3);
   ok("上書き：シートに値がある項目だけ変える");
+
+  // 表を正にする入れ方（truth）：人が最近直した値は残して一覧に出す・控えから戻せる
+  //   あおば工業（2026-09）は人が画面で確度を「-」に直す → 表は〇だが上書きしない
+  //   日鉄テスト（2026-03）は計上を DB で済にしておく（人の記録なし）→ 表は未なので未に戻す
+  //   みなと物流（2027-01）は確度を DB で〇にしておく → 表の△に
+  r = await call("PUT", `/api/mochica/cs/renew/001000000000001`, { body: { kakudo: "-", cycle: "2026-09" } });
+  assert.equal(r.code, 200);
+  await pool.query(`UPDATE mc_cs_renew SET keijo=true WHERE aid='001000000000002' AND cycle='2026-03'`);
+  const minato = (await pool.query(`SELECT aid FROM mc_cs_sheet WHERE cycle='2027-01'`)).rows[0].aid;
+  await pool.query(`UPDATE mc_cs_renew SET kakudo='〇' WHERE aid=$1 AND cycle='2027-01'`, [minato]);
+  const before = (await pool.query(`SELECT aid, cycle, kakudo, joukyou, keijo, memo FROM mc_cs_renew ORDER BY aid, cycle`)).rows;
+  r = await call("POST", "/api/mochica/cs/sheet-import", { user: "admin@example.com", body: { dry: true, mode: "truth" } });
+  assert.deepEqual([r.code, r.mode, r.dry, r.applied], [200, "truth", true, undefined]);
+  assert.deepEqual(r.kept.map((x) => [x.aid, x.cycle, x.col, x.shobo, x.sheet]), [["001000000000001", "2026-09", "kakudo", "-", "〇"]]);
+  assert.deepEqual(r.diffs.map((x) => [x.cycle, x.col, x.shobo, x.sheet]).sort(), [["2026-03", "keijo", true, false], ["2027-01", "kakudo", "〇", "△"]]);
+  assert.deepEqual(r.diffN, { keijo: 1, kakudo: 1 });
+  assert.deepEqual((await pool.query(`SELECT aid, cycle, kakudo, joukyou, keijo, memo FROM mc_cs_renew ORDER BY aid, cycle`)).rows, before);   // 下見では書かない
+  // 30日より前の手直しは守らない（days で狭める）
+  await pool.query(`UPDATE mc_cs_history SET at = now() - interval '40 days' WHERE aid='001000000000001' AND body LIKE '%確度%' AND body NOT LIKE '%更新進捗シート%'`);
+  assert.equal((await call("POST", "/api/mochica/cs/sheet-import", { user: "admin@example.com", body: { dry: true, mode: "truth" } })).kept.length, 0);
+  await pool.query(`UPDATE mc_cs_history SET at = now() WHERE aid='001000000000001' AND body LIKE '%確度%' AND body NOT LIKE '%更新進捗シート%'`);
+  ok("表を正にする下見：変わる中身と、人が最近直したので残す値を返す・書かない");
+
+  r = await call("POST", "/api/mochica/cs/sheet-import", { user: "admin@example.com", body: { mode: "truth" } });
+  assert.deepEqual([r.code, r.applied, r.kept.length, /^sheet-/.test(r.run)], [200, true, 1, true]);
+  const rv = async (aid, cycle) => (await pool.query(`SELECT kakudo, keijo FROM mc_cs_renew WHERE aid=$1 AND cycle=$2`, [aid, cycle])).rows[0];
+  assert.deepEqual(await rv("001000000000001", "2026-09"), { kakudo: "-", keijo: true });
+  assert.deepEqual(await rv("001000000000002", "2026-03"), { kakudo: "✕", keijo: false });
+  assert.equal((await rv(minato, "2027-01")).kakudo, "△");
+  const runRow = (await pool.query(`SELECT n, mode, sheet_id FROM mc_cs_sheet_runs WHERE id=$1`, [r.run])).rows[0];
+  assert.deepEqual([runRow.n, runRow.mode, runRow.sheet_id], [4, "truth", SHEET_ID]);
+  // もう一度やっても変わらない（同じ値は書かない）
+  assert.equal((await call("POST", "/api/mochica/cs/sheet-import", { user: "admin@example.com", body: { dry: true, mode: "truth" } })).diffs.length, 0);
+  ok("表を正にして取り込む：確度・計上が表の値になる・人が直した値は残る・控えが残る");
+
+  // 戻す：取り込みのあとに人が直した列（みなと物流の確度）は戻さない
+  assert.equal((await call("POST", "/api/mochica/cs/sheet-import/undo", { body: { run: r.run } })).code, 403);
+  await pool.query(`UPDATE mc_cs_renew SET kakudo='✕' WHERE aid=$1 AND cycle='2027-01'`, [minato]);
+  let u = await call("POST", "/api/mochica/cs/sheet-import/undo", { user: "admin@example.com", body: { run: r.run, dry: true } });
+  assert.deepEqual([u.code, u.renew, u.skipped.map((x) => x.col)], [200, 1, ["kakudo"]]);
+  assert.equal((await rv("001000000000002", "2026-03")).keijo, false);   // 下見では戻さない
+  u = await call("POST", "/api/mochica/cs/sheet-import/undo", { user: "admin@example.com", body: { run: r.run } });
+  assert.deepEqual([u.code, u.applied], [200, true]);
+  assert.equal((await rv("001000000000002", "2026-03")).keijo, true);
+  assert.equal((await rv(minato, "2027-01")).kakudo, "✕");
+  assert.equal((await call("POST", "/api/mochica/cs/sheet-import/undo", { user: "admin@example.com", body: { run: r.run } })).code, 409);
+  assert.equal((await call("POST", "/api/mochica/cs/sheet-import/undo", { user: "admin@example.com", body: { run: "sheet-nai" } })).code, 404);
+  const g = await call("GET", "/api/mochica/cs/sheet-import");
+  assert.ok(g.runs.some((x) => x.id === r.run && x.undone_at));
+  ok("取り込みを戻す：控えの値に戻す・あとから直された列は残す・2回は戻さない");
 
   // 納品管理
   let d = await call("GET", "/api/mochica/cs/deliver");

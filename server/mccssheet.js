@@ -5,10 +5,17 @@
 //   すでに更新を済ませて CSV の有料終了月が来期に進んだ会社も、今期の行はシートの更新月で残る（今期の結果を見返せるように）。
 //   入れ方：fill（既定）＝SHOBO で空いている項目だけシートの値で埋める（CS が SHOBO で入れた値は変えない）／over＝シートに値がある項目は上書き
 //   シートは読むだけで、書きかえない。取り込みは管理者が押したときだけ（自動では回さない）
+//   2026-12-25 オーナー「ユーザー更新の最新状況はこのスプシの〇✕を正とする」→ 取り込み元を【FY27】CS管理シートに替え、
+//     truth＝確度・状況・計上は表の値で上書き、ほかは fill と同じく空だけ埋める入れ方を足した。
+//     ただし SHOBO の画面で人が最近直した確度・状況・計上は上書きしない（manualEdits で見つけて、一覧で返す）
 import { normCompanyKey } from "./db.js";
 import { RN_PLANS, RN_KAKUDO, RN_JOUKYOU, RN_WF, RN_LOST, RN_WON, RENEW_STAGES } from "./mccs.js";
 
-export const SHEET_ID = "1bSPJ2i0M3ON8UTONv_qaWYmbt9PT4uQsDKdhijgtjyw";   // 更新進捗シート
+// 【FY27】CS管理シート（12/25 から正）。12/15 に取り込んだ「更新進捗シート」1bSPJ2i0… は同じ表の古い写しで、49社の値がずれていた
+export const SHEET_ID = "1OhL73E1necBElUJYwB0faYQfCWDDZFsXnwprrX4AcBI";
+export const SHEET_NAME = "【FY27】CS管理シート";
+// truth で表の値を正にする列（mc_cs_renew の列名）
+export const TRUTH_COLS = ["kakudo", "joukyou", "keijo"];
 export const SHEET_RANGE = "ユーザー更新進捗一覧!A1:AK1500";
 const MAX_ROWS = 3000;
 
@@ -95,19 +102,43 @@ export async function sheetMatch(rows, custRows, accts = [], aidOf) {
 
 // 1社の今の値（mc_cs_renew の行）とシートの値から、書く列を決める。
 //   fill：SHOBO で空いている項目だけ／over：シートに値がある項目は上書き（シートが空の項目は SHOBO の値を残す）
+//   truth：確度・状況・計上は表の値で上書き（計上は表で未なら未に戻す）、ほかは fill と同じ（2026-12-25 オーナー「表の〇✕を正」）
 //   Sarcus回収と計上は「済」だけを写す（シートで未でも、SHOBO で済にしたものは戻さない）。回収済みなら進捗も最後の段（画面の決まりと同じ）
 export function sheetPatch(cur, s, mode = "fill") {
   const c = cur || {}, p = {};
-  const over = mode === "over";
-  const put = (col, v) => { if (v === "" || v == null) return; const now = c[col]; if (over ? String(now ?? "") !== String(v) : (now == null || now === "")) p[col] = v; };
-  put("plan_after", s.planAfter); put("kakudo", s.kakudo); put("joukyou", s.joukyou); put("wf", s.wf); put("sarcus_no", s.sarcusNo);
+  const over = mode === "over", truth = mode === "truth";
+  const put = (col, v, force) => { if (v === "" || v == null) return; const now = c[col]; if (over || force ? String(now ?? "") !== String(v) : (now == null || now === "")) p[col] = v; };
+  put("plan_after", s.planAfter); put("kakudo", s.kakudo, truth); put("joukyou", s.joukyou, truth); put("wf", s.wf); put("sarcus_no", s.sarcusNo);
   put("rival", s.rival); put("result", s.result); put("memo", s.memo);
   if (s.rate != null && (over ? Number(c.rate) !== s.rate || c.rate == null : c.rate == null)) p.rate = s.rate;
   if (s.sarcus && !c.sarcus) p.sarcus = true;
-  if (s.keijo && !c.keijo) p.keijo = true;
+  // まだ行の無い会社で表が未なら、書かなくても未のまま
+  if (truth) { if (!!c.keijo !== !!s.keijo && (cur || s.keijo)) p.keijo = !!s.keijo; }
+  else if (s.keijo && !c.keijo) p.keijo = true;
   const last = RENEW_STAGES[RENEW_STAGES.length - 1];
   if (s.sarcus && c.stage !== last) p.stage = last;
   return p;
+}
+
+// SHOBO の画面で人が直した確度・状況・計上を、活動記録（mc_cs_history の kind='renew'）から拾う。
+//   画面で直すと「更新（2026/12 終了分）：確度 △ → 〇、計上 未 → 済」の形で残る（mccs.js の PUT /renew）。
+//   シートの取り込み・取り込みの取り消しの記録（本文に「更新進捗シート」）は人の手直しに数えない。
+//   返す：「aid|cycle|列」→ { aid, cycle, col, at, by, to }（同じ列を何度も直したら最後の1回）
+const MANUAL_LBL = { 確度: "kakudo", 状況: "joukyou", 計上: "keijo" };
+export function manualEdits(hist) {
+  const m = new Map();
+  for (const h of hist || []) {
+    const b = String((h && h.body) || "");
+    if (!b || b.includes("更新進捗シート")) continue;
+    const cm = b.match(/^更新（(\d{4})\/(\d{2}) 終了分）：([\s\S]*)$/); if (!cm) continue;
+    const cycle = `${cm[1]}-${cm[2]}`;
+    for (const part of cm[3].split("、")) {
+      const lm = part.match(/^(確度|状況|計上) ([\s\S]*?) → ([\s\S]*)$/); if (!lm) continue;
+      const col = MANUAL_LBL[lm[1]], k = `${h.aid}|${cycle}|${col}`, at = new Date(h.at).getTime() || 0, prev = m.get(k);
+      if (!prev || at >= prev.t) m.set(k, { aid: h.aid, cycle, col, at: h.at, by: h.by_user || "", to: lm[3], t: at });
+    }
+  }
+  return m;
 }
 
 // 前の更新で確度✕だった会社は、次の更新（12か月以内）を出さない（2026-12-15 福井さん「✖企業は来期に表示されないように」）。

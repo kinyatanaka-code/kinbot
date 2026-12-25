@@ -13,7 +13,7 @@ import { registerMcCsPeople, LEFT_REASONS } from "./mccspeople.js";
 import { registerMcCsDeliver } from "./mccsdeliver.js";
 import { registerMcCsSfFix } from "./mccssffix.js";
 import { registerMcCsFace } from "./mccsface.js";
-import { SHEET_ID, SHEET_RANGE, sheetParse, sheetMatch, sheetPatch, lostIndex, lostBefore } from "./mccssheet.js";
+import { SHEET_ID, SHEET_NAME, SHEET_RANGE, TRUTH_COLS, sheetParse, sheetMatch, sheetPatch, manualEdits, lostIndex, lostBefore } from "./mccssheet.js";
 import { readSheet } from "./google.js";
 
 export const PHASES_DEFAULT = ["導入準備", "初期設定", "運用開始", "定着", "更新前"];
@@ -73,6 +73,10 @@ const DDL = [
   //   今期の更新管理に出す会社の元。顧客リストに無い会社（in_list=false）も、ここにある名前・プランで出す。中身の列は mc_cs_renew に入る
   `CREATE TABLE IF NOT EXISTS mc_cs_sheet (aid TEXT NOT NULL, cycle TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', coid TEXT NOT NULL DEFAULT '', plan_before TEXT NOT NULL DEFAULT '',
      in_list BOOLEAN NOT NULL DEFAULT false, src TEXT NOT NULL DEFAULT '', updated_by TEXT NOT NULL DEFAULT '', updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (aid, cycle))`,
+  // シートの取り込み1回ごとの控え（2026-12-25 オーナー「変わる前の値を控えて戻せるように」）。
+  //   items＝[{ aid, cycle, prev（書く前の mc_cs_renew の値。行が無ければ null）, wrote（書いた値）, sheetPrev（書く前の mc_cs_sheet の行。無ければ null） }]
+  `CREATE TABLE IF NOT EXISTS mc_cs_sheet_runs (id TEXT PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT now(), by_user TEXT NOT NULL DEFAULT '', mode TEXT NOT NULL DEFAULT '',
+     sheet_id TEXT NOT NULL DEFAULT '', n INT NOT NULL DEFAULT 0, items JSONB NOT NULL DEFAULT '[]', undone_at TIMESTAMPTZ, undone_by TEXT NOT NULL DEFAULT '')`,
 ];
 
 // ---- 文字のそろえ方（画面から届いたものは、長さと制御文字をそろえてから DB に入れる）----
@@ -535,8 +539,10 @@ export function registerMcCs(app, deps = {}) {
   const sheetRead = deps.readSheet || readSheet;
   app.post("/api/mochica/cs/sheet-import", guard(async (req, res) => {
     if (!isAdmin(req)) return res.status(403).json({ error: "シートを取り込めるのは管理者だけです。" });
-    const b = req.body || {}, mode = b.mode === "over" ? "over" : "fill";
+    const b = req.body || {}, mode = ["over", "truth"].includes(b.mode) ? b.mode : "fill";
     const sid = /^[\w-]{20,80}$/.test(String(b.sheetId || "")) ? String(b.sheetId) : SHEET_ID;
+    // 人が最近直した値を守る日数（既定30日）。12/15 の取り込みのあとに画面で直したものは、ほぼこの中に入る
+    const days = Math.min(Math.max(Math.round(Number(b.days)) || 30, 1), 365);
     let values;
     try { values = await sheetRead(req.user, sid, SHEET_RANGE); }
     catch (e) { return res.status(502).json({ error: "シートを読めませんでした（" + String(e.message || e).slice(0, 160) + "）。シートを見られる Google アカウントで kinbot に入っているか確かめてください。" }); }
@@ -547,14 +553,40 @@ export function registerMcCs(app, deps = {}) {
     const cust = data.csv ? (data.rows || []).filter((r) => r.inCsv) : (data.rows || []);
     const ai = acctIndex(data.rows, await csvAccounts());
     const m = await sheetMatch(parsed.rows, cust, ai.rows, aidOf);
-    const cur = new Map((await P().query(`SELECT * FROM mc_cs_renew WHERE (aid, cycle) IN (SELECT unnest($1::text[]), unnest($2::text[]))`, [m.rows.map((x) => x.aid), m.rows.map((x) => x.cycle)])).rows.map((r) => [r.aid + "|" + r.cycle, r]));
+    const keys = [m.rows.map((x) => x.aid), m.rows.map((x) => x.cycle)];
+    const cur = new Map((await P().query(`SELECT * FROM mc_cs_renew WHERE (aid, cycle) IN (SELECT unnest($1::text[]), unnest($2::text[]))`, keys)).rows.map((r) => [r.aid + "|" + r.cycle, r]));
     const plan = m.rows.map((s) => ({ s, p: sheetPatch(cur.get(s.aid + "|" + s.cycle), s, mode) }));
+    // truth：表と違う値を SHOBO の画面で人が最近直していたら、その列は上書きせずに残して一覧で返す（2026-12-25 オーナー）
+    const kept = [], diffs = [];
+    if (mode === "truth") {
+      const hist = (await P().query(`SELECT aid, at, by_user, body FROM mc_cs_history WHERE kind='renew' AND at > now() - make_interval(days => $1::int) AND aid = ANY($2::text[])`, [days, keys[0]])).rows;
+      const man = manualEdits(hist);
+      for (const x of plan) {
+        const c = cur.get(x.s.aid + "|" + x.s.cycle) || {};
+        for (const col of TRUTH_COLS) {
+          if (!(col in x.p)) continue;
+          const e = man.get(`${x.s.aid}|${x.s.cycle}|${col}`);
+          const one = { aid: x.s.aid, name: x.s.inList ? x.s.listName : x.s.name, cycle: x.s.cycle, col, shobo: c[col] ?? null, sheet: x.p[col] };
+          if (e) { kept.push({ ...one, by: e.by, at: e.at, renewBy: c.updated_by || "", renewAt: c.updated_at || null }); delete x.p[col]; }
+          else diffs.push(one);
+        }
+      }
+    }
     const fyN = {}; for (const s of m.rows) fyN[s.cycle] = (fyN[s.cycle] || 0) + 1;
-    const out = { ok: true, dry: !!b.dry, mode, n: m.rows.length, match: m.n, months: fyN, odd: parsed.odd.slice(0, 40), oddN: parsed.odd.length,
+    const diffN = {}; for (const d of diffs) diffN[d.col] = (diffN[d.col] || 0) + 1;
+    const out = { ok: true, dry: !!b.dry, mode, sheetId: sid, sheetName: sid === SHEET_ID ? SHEET_NAME : "", days, n: m.rows.length, match: m.n, months: fyN, odd: parsed.odd.slice(0, 40), oddN: parsed.odd.length,
       change: plan.filter((x) => Object.keys(x.p).length).length, cols: plan.reduce((a, x) => { for (const k of Object.keys(x.p)) a[k] = (a[k] || 0) + 1; return a; }, {}),
+      diffs: diffs.slice(0, 600), diffN, kept,
       off: m.rows.filter((x) => !x.inList).slice(0, 80).map((x) => x.name), byName: m.rows.filter((x) => x.how === "name").slice(0, 40).map((x) => `${x.name} → ${x.listName}`) };
     if (b.dry) return res.json(out);
     const by = await who(req), src = "更新進捗シート";
+    // 書く前に、変わる前の値を控える（戻すときは、この控えから戻す）
+    const shPrev = new Map((await P().query(`SELECT * FROM mc_cs_sheet WHERE (aid, cycle) IN (SELECT unnest($1::text[]), unnest($2::text[]))`, keys)).rows.map((r) => [r.aid + "|" + r.cycle, r]));
+    const pick = (r, cols) => (r ? Object.fromEntries(cols.map((c) => [c, r[c] ?? null])) : null);
+    const items = plan.map(({ s, p }) => ({ aid: s.aid, cycle: s.cycle, prev: pick(cur.get(s.aid + "|" + s.cycle), Object.keys(p)), wrote: p,
+      sheetPrev: pick(shPrev.get(s.aid + "|" + s.cycle), ["name", "coid", "plan_before", "in_list", "src"]) }));
+    const run = `sheet-${new Date().toISOString().replace(/[:.]/g, "").slice(0, 15)}-${Math.random().toString(36).slice(2, 6)}`;
+    await P().query(`INSERT INTO mc_cs_sheet_runs (id, by_user, mode, sheet_id, n, items) VALUES ($1,$2,$3,$4,$5,$6::jsonb)`, [run, by, mode, sid, items.length, JSON.stringify(items)]);
     for (let i = 0; i < plan.length; i++) {
       const { s, p } = plan[i];
       await P().query(`INSERT INTO mc_cs_sheet (aid, cycle, name, coid, plan_before, in_list, src, updated_by, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
@@ -564,18 +596,64 @@ export function registerMcCs(app, deps = {}) {
       if (cols.length) {
         await P().query(`INSERT INTO mc_cs_renew (aid, cycle, updated_by, updated_at${cols.map((c) => ", " + c).join("")}) VALUES ($1,$2,$3,now()${cols.map((_, j) => `,$${j + 4}`).join("")})
           ON CONFLICT (aid, cycle) DO UPDATE SET updated_by=EXCLUDED.updated_by, updated_at=now()${cols.map((c) => `, ${c}=EXCLUDED.${c}`).join("")}`, [s.aid, s.cycle, by, ...cols.map((c) => p[c])]);
-        await hist(s.aid, by, "renew", `更新（${s.cycle.replace("-", "/")} 終了分）：更新進捗シートから ${cols.length} 項目を入れた（${mode === "over" ? "シートの値で上書き" : "空いている項目だけ"}）`);
+        const MODE_TXT = { over: "シートの値で上書き", truth: "確度・状況・計上は表の値に・ほかは空いている項目だけ", fill: "空いている項目だけ" };
+        await hist(s.aid, by, "renew", `更新（${s.cycle.replace("-", "/")} 終了分）：更新進捗シート（${sid === SHEET_ID ? SHEET_NAME : sid}）から ${cols.length} 項目を入れた（${MODE_TXT[mode]}・控え ${run}）`);
       }
       if (i % 50 === 49) await yieldNow();
     }
-    await hist("*", by, "import", `更新進捗シートから ${m.rows.length} 社を取り込んだ（顧客リスト外 ${m.n.off} 社・項目を入れた ${out.change} 社）`);
+    await hist("*", by, "import", `更新進捗シート（${sid === SHEET_ID ? SHEET_NAME : sid}）から ${m.rows.length} 社を取り込んだ（顧客リスト外 ${m.n.off} 社・項目を入れた ${out.change} 社・人が直した値を残した ${kept.length} 件・控え ${run}）`);
     touch();
-    console.log(`[mccs] 更新進捗シートの取り込み：${m.rows.length} 社（ID で当てた ${m.n.byId}・社名 ${m.n.byName}・リスト外 ${m.n.off}）・入れた ${out.change} 社`);
+    console.log(`[mccs] 更新進捗シートの取り込み：${m.rows.length} 社（ID で当てた ${m.n.byId}・社名 ${m.n.byName}・リスト外 ${m.n.off}）・入れた ${out.change} 社・残した ${kept.length} 件・控え ${run}`);
+    res.json({ ...out, applied: true, run });
+  }));
+  // 取り込みを戻す（2026-12-25）。控えの値に戻すのは、取り込みのあとだれも直していない列だけ（あとから人が直した値は消さない）。
+  //   取り込みで新しくできた mc_cs_sheet の行は消し、もとからあった行は前の名前・プランに戻す。dry で何が戻るかだけ見られる
+  const RN_DEF = { plan_after: "", rate: null, kakudo: "", joukyou: "", sarcus: false, keijo: false, wf: "", sarcus_no: "", rival: "", result: "", memo: "", stage: "" };
+  // DB の値（NUMERIC は文字で返る）と控えの値を、文字にそろえて比べる
+  const nv = (v) => (v == null ? "" : typeof v === "number" || /^-?\d+(\.\d+)?$/.test(String(v)) ? String(Number(v)) : String(v));
+  const same = (a, b) => nv(a) === nv(b);
+  app.post("/api/mochica/cs/sheet-import/undo", guard(async (req, res) => {
+    if (!isAdmin(req)) return res.status(403).json({ error: "取り込みを戻せるのは管理者だけです。" });
+    const b = req.body || {}, id = String(b.run || "");
+    const run = (await P().query(`SELECT * FROM mc_cs_sheet_runs WHERE id=$1`, [id])).rows[0];
+    if (!run) return res.status(404).json({ error: "その取り込みの控えが見つかりません。" });
+    if (run.undone_at) return res.status(409).json({ error: "その取り込みはもう戻してあります。" });
+    const items = Array.isArray(run.items) ? run.items : JSON.parse(run.items || "[]");
+    const keys = [items.map((x) => x.aid), items.map((x) => x.cycle)];
+    const now = new Map((await P().query(`SELECT * FROM mc_cs_renew WHERE (aid, cycle) IN (SELECT unnest($1::text[]), unnest($2::text[]))`, keys)).rows.map((r) => [r.aid + "|" + r.cycle, r]));
+    const plan = [], skipped = [];
+    for (const it of items) {
+      const r = now.get(it.aid + "|" + it.cycle) || {}, set = {};
+      for (const [col, v] of Object.entries(it.wrote || {})) {
+        if (!(col in RN_DEF)) continue;
+        if (!same(r[col], v)) { skipped.push({ aid: it.aid, cycle: it.cycle, col, now: r[col] ?? null, wrote: v }); continue; }
+        set[col] = it.prev ? it.prev[col] ?? RN_DEF[col] : RN_DEF[col];
+      }
+      plan.push({ it, set });
+    }
+    const out = { ok: true, dry: !!b.dry, run: id, renew: plan.filter((x) => Object.keys(x.set).length).length, sheetDel: items.filter((x) => !x.sheetPrev).length, skipped };
+    if (b.dry) return res.json(out);
+    const by = await who(req);
+    for (let i = 0; i < plan.length; i++) {
+      const { it, set } = plan[i], cols = Object.keys(set);
+      if (cols.length) {
+        await P().query(`UPDATE mc_cs_renew SET updated_by=$3, updated_at=now()${cols.map((c, j) => `, ${c}=$${j + 4}`).join("")} WHERE aid=$1 AND cycle=$2`, [it.aid, it.cycle, by, ...cols.map((c) => set[c])]);
+        await hist(it.aid, by, "renew", `更新（${it.cycle.replace("-", "/")} 終了分）：更新進捗シートの取り込み（${id}）を戻した（${cols.length} 項目）`);
+      }
+      if (it.sheetPrev) await P().query(`UPDATE mc_cs_sheet SET name=$3, coid=$4, plan_before=$5, in_list=$6, src=$7, updated_by=$8, updated_at=now() WHERE aid=$1 AND cycle=$2`,
+        [it.aid, it.cycle, it.sheetPrev.name ?? "", it.sheetPrev.coid ?? "", it.sheetPrev.plan_before ?? "", !!it.sheetPrev.in_list, it.sheetPrev.src ?? "", by]);
+      else await P().query(`DELETE FROM mc_cs_sheet WHERE aid=$1 AND cycle=$2`, [it.aid, it.cycle]);
+      if (i % 50 === 49) await yieldNow();
+    }
+    await P().query(`UPDATE mc_cs_sheet_runs SET undone_at=now(), undone_by=$2 WHERE id=$1`, [id, by]);
+    await hist("*", by, "import", `更新進捗シートの取り込み（${id}）を戻した（${out.renew} 社・あとから直された ${skipped.length} 項目は残した）`);
+    touch();
     res.json({ ...out, applied: true });
   }));
   app.get("/api/mochica/cs/sheet-import", guard(async (req, res) => {
     const r = (await P().query(`SELECT count(*)::int AS n, count(*) FILTER (WHERE NOT in_list)::int AS off, max(updated_at) AS at, min(cycle) AS c0, max(cycle) AS c1 FROM mc_cs_sheet`)).rows[0];
-    res.json({ ok: true, sheetId: SHEET_ID, ...r });
+    const runs = (await P().query(`SELECT id, at, by_user, mode, sheet_id, n, undone_at FROM mc_cs_sheet_runs ORDER BY at DESC LIMIT 10`)).rows;
+    res.json({ ok: true, sheetId: SHEET_ID, sheetName: SHEET_NAME, ...r, runs });
   }));
 
   // ---- 更新管理：段階を進める・戻す（2026-12-14 福井さん）----
