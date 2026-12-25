@@ -96,9 +96,10 @@
     qi.addEventListener("input", () => { clearTimeout(tm); tm = setTimeout(() => { S.q = qi.value.trim(); S.offset = 0; load(); }, 400); });
     el.querySelector("[data-sort]").addEventListener("change", (e) => { S.sort = e.target.value; S.offset = 0; load(); });
     el.querySelector("[data-src]").addEventListener("change", (e) => { S.src = e.target.value; S.offset = 0; load(); });
+    // 選択肢に件数は出さない（選択肢の件数は主のリストだけの数で、ほかのリストから足した会社も入る表の件数と合わないため）
     // 絞り込みの選択肢は開いたときに1回だけ読む（読めなくても表は出す。選択欄が「すべて」だけになる）
     api("/api/mccall/my-list/opts" + (who ? "?who=" + encodeURIComponent(who) : "")).then((o) => {
-      el.querySelector("[data-src]").insertAdjacentHTML("beforeend", (o.srcs || []).map((x) => `<option value="${esc(x.v)}">${esc(x.v === "-" ? "リードソースなし" : x.v)}（${Number(x.n).toLocaleString()}）</option>`).join(""));
+      el.querySelector("[data-src]").insertAdjacentHTML("beforeend", (o.srcs || []).map((x) => `<option value="${esc(x.v)}">${esc(x.v === "-" ? "リードソースなし" : x.v)}</option>`).join(""));
     }).catch(() => {});
     el.querySelectorAll("[data-stg]").forEach((b) => b.addEventListener("click", () => {
       S.stg = b.dataset.stg; S.offset = 0; el.querySelectorAll("[data-stg]").forEach((x) => x.classList.toggle("on", x === b)); load(); }));
