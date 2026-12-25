@@ -31,7 +31,7 @@ const guard = (fn) => async (req, res) => { if (!req.user) return res.status(401
 const isAdmin = (req) => !!req.isAdminFlag;
 const adminOnly = (fn) => guard(async (req, res) => { if (!isAdmin(req)) return res.status(403).json({ error: "管理者だけ" }); await fn(req, res); });
 
-function setup({ open = [], owners = {}, interns = [], names = null } = {}) {
+function setup({ open = [], owners = {}, interns = [], names = null, mc = new Map() } = {}) {
   const opened = new Set(open);
   const store = { list: async () => opened, set: async (e, on) => { if (on) opened.add(e); else opened.delete(e); } };
   const calls = [];
@@ -41,7 +41,9 @@ function setup({ open = [], owners = {}, interns = [], names = null } = {}) {
   const nm = names || new Map([["a@x.jp", "インターンA"], ["b@x.jp", "インターンB"], ["s@x.jp", "社員S"]]);
   const app = fakeApp();
   registerMcListOpen(app, { guard, adminOnly, isAdmin, isMcIntern: async (e) => interns.includes(e), nameMap: async () => nm,
-    ownerOf: async (u) => ({ listKey: "bales:main", col: "operatorName", name: owners[u] || "" }), store, rowsOf });
+    ownerOf: async (u) => ({ listKey: "bales:main", col: "operatorName", name: owners[u] || "" }), store, rowsOf,
+    callsOf: async (rows) => new Map(rows.map((r) => [`${r.__l}|${r.__k}`, mc.get(r.__k)]).filter((x) => x[1])),
+    srcsOf: async (lk, o) => { calls.push({ srcs: true, listKey: lk, ...o }); return [{ v: "CRM", n: 12 }, { v: "-", n: 3 }]; } });
   return { app, calls, opened };
 }
 
@@ -90,7 +92,7 @@ await t("E. 行は表に出す項目だけ・次回アクション", async () =>
     callResult: "不在", lastActivityAt: "2026-12-01T01:00:00Z", lastActivityComment: "あ".repeat(500), "leadSources.0.name": "展示会", __apo: 0.031,
     operatorName: "ほかの人", "nextActions.0.reservedAt": "2026-12-20T01:00:00Z", "nextActions.1.reservedAt": "2026-12-12T01:00:00Z",
     "nextActions.2.reservedAt": "2026-12-10T01:00:00Z", "nextActions.2.isDone": "true", "nextActions.3.reservedAt": "2025-01-01T00:00:00Z" }, now);
-  assert.deepEqual(Object.keys(r).sort(), ["apo", "company", "k", "l", "lastAt", "lastNote", "next", "person", "result", "src", "stage", "tel"].sort());
+  assert.deepEqual(Object.keys(r).sort(), ["apo", "company", "email", "k", "l", "lastAt", "lastNote", "next", "person", "pos", "result", "sfStatus", "src", "stage", "tel", "tries"].sort());
   assert.equal(r.tel, "090", "会社の電話が無ければ担当者の電話"); assert.equal(r.lastNote.length, 201, "コメントは200字で切る");
   assert.equal(r.next, "2026-12-12T01:00:00Z", "終わったもの・90日より前のものは見ない");
   assert.equal(nextAt({}, now), ""); assert.equal(shapeRow({ company_name: "スネーク" }, now).company, "スネーク");
@@ -120,6 +122,34 @@ await t("G. 重さ", async () => {
   const names = new Map(makeRows(300, (i) => [`u${i}@x.jp`, `人${i}`]));
   const { app } = setup({ names, interns: [...names.keys()].filter((_, i) => i % 3 === 0), open: [...names.keys()].slice(0, 30) });
   await perf("300人から候補の一覧を作る", () => call(app, "GET", "/api/mccall/list-open", { user: "s@x.jp", admin: true }), { ms: 50 });
+});
+
+await t("H. SF から取り込んだ行は MOCHICALL の記録と SF の状況で埋める・架電結果とリードソースで絞る（2026-12-18 白紙の直し）", async () => {
+  const now = Date.parse("2026-12-18T03:00:00Z");
+  // SF の主のリストの行：BALES のステージ・架電結果・活動の項目が無く、status（SF の状況）・email・position・leadSource だけがある
+  const sfRow = { __k: "00Q2r000001b5XcEAI", __l: "sf:main", companyName: "あいち農協", companyTel1: "0566", targetName: "黒田", status: "未対応", email: "k@x.jp", position: "人事部長", leadSource: "アウトバウンド", __apo: 0.0012 };
+  const blank = shapeRow(sfRow, now);
+  assert.equal(blank.sfStatus, "未対応"); assert.equal(blank.email, "k@x.jp"); assert.equal(blank.pos, "人事部長"); assert.equal(blank.src, "アウトバウンド", "leadSources.0.name が無ければ leadSource");
+  assert.equal(blank.result, ""); assert.equal(blank.tries, null, "MOCHICALL のリードが無ければ回数は null（画面は未架電）");
+  const mc = { last_outcome: "absent", last_at: "2026-12-17T01:00:00Z", next_at: "2026-12-19T00:00:00Z", attempts: 3, done: false, memo: "午後なら在席" };
+  const full = shapeRow(sfRow, now, mc);
+  assert.equal(full.result, "担当者不在"); assert.equal(full.tries, 3); assert.equal(full.lastAt, "2026-12-17T01:00:00.000Z"); assert.equal(full.next, "2026-12-19T00:00:00.000Z"); assert.equal(full.lastNote, "午後なら在席");
+  assert.equal(shapeRow(sfRow, now, { ...mc, done: true }).next, "", "終わったリードの次の日時は出さない");
+  assert.equal(shapeRow({ ...sfRow, callResult: "不在", lastActivityComment: "BALES" }, now, { attempts: 0 }).result, "不在", "MOCHICALL に結果が無ければ BALES の値");
+  // API：ページの行に MOCHICALL の記録が付く
+  const { app, calls } = setup({ open: ["a@x.jp"], owners: { "a@x.jp": "A" }, mc: new Map([["r0", mc]]) });
+  const out = await call(app, "GET", "/api/mccall/my-list", { user: "a@x.jp" });
+  assert.equal(out.out.rows[0].result, "担当者不在"); assert.equal(out.out.rows[1].result, "");
+  // 絞り込み：架電結果のまとまり → MOCHICALL の結果の key。知らないまとまりは無視
+  await call(app, "GET", "/api/mccall/my-list", { user: "a@x.jp", query: { mco: "gate|-|nope", src: "CRM|-" } });
+  assert.deepEqual(calls.at(-1).mco.split("|").sort(), ["-", "absent", "blocked", "callback_req"].sort()); assert.equal(calls.at(-1).src, "CRM|-");
+  await call(app, "GET", "/api/mccall/my-list", { user: "a@x.jp", query: { mco: "nope" } });
+  assert.ok(!("mco" in calls.at(-1)) && !("src" in calls.at(-1)), "空の絞り込みは渡さない（今までの読み方のまま）");
+  // 選択肢：その人の所有者の名前でリードソースを数える。開いていない人は 403
+  const o = await call(app, "GET", "/api/mccall/my-list/opts", { user: "a@x.jp" });
+  assert.ok(o.out.mco.some((x) => x.k === "apo")); assert.deepEqual(o.out.srcs.map((x) => x.v), ["CRM", "-"]);
+  assert.equal(calls.at(-1).val, "A");
+  assert.equal((await call(app, "GET", "/api/mccall/my-list/opts", { user: "b@x.jp" })).code, 403);
 });
 
 console.log(`\n${ok} 件すべて ok`);
