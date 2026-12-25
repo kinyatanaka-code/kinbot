@@ -6822,7 +6822,7 @@ export function registerMcCall(app, deps) {
   }));
 
   // 人ごとの日程調整 URL（server/mcbookme.js）。同じ道を使うので、下の会社ごとの処理より先に置く（人ごとの URL でなければ下へ渡る）
-  registerMcBookMe(app, { P, ensure, guard, isAdmin, me, listMembers, nameMap, senderOf, roomOf, busyOf, offDays: bookOffDays, pubBase, isMail, dayText, googleConnected, createCalendarEvent, notifyPerson });
+  registerMcBookMe(app, { P, ensure, guard, isAdmin, me, listMembers, nameMap, senderOf, roomOf, busyOf, offDays: bookOffDays, pubBase, isMail, dayText, googleConnected, createCalendarEvent, notifyPerson, gmailSend, mailErrText });
   // お客様が開くページ（ログイン不要。index.js のログインの例外に /mb/ と /api/mccall/pub/book/ を入れている）
   app.get("/mb/:slug", (req, res) => { res.set({ "Cache-Control": "no-store", "X-Robots-Tag": "noindex" }); res.sendFile(BOOK_PAGE); });
   const BOOK_GONE = "この URL は使えません。お手数ですが、メールの送り主にご連絡ください";

@@ -2713,14 +2713,14 @@
         ${p ? `<label class="mcc-field">URL${p.closed ? "（いま受付を止めています）" : ""}<input id="mccBmUrl" readonly style="box-sizing:border-box;width:100%" value="${esc(p.url)}" /></label>
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="mcc-btn" id="mccBmCopy" type="button">URL をコピー</button><a class="mcc-btn" href="${esc(p.url)}" target="_blank" rel="noopener">お客様の画面を見る</a></div>` : ""}
         ${v.google ? "" : '<p class="mcc-note" style="color:var(--c-warn)">Google 連携がまだなので使えません。本人が 設定 → 外部連携 → Google でつないでください。</p>'}
-        ${v.room ? "" : '<p class="mcc-note" style="color:var(--c-warn)">会議室の URL が未登録です（設定 → 登録リンク）。入れておくと、お客様への招待に自動で入ります。</p>'}
+        ${v.room ? "" : '<p class="mcc-note" style="color:var(--c-warn)">会議室の URL が未登録です（設定 → 登録リンク）。登録するまで、予約したお客様への URL の案内メールは自動で送られません。</p>'}
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <label class="mcc-field">長さ<select id="mccBmMin">${v.mins.map((m) => `<option value="${m}"${m === o.minutes ? " selected" : ""}>${m}分</option>`).join("")}</select></label>
           <label class="mcc-field">受付の始まり<select id="mccBmFrom">${hours(o.from)}</select></label>
           <label class="mcc-field">受付の終わり<select id="mccBmTo">${hours(o.to)}</select></label></div>
         <label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="mccBmOn" style="width:auto"${o.closed ? "" : " checked"} />予約を受け付ける</label>
-        <p class="mcc-note">出すのは明日から1か月の平日です。お昼（12〜13時）・祝日・予定のある時間は出ません。予約が入ると、カレンダーに予定を作ってお客様に招待を送り、Chat で知らせます。アポの記録には自動で入らないので、アポにするときは会社を開いて記録してください。</p>
-        ${v.guests.length ? `<div class="mcc-field">最近の予約<ul style="margin:4px 0 0;padding-left:18px">${v.guests.map((g) => `<li>${esc(when(g.at))}　${esc(g.company)}／${esc(g.name)}様（${esc(g.email)}）</li>`).join("")}</ul></div>` : ""}
+        <p class="mcc-note">出すのは明日から1か月の平日です。お昼（12〜13時）・祝日・予定のある時間は出ません。予約が入ると、カレンダーに予定を作って招待を送り、会議室の URL を書いた案内メールも「MOCHICA 日程調整システム」の名前でお客様へ自動で送ります（アドレスはこの人の Gmail なので、返信もこの人に届きます）。結果は Chat と下の「最近の予約」で分かります。アポの記録には自動で入らないので、アポにするときは会社を開いて記録してください。</p>
+        ${v.guests.length ? `<div class="mcc-field">最近の予約<ul style="margin:4px 0 0;padding-left:18px">${v.guests.map((g) => `<li>${esc(when(g.at))}　${esc(g.company)}／${esc(g.name)}様（${esc(g.email)}）${g.mail_at ? "　URL の案内メール：送信済み" : g.mail_err ? `<br><span style="color:var(--c-danger)">URL の案内メールを送れていません：${esc(g.mail_err)}</span>` : ""}</li>`).join("")}</ul></div>` : ""}
         <p class="mcc-note" id="mccBmErr" role="alert" style="color:var(--c-danger)" hidden></p>
         <div><button class="mcc-btn primary" id="mccBmSave" type="button"${v.google ? "" : " disabled"}>${p ? "設定を保存" : "URL を作る"}</button></div>`;
     const w = box, save = w.querySelector("#mccBmSave");

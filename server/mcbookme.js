@@ -8,11 +8,15 @@
 //   ・1人に1つ、ずっと同じ URL（/mb/〈16文字〉）。何社でも予約できる。受付を止める・また始めるは画面で切り替える
 //   ・空きは本人の Google カレンダーだけを見る（FS 全員の空きは見ない）
 //   ・予約されたら本人のカレンダーに予定を作り、お客様に招待を送る。本人には Chat で知らせる
+//   ・予約が入ったら、会議室の URL を書いた案内メールを本人の Gmail からお客様へ自動で1通送る（2026-12-25 福井さん
+//     「日程調整後のメールでのURL送信はシステム側から自動で」）。手で送ると、送り忘れや URL の取り違えが起きるため。
+//     会議室の URL が登録されていない人の分は送らず、本人に知らせる
 //   ・アポの記録（mc_call_logs）には入れない。だれでも開ける URL なので、社名の書き方が違う会社や
 //     売り込みまで自動でアポに数えて、SF の商談まで立ち上がってしまうのを防ぐため。アポにするかは本人が決める
 //   ・お客様の画面と道（/mb/・/api/mccall/pub/book/）は会社ごとの URL と同じものを使う。こちらに無い URL は next() で今までの処理へ渡す
 // 定期処理・AI・有料の API は使わない
 import { randomBytes } from "node:crypto";
+import { apoWhenText, zoomIdLine, OUR_COMPANY } from "./mcapomail.js";
 
 export const MINS = [30, 45, 60, 90];
 const DAYS = 30, H = 3600e3, D = 24 * H, JST = 9 * H;
@@ -48,6 +52,21 @@ export function slotsOf({ busy, minutes, from, to, off, now = Date.now() }) {
   return days;
 }
 
+// お客様へ送る案内メール。だれでも書き込める画面から送られるので、「ご質問・ご要望」に書かれた文は載せない
+//   （知らない人のアドレスと好きな文を入れて、うちの名前でメールを送らせるいたずらを防ぐため）
+//   送り主は人ではなく「日程調整システム」と名乗る（2026-12-25 福井さん）。本人が書いたと思わせないため。だれとの打ち合わせかは【担当】で分かる
+export const BOOK_FROM = "MOCHICA 日程調整システム";
+export function bookMailText({ company, name, staff, start, end, room }) {
+  const when = apoWhenText(start, end);
+  return { subject: `【ご案内】${when} お打ち合わせについて（${OUR_COMPANY}）`, bodyText: [
+    `${company}\n${name}様`,
+    `お世話になっております。\n${OUR_COMPANY}の日程調整システムより、自動でお送りしています。`,
+    "このたびは、お打ち合わせをご予約いただき、誠にありがとうございます。\n下記のとおりご案内いたします。",
+    [`【日時】${when}`, `【形式】Web会議${/zoom\.us\//.test(room) ? "（Zoom）" : ""}`, room, zoomIdLine(room), staff ? `【担当】${staff}` : ""].filter(Boolean).join("\n"),
+    "お時間になりましたら、上記URLよりご入室ください。\nご都合が変わられた場合は、お手数ですが本メールにご返信ください。担当者に届きます。",
+    "当日はどうぞよろしくお願いいたします。", `――――――――――――――――――\n${OUR_COMPANY}\n${BOOK_FROM}\n――――――――――――――――――`].filter(Boolean).join("\n\n") };
+}
+
 export async function ensureBookMe(q) {
   await q(`CREATE TABLE IF NOT EXISTS mc_book_me (
     id SERIAL PRIMARY KEY, owner TEXT UNIQUE NOT NULL, slug TEXT UNIQUE NOT NULL, minutes INT NOT NULL DEFAULT 60,
@@ -56,11 +75,13 @@ export async function ensureBookMe(q) {
   await q(`CREATE TABLE IF NOT EXISTS mc_book_me_guests (
     id SERIAL PRIMARY KEY, page_id INT NOT NULL, at TIMESTAMPTZ NOT NULL, minutes INT NOT NULL, company TEXT, name TEXT, email TEXT, note TEXT,
     event_id TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
+  // 案内メールを送った時刻と、送れなかった理由（Chat が届かない人もいるので、設定の画面でも分かるように残す）
+  await q(`ALTER TABLE mc_book_me_guests ADD COLUMN IF NOT EXISTS mail_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS mail_err TEXT`);
   await q(`CREATE INDEX IF NOT EXISTS ix_mc_book_me_guests ON mc_book_me_guests(page_id, created_at DESC)`);
 }
 
 // ctx：mccall.js の道具。mccall.js を読み込むと輪になるので、受け取って使う
-export function registerMcBookMe(app, { P, ensure, guard, isAdmin, me, listMembers, nameMap, senderOf, roomOf, busyOf, offDays, pubBase, isMail, dayText, googleConnected, createCalendarEvent, notifyPerson }) {
+export function registerMcBookMe(app, { P, ensure, guard, isAdmin, me, listMembers, nameMap, senderOf, roomOf, busyOf, offDays, pubBase, isMail, dayText, googleConnected, createCalendarEvent, notifyPerson, gmailSend, mailErrText = (t) => t }) {
   const url = (p) => `${pubBase()}/mb/${p.slug}`;
   const pageOf = async (slug) => (/^[A-Za-z0-9_-]{10,40}$/.test(slug) ? (await P().query(`SELECT * FROM mc_book_me WHERE slug=$1`, [slug])).rows[0] || null : null);
   const people = async () => (await listMembers().catch(() => [])).filter((m) => m.email && m.active !== false && (m.businesses || []).includes("MOCHICA"))
@@ -76,7 +97,7 @@ export function registerMcBookMe(app, { P, ensure, guard, isAdmin, me, listMembe
   }
   async function view(req, owner) {
     const p = (await P().query(`SELECT * FROM mc_book_me WHERE owner=$1`, [owner])).rows[0] || null;
-    const guests = p ? (await P().query(`SELECT at, minutes, company, name, email, note FROM mc_book_me_guests WHERE page_id=$1 AND event_id IS NOT NULL ORDER BY created_at DESC LIMIT 10`, [p.id])).rows : [];
+    const guests = p ? (await P().query(`SELECT at, minutes, company, name, email, note, mail_at, mail_err FROM mc_book_me_guests WHERE page_id=$1 AND event_id IS NOT NULL ORDER BY created_at DESC LIMIT 10`, [p.id])).rows : [];
     const [names, google, room] = await Promise.all([nameMap(), googleConnected(owner).catch(() => false), roomOf(owner).catch(() => "")]);
     return { ok: true, owner, name: names.get(owner) || owner, google, room: !!room, mins: MINS, guests,
       page: p ? { url: url(p), minutes: p.minutes, from: p.from_hour, to: p.to_hour, closed: p.closed, opens: p.open_n } : null,
@@ -130,6 +151,19 @@ export function registerMcBookMe(app, { P, ensure, guard, isAdmin, me, listMembe
     }
   });
 
+  // 案内メールを送り、結果を控える。返すのは送れなかった理由（送れたら空）。予約はもう済んでいるので、失敗しても投げない
+  async function sendGuide(p, id, g, at, end, room) {
+    let err = "";
+    try {
+      if (!/^https:\/\/\S+$/.test(room)) throw new Error("会議室の URL が未登録か、https:// で始まっていません（設定 → 登録リンク）");
+      const s = await senderOf({ user: p.owner, headers: {} });
+      // 表示名だけを変え、アドレスは本人のまま（Gmail は本人のアドレスからしか送れず、お客様の返信も本人に届けたいため）
+      await gmailSend(p.owner, { to: g.email, fromOverride: `=?UTF-8?B?${Buffer.from(BOOK_FROM).toString("base64")}?= <${p.owner}>`,
+        ...bookMailText({ company: g.company, name: g.name, staff: s.name, start: at, end, room }) });
+    } catch (e) { err = String(mailErrText(e.message || e)).slice(0, 300); console.error("[mcbookme] 案内メールを送れませんでした", id, err); }
+    await P().query(`UPDATE mc_book_me_guests SET mail_at=CASE WHEN $2='' THEN now() END, mail_err=NULLIF($2,'') WHERE id=$1`, [id, err]).catch((e) => console.error("[mcbookme] 案内メールの控えを残せませんでした", id, e.message));
+    return err;
+  }
   const lock = new Map();   // 同じ人への予約は1件ずつ順番に。同時に押されて同じ時間に2社入るのを防ぐ
   const inTurn = (id, fn) => {
     const r = (lock.get(id) || Promise.resolve()).then(fn), tail = r.catch(() => {});
@@ -146,6 +180,7 @@ export function registerMcBookMe(app, { P, ensure, guard, isAdmin, me, listMembe
       if (isNaN(at)) return res.status(400).json({ error: "時間をお選びください" });
       if (!g.company) return res.status(400).json({ error: "会社名を入れてください" });
       if (!g.name) return res.status(400).json({ error: "お名前を入れてください" });
+      if (/https?:|:\/\/|www\./i.test(g.company + " " + g.name)) return res.status(400).json({ error: "会社名・お名前に URL は入れられません" });   // 案内メールの件名・本文に載るため
       if (!isMail(g.email)) return res.status(400).json({ error: "メールアドレスの形をご確認ください" });
       await inTurn(p.id, async () => {
         const end = new Date(at.getTime() + p.minutes * 60e3);
@@ -176,8 +211,9 @@ export function registerMcBookMe(app, { P, ensure, guard, isAdmin, me, listMembe
         await P().query(`UPDATE mc_book_me_guests SET event_id=$2 WHERE id=$1`, [row.id, ev.id]).catch((e) => console.error("[mcbookme] 予約の控えを残せませんでした", row.id, e.message));
         console.log(`[mcbookme] 予約：${g.company} ${dayText(at)}（${p.owner}）`);
         res.json({ ok: true, at: at.toISOString(), minutes: p.minutes });
-        Promise.resolve(notifyPerson(p.owner, ["📅 *あなたの日程調整 URL から予約が入りました*", `　${g.company}／${g.name}様（${g.email}）`, `🕐 ${dayText(at)} から ${p.minutes}分`, g.note ? `お客様から：${g.note}` : "",
-          room ? "カレンダーに予定を入れ、お客様に会議室の URL つきの招待を送りました。" : "⚠️ カレンダーに予定を入れて招待を送りましたが、会議室の URL が未登録です（設定 → 登録リンク）。お客様に URL を連絡してください。",
+        //   お客様の画面を待たせないよう、返事をしてから送る
+        sendGuide(p, row.id, g, at, end, room).then((err) => notifyPerson(p.owner, ["📅 *あなたの日程調整 URL から予約が入りました*", `　${g.company}／${g.name}様（${g.email}）`, `🕐 ${dayText(at)} から ${p.minutes}分`, g.note ? `お客様から：${g.note}` : "",
+          err ? `⚠️ カレンダーの招待は送りましたが、会議室 URL の案内メールを送れませんでした：${err}。お客様に URL を連絡してください。` : "カレンダーに予定を入れ、会議室の URL の案内メールを、日程調整システムの名前でお客様へ送りました（あなたの Gmail の送信済みに残ります）。",
           "アポの記録には入っていません。アポにするときは MOCHICALL で会社を開いて記録してください。"].filter(Boolean).join("\n"))).catch(() => {});
       });
     } catch (e) {

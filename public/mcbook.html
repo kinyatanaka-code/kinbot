@@ -147,7 +147,7 @@
         go.disabled = true; msg.hidden = true;
         let r, d;
         try { r = await fetch(API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ at: picked, company, name, email, note }) }); d = await r.json(); } catch { d = null; }
-        if (r && r.ok && d && d.ok) { only(doneHtml("ご予約を承りました", d.at, D.personal ? "ご入力のメールアドレスに、カレンダーの招待をお送りしました。当日はどうぞよろしくお願いいたします。" : "担当より、オンライン会議のご案内をメールでお送りします。当日はどうぞよろしくお願いいたします。")); return; }
+        if (r && r.ok && d && d.ok) { only(doneHtml("ご予約を承りました", d.at, D.personal ? "ご入力のメールアドレスに、カレンダーの招待をお送りしました。オンライン会議の URL は、メールでご案内いたします。当日はどうぞよろしくお願いいたします。" : "担当より、オンライン会議のご案内をメールでお送りします。当日はどうぞよろしくお願いいたします。")); return; }
         // 埋まってしまったときは、最新の空きを読み直して選び直してもらう
         if (r && r.status === 409 && !(d && d.booked)) {
           const t = (d && d.error) || "その時間は埋まってしまいました。";
