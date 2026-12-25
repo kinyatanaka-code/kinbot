@@ -638,6 +638,7 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     root.innerHTML = `<div class="bl-home"><button type="button" class="bl-back" data-mback>‹ リスト管理に戻る</button>
       <div class="bl-home-h"><h2>${esc(label)}<small style="font-size:12px;font-weight:600;color:#5C7377;margin-left:8px">リードソース別</small></h2>${mh.blank ? "" : `<span class="bl-acts"><button type="button" class="bl-add seize" data-seize hidden title="この人のかけるリストのうち、残りの架け先でない会社（お断り・SF でアーカイブ／リサイクル）の担当を外して未割り振りに戻します。外す前に下見を出します（管理者だけ）">${SEIZE_ICO}没収</button></span>`}</div>
       <div class="bl-lgrid" data-mstg style="margin-bottom:10px"></div>
+      <div data-mtband></div>
       <div class="bl-mstg2" data-mstg2 style="margin-bottom:10px"></div>
       <div class="bl-lgrid" data-mhot style="margin-bottom:10px"></div>
             <div class="bl-lgrid" data-msrc><div class="mc-note">読み込んでいます…</div></div></div>`;   // かける・ナーチャリング・リサイクル・アーカイブは SFリードソースの上（2026-11-23 田中さん「下じゃなくて上に」）
@@ -647,6 +648,9 @@ const STG = [["call", "かけるリスト", "リサイクル・アーカイブ�
     if (szb) (seizeAdmin == null ? api("/api/mccall/callsplit").then((x) => { seizeAdmin = !!x.admin; }).catch(() => {}) : Promise.resolve()).then(() => {
       if (!seizeAdmin || !szb.isConnected) return; szb.hidden = false;
       szb.onclick = () => seizeSheet({ member: mh.name }, () => { if (root.isConnected && mode === "member" && memHome === mh) memberView(root); }); });
+    // 今日の分の内訳の帯（2026-12-07 福井さん「メンバー別を開いた後の画面でも帯を出して」）。readiness は管理者だけ・2分は覚えているので、管理者以外には出ず、開くたびに数え直さない。
+    //   読めるまで待たずに、ほかのカードを先に出す。色は管理者の「かけるの状態」の表と同じ（public/mccall.js の mcTodaySrcBand）
+    if (!mh.blank) readyData().then((j) => { const h = root.querySelector("[data-mtband]"); if (!j || !h || !h.isConnected || mode !== "member" || memHome !== mh || typeof window.mcTodaySrcBand !== "function") return; h.innerHTML = window.mcTodaySrcBand(j, mh.name); }).catch(() => {});
     if (!m0 || !oc) return;
     let it = []; try { it = (await api(`/api/mochica/bales/lists/${encodeURIComponent(m0.list_key)}/sources?col=${encodeURIComponent(oc)}&${mh.blank ? "blank=1" : `val=${encodeURIComponent(mh.name)}`}`)).items || []; } catch {}
     const box = root.querySelector("[data-msrc]"); if (!box || !root.isConnected || mode !== "member") return;
