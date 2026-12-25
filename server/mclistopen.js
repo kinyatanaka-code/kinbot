@@ -15,7 +15,8 @@
 //   - 中身は全部の項目を返さず、表に出す項目だけにする（ほかの人の名前などを余計に渡さない）
 //
 // 表は mc_list_open を足すだけ（既存の表は変えない）。前の版に戻しても、この表が使われなくなるだけで壊れない。
-import { dbPool, mcBalesRows } from "./db.js";
+import { dbPool, mcBalesRows, mcBalesSources } from "./db.js";
+import { REACH } from "./mcconst.js";
 
 const P = () => dbPool();
 let _ready = false;
@@ -58,21 +59,53 @@ export function nextAt(r, now = Date.now()) {
   }
   return best;
 }
+// MOCHICALL の結果の key → 名前（受付・担当者の両方にある key は同じ名前なので、どちらを取ってもよい）
+const OUT_LABEL = Object.fromEntries(Object.values(REACH).flatMap((r) => Object.entries(r.outcomes)));
+
 // 1行を画面に出す形にする（data を丸ごと返さない）
-export function shapeRow(r, now = Date.now()) {
+//   mc＝MOCHICALL のそのリードの記録（callsOf の答え）。SF から取り込んだリストの行は、BALES のステージ・架電結果・活動の項目が
+//   もともと空なので（2026-12-18 福井さん「リストを見せる人の表が白紙」）、MOCHICALL の記録と SF の状況で埋める。BALES の値があればそちらを先に出す
+export function shapeRow(r, now = Date.now(), mc = null) {
+  const mcNext = mc && !mc.done && mc.next_at ? new Date(mc.next_at).toISOString() : "";
+  const mcLast = mc && mc.last_at ? new Date(mc.last_at).toISOString() : "";
   return {
     k: r.__k, l: r.__l,
     company: pick(r, "companyName", "company_name"),
     tel: pick(r, "companyTel1", "company_tel1", "personalTel", "personal_tel"),
     person: pick(r, "targetName", "target_name"),
+    pos: cut(pick(r, "position", "targetPosition", "target_position"), 40),
+    email: cut(pick(r, "email", "targetEmail", "target_email"), 80),
     stage: pick(r, "lastLeadStageName", "last_lead_stage_name"),
-    result: pick(r, "callResult", "call_result"),
-    lastAt: pick(r, "lastActivityAt", "last_activity_at"),
-    lastNote: cut(pick(r, "lastActivityComment", "last_activity_comment"), 200),
-    next: nextAt(r, now),
-    src: pick(r, "leadSources.0.name"),
+    sfStatus: pick(r, "status") || String((r.__sf && r.__sf.status) || ""),
+    result: (mc && mc.last_outcome && OUT_LABEL[mc.last_outcome]) || pick(r, "callResult", "call_result"),
+    tries: mc ? Number(mc.attempts || 0) : null,
+    lastAt: mcLast || pick(r, "lastActivityAt", "last_activity_at"),
+    lastNote: cut((mc && mc.memo) || pick(r, "lastActivityComment", "last_activity_comment"), 200),
+    next: mcNext || nextAt(r, now),
+    src: pick(r, "leadSources.0.name", "leadSource", "lead_source"),
     apo: r.__apo == null ? null : r.__apo,
   };
+}
+// そのページの行に結びつく MOCHICALL のリードと、いちばん新しいメモを読む（1ページ＝200件まで。2回の問い合わせで済ませる）
+//   行とリードは src_key（リストの鍵|行の鍵）か SF のリード ID でつながる（SF から取り込んだ行は、別の取り込みから入ったリードが多く、SF のリード ID でしか当たらない）。
+//   同じ行に複数のリードが当たったら、いちばん最近かけたものを出す。重複でまとめたリード（dup_of）は後ろに回す
+export async function dbCallsOf(rows) {
+  const out = new Map(); if (!P() || !rows.length) return out;
+  const sk = rows.map((r) => `${r.__l}|${r.__k}`);
+  const sfOf = (r) => { const v = pick(r, "sfLeadId", "sf_lead_id") || (/^00Q[0-9A-Za-z]{12}([0-9A-Za-z]{3})?$/.test(String(r.__k)) ? String(r.__k) : ""); return v; };
+  const sf = [...new Set(rows.map(sfOf).filter(Boolean))];
+  const leads = (await P().query(`SELECT id, src_key, sf_lead_id, last_outcome, last_at, next_at, attempts, done, dup_of, list_id FROM mc_call_leads
+    WHERE src_key = ANY($1::text[]) OR (sf_lead_id IS NOT NULL AND sf_lead_id = ANY($2::text[]))`, [sk, sf])).rows;
+  if (!leads.length) return out;
+  const memo = new Map((await P().query(`SELECT DISTINCT ON (lead_id) lead_id, memo FROM mc_call_logs
+    WHERE lead_id = ANY($1::int[]) AND NOT undone AND COALESCE(memo, '') <> '' ORDER BY lead_id, created_at DESC`, [leads.map((x) => x.id)])).rows.map((x) => [x.lead_id, x.memo]));
+  const better = (a, b) => !a || (a.dup_of != null && b.dup_of == null) || ((a.dup_of == null) === (b.dup_of == null) && (Date.parse(b.last_at || 0) || 0) > (Date.parse(a.last_at || 0) || 0));
+  for (const r of rows) {
+    const key = `${r.__l}|${r.__k}`, id = sfOf(r); let best = null;
+    for (const x of leads) if (x.src_key === key || (id && x.sf_lead_id === id)) if (better(best, x)) best = x;
+    if (best) out.set(key, { ...best, memo: memo.get(best.id) || "" });
+  }
+  return out;
 }
 // 見られる絞り込み（すべて＝アーカイブ以外・追いかけ・今日の分・アーカイブ）。それ以外は「すべて」に寄せる
 const STG_OK = new Set(["", "followup", "today", "archive"]);
@@ -88,6 +121,9 @@ export function registerMcListOpen(app, deps) {
   const { guard, adminOnly, isAdmin, isMcIntern, nameMap, ownerOf } = deps;
   const store = deps.store || dbStore;
   const rowsOf = deps.rowsOf || mcBalesRows;
+  const callsOf = deps.callsOf || dbCallsOf;
+  const srcsOf = deps.srcsOf || mcBalesSources;
+  const blindAttempts = deps.blindAttempts || null;
   const me = (req) => String(req.user || "").toLowerCase();
 
   // 本人が開けるか（画面の左の「リスト管理」を出すかどうか）
@@ -120,11 +156,26 @@ export function registerMcListOpen(app, deps) {
     res.json({ ok: true });
   }));
 
-  // 本人の担当の会社を全件（ページごと）。管理者は who でほかの人の見え方を確かめられる
-  app.get("/api/mccall/my-list", guard(async (req, res) => {
+  // 見てよい人か・だれの分か（本人。管理者は who でほかの人の見え方を確かめられる）。見てはいけないときは null（答えはもう返した）
+  const whoOf = async (req, res) => {
     const admin = !!isAdmin(req);
     const who = admin && req.query.who ? String(req.query.who).trim().toLowerCase() : me(req);
-    if (!admin && !(await store.list()).has(who)) return res.status(403).json({ error: "自分のリストは、管理者が開いた人だけが見られます。見たいときは管理者に頼んでください" });
+    if (!admin && !(await store.list()).has(who)) { res.status(403).json({ error: "自分のリストは、管理者が開いた人だけが見られます。見たいときは管理者に頼んでください" }); return null; }
+    return who;
+  };
+
+  // 絞り込みの選択肢（その人の担当の会社にあるリードソース）。画面を開いたときに1回だけ読む
+  app.get("/api/mccall/my-list/opts", guard(async (req, res) => {
+    const who = await whoOf(req, res); if (who == null) return;
+    const o = await ownerOf(who);
+    let srcs = [];
+    if (o && o.listKey && o.name) srcs = (await srcsOf(o.listKey, { col: o.col, val: o.name }).catch(() => [])).map((x) => ({ v: x.v, n: Number(x.n || 0) })).filter((x) => x.v);
+    res.json({ ok: true, srcs });
+  }));
+
+  // 本人の担当の会社を全件（ページごと）。管理者は who でほかの人の見え方を確かめられる
+  app.get("/api/mccall/my-list", guard(async (req, res) => {
+    const who = await whoOf(req, res); if (who == null) return;
     const o = await ownerOf(who);
     if (!o || !o.listKey) return res.json({ ok: true, owner: "", total: 0, rows: [], why: "リスト管理にまだリストがありません" });
     if (!o.name) return res.json({ ok: true, owner: "", total: 0, rows: [], why: "リスト管理の所有者の名前と、あなたのアカウントが結びついていません。管理者に、名簿へのメールの登録を頼んでください" });
@@ -133,8 +184,14 @@ export function registerMcListOpen(app, deps) {
     const offset = Math.max(Number(req.query.offset) || 0, 0);
     const q = String(req.query.q || "").trim().slice(0, 80);
     const sort = req.query.sort === "apo" ? "apo" : "";
-    const got = await rowsOf(o.listKey, { col: o.col, val: o.name, q, stg, offset, limit, sort });
-    const now = Date.now();
-    res.json({ ok: true, owner: o.name, total: got.total, offset, limit, rows: (got.rows || []).map((r) => shapeRow(r, now)) });
+    //   リードソースでも絞れる（2026-12-18 福井さん）
+    const src = String(req.query.src || "").split("|").map((x) => x.trim().slice(0, 80)).filter(Boolean).slice(0, 20).join("|");
+    const got = await rowsOf(o.listKey, { col: o.col, val: o.name, q, stg, offset, limit, sort, ...(src ? { src } : {}) });
+    const now = Date.now(); const list = got.rows || [];
+    //   MOCHICALL の記録が読めなくても、表は出す（結果・メモの列が空になるだけ）
+    const mc = await callsOf(list).catch((e) => { console.warn("[mclistopen] MOCHICALL の記録を読めませんでした:", e.message); return new Map(); });
+    //   過去の履歴を伏せる人・リストでは、回数とメモを本人の記録だけにする（ほかの画面と同じ決まり。確かめられなければ記録を出さない側に倒す）
+    if (mc.size && blindAttempts) await blindAttempts([...mc.values()], me(req), req).catch((e) => { console.warn("[mclistopen] 履歴を伏せる決まりを読めませんでした:", e.message); mc.clear(); });
+    res.json({ ok: true, owner: o.name, total: got.total, offset, limit, rows: list.map((r) => shapeRow(r, now, mc.get(`${r.__l}|${r.__k}`) || null)) });
   }));
 }

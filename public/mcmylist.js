@@ -33,6 +33,7 @@
 .ml-tbl td.co{font-weight:700;min-width:160px}.ml-tbl td.nw{white-space:nowrap}.ml-tbl td.memo{color:#4b5b55;min-width:200px;max-width:340px}
 .ml-tag{display:inline-block;border-radius:99px;padding:1px 8px;font-size:11px;font-weight:700;background:#e3f5ee;color:#0d5b47;white-space:nowrap}
 .ml-tag.nx{background:#fff3df;color:#8a5a00}
+.ml-none{color:#9aa8a3}.ml-sub{color:#6b7c76;font-size:11px}.ml-tbl a{color:#0d5b47}
 .ml-pager{display:flex;align-items:center;justify-content:flex-end;gap:8px;font-size:12px;color:#4b5b55}
 .ml-empty{padding:18px;color:#4b5b55;font-size:13px;line-height:1.8}
 .ml-err{padding:14px;color:#A8322A;font-size:13px}
@@ -46,10 +47,11 @@
   // 表を描く。el＝入れ先。who＝管理者がほかの人の見え方を確かめるときだけ（本人は空）
   function view(el, who = "") {
     if (!el) return;
-    const S = { q: "", stg: "", sort: "", offset: 0, seq: 0 };
+    const S = { q: "", stg: "", sort: "", src: "", offset: 0, seq: 0 };
     el.innerHTML = `<div class="ml-wrap">
       <div class="ml-head"><h2>${LIST_ICO}${who ? "見え方" : "自分のリスト"}</h2><span class="ml-num" data-num></span>
         <div class="ml-tools"><label class="ml-find">${FIND_ICO}<input type="search" data-q placeholder="会社名・名前・電話番号で探す" autocomplete="off"></label>
+          <select class="ml-sort" data-src title="リードソースで絞る"><option value="">リードソース：すべて</option></select>
           <select class="ml-sort" data-sort title="並べる順"><option value="">いつもの順</option><option value="apo">アポ確率の高い順</option></select></div>
         <div class="ml-chips" style="flex-basis:100%">${STGS.map(([k, l, t]) => `<button type="button" class="ml-chip${k ? "" : " on"}" data-stg="${k}" title="${esc(t)}">${l}</button>`).join("")}</div></div>
       <div data-arules></div>
@@ -60,7 +62,7 @@
     if (window.mcFlow && window.mcFlow.rules) window.mcFlow.rules(el.querySelector("[data-arules]"));
     const load = async () => {
       const my = ++S.seq;
-      const qs = new URLSearchParams({ offset: S.offset, limit: PAGE }); if (S.q) qs.set("q", S.q); if (S.stg) qs.set("stg", S.stg); if (S.sort) qs.set("sort", S.sort); if (who) qs.set("who", who);
+      const qs = new URLSearchParams({ offset: S.offset, limit: PAGE }); if (S.q) qs.set("q", S.q); if (S.stg) qs.set("stg", S.stg); if (S.sort) qs.set("sort", S.sort); if (S.src) qs.set("src", S.src); if (who) qs.set("who", who);
       body.style.opacity = ".55";
       try {
         const j = await api("/api/mccall/my-list?" + qs);
@@ -69,11 +71,19 @@
         num.innerHTML = j.owner ? `所有者 ${esc(j.owner)}・<b>${Number(j.total || 0).toLocaleString()}</b>件` : "";
         if (!j.owner) { body.innerHTML = `<div class="ml-empty">${esc(j.why || "見られる会社がありません")}</div>`; pager.innerHTML = ""; return; }
         if (!j.rows.length) { body.innerHTML = `<div class="ml-empty">${S.q ? "探した言葉に当たる会社がありません。" : "この絞り込みに入る会社はありません。"}</div>`; pager.innerHTML = ""; return; }
-        body.innerHTML = `<table class="ml-tbl"><thead><tr><th>会社名</th><th>電話番号</th><th>担当者名</th><th>ステージ</th><th>架電結果</th><th>次回アクション</th><th>最終活動日</th><th>最終活動コメント</th><th>リードソース</th></tr></thead><tbody>${j.rows.map((r) => `<tr>
-          <td class="co">${esc(r.company || "（会社名なし）")}</td><td class="nw">${esc(r.tel)}</td><td class="nw">${esc(r.person)}</td>
-          <td class="nw">${r.stage ? `<span class="ml-tag">${esc(r.stage)}</span>` : ""}</td><td class="nw">${esc(r.result)}</td>
-          <td class="nw">${r.next ? `<span class="ml-tag nx">${esc(fmt(r.next))}</span>` : ""}</td><td class="nw">${esc(fmt(r.lastAt))}</td>
-          <td class="memo">${esc(r.lastNote)}</td><td class="nw">${esc(r.src)}</td></tr>`).join("")}</tbody></table>`;
+        // SF から取り込んだ会社は BALES の活動の項目が空なので、サーバーが MOCHICALL の記録（結果・かけた日・メモ・次にかける日）と SF の状況で埋めて返す（2026-12-18）。
+        //   それでも無いところは「-」を出す（空欄だと、読み込めていないのか、まだ何も無いのかが分からないため）
+        const dash = '<span class="ml-none">-</span>';
+        const v = (s) => (s ? esc(s) : dash);
+        body.innerHTML = `<table class="ml-tbl"><thead><tr><th>会社名</th><th>電話番号</th><th>担当者</th><th>メール</th><th>状況</th><th>架電結果</th><th>次にかける日</th><th>最終架電日</th><th>メモ</th><th>リードソース</th><th>アポ確率</th></tr></thead><tbody>${j.rows.map((r) => `<tr>
+          <td class="co">${esc(r.company || "（会社名なし）")}</td><td class="nw">${v(r.tel)}</td>
+          <td class="nw">${r.person ? esc(r.person) : dash}${r.pos ? `<br><small class="ml-sub">${esc(r.pos)}</small>` : ""}</td>
+          <td class="nw">${r.email ? `<a href="mailto:${esc(r.email)}">${esc(r.email)}</a>` : dash}</td>
+          <td class="nw">${r.stage || r.sfStatus ? `<span class="ml-tag" title="${r.stage ? "BALES のステージ" : "SF のリードの状況"}">${esc(r.stage || r.sfStatus)}</span>` : dash}</td>
+          <td class="nw">${r.result ? esc(r.result) : r.tries === 0 || r.tries == null ? '<span class="ml-none">未架電</span>' : dash}${r.tries ? `<br><small class="ml-sub">${Number(r.tries)}回</small>` : ""}</td>
+          <td class="nw">${r.next ? `<span class="ml-tag nx">${esc(fmt(r.next))}</span>` : dash}</td><td class="nw">${r.lastAt ? esc(fmt(r.lastAt)) : dash}</td>
+          <td class="memo">${v(r.lastNote)}</td><td class="nw">${v(r.src)}</td>
+          <td class="nw">${r.apo == null ? dash : `${(Number(r.apo) * 100).toFixed(1)}%`}</td></tr>`).join("")}</tbody></table>`;
         const from = S.offset + 1, to = S.offset + j.rows.length;
         pager.innerHTML = `<span>${from.toLocaleString()}〜${to.toLocaleString()}件目 / ${Number(j.total).toLocaleString()}件</span>
           <button type="button" class="mt-btn ghost" data-pg="-1" ${S.offset ? "" : "disabled"}>前へ</button><button type="button" class="mt-btn ghost" data-pg="1" ${to < j.total ? "" : "disabled"}>次へ</button>`;
@@ -85,6 +95,11 @@
     let tm = null; const qi = el.querySelector("[data-q]");
     qi.addEventListener("input", () => { clearTimeout(tm); tm = setTimeout(() => { S.q = qi.value.trim(); S.offset = 0; load(); }, 400); });
     el.querySelector("[data-sort]").addEventListener("change", (e) => { S.sort = e.target.value; S.offset = 0; load(); });
+    el.querySelector("[data-src]").addEventListener("change", (e) => { S.src = e.target.value; S.offset = 0; load(); });
+    // 絞り込みの選択肢は開いたときに1回だけ読む（読めなくても表は出す。選択欄が「すべて」だけになる）
+    api("/api/mccall/my-list/opts" + (who ? "?who=" + encodeURIComponent(who) : "")).then((o) => {
+      el.querySelector("[data-src]").insertAdjacentHTML("beforeend", (o.srcs || []).map((x) => `<option value="${esc(x.v)}">${esc(x.v === "-" ? "リードソースなし" : x.v)}（${Number(x.n).toLocaleString()}）</option>`).join(""));
+    }).catch(() => {});
     el.querySelectorAll("[data-stg]").forEach((b) => b.addEventListener("click", () => {
       S.stg = b.dataset.stg; S.offset = 0; el.querySelectorAll("[data-stg]").forEach((x) => x.classList.toggle("on", x === b)); load(); }));
     pager.addEventListener("click", (e) => { const b = e.target.closest("[data-pg]"); if (!b || b.disabled) return; S.offset = Math.max(0, S.offset + Number(b.dataset.pg) * PAGE); load(); el.scrollIntoView({ block: "start" }); });
