@@ -269,7 +269,8 @@ export async function buildEntities(rows, opt = {}) {
       if (sfHit.length === 1) { owner = sfHit[0]; how = "sf"; }
     }
     // グループの代表番号：候補のどれかが、ほかの全部の親会社・持株会社に見える（社名の規則）
-    if (owner < 0 && !why && ok.length >= 2 && ok.length <= 20) {
+    //   持ち主が SF や人の決めで先に決まっていても、会社どうしの関係は調べて残す（飛ばすと、電話で分かる親子・グループが抜ける。2026-12-25）
+    if (how !== "own" && !why && ok.length >= 2 && ok.length <= 20) {
       const tops = new Map();
       for (let a = 0; a < ok.length; a++) for (let b = a + 1; b < ok.length; b++) {
         const ed = edTop.has(`${ok[a]}|${ok[b]}`) ? "a" : edTop.has(`${ok[b]}|${ok[a]}`) ? "b" : "";   // 有価証券報告書で親子と分かっている組は、社名の形より先に見る
@@ -278,7 +279,7 @@ export async function buildEntities(rows, opt = {}) {
         if (r.kind === "parent" || r.kind === "branch") { const top = r.top === "a" ? ok[a] : ok[b], sub = top === ok[a] ? ok[b] : ok[a]; push(tops, top, sub); relPairs.push({ p: top, c: sub, kind: r.kind === "branch" ? "group" : HD_RE.test(corps[top].core) ? "holding" : "parent", via: "phone", hint: tel }); }
         else if (r.kind === "group" || r.kind === "branch_sib") relPairs.push({ p: Math.min(ok[a], ok[b]), c: Math.max(ok[a], ok[b]), kind: "group", via: "phone", hint: tel });
       }
-      for (const [t, subs] of tops) if (new Set(subs).size === ok.length - 1) { owner = t; how = "group"; break; }
+      if (owner < 0) for (const [t, subs] of tops) if (new Set(subs).size === ok.length - 1) { owner = t; how = "group"; break; }
     }
     if (owner < 0 && !why && ok.length < MANY) {
       // 市外局番と所在地（固定電話だけ）：所在地が番号の県に合う法人が1つだけで、ほかは所在地が分かって合わない（か、合う方は法人番号の住所）

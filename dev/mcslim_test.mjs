@@ -48,6 +48,13 @@ await t("SF の取引先：2000件ずつ読み、要る番号だけを持つ・�
   const r = await S.sfAcctPhones("a", (p) => /3201-000[12]$/.test(p), { query }); assert.equal(r.calls, 3); assert.equal(r.read, 4500); assert.deepEqual(r.recs.map((x) => x.company), ["会社1", "会社2"]);
   await assert.rejects(() => S.sfAcctPhones("a", () => true, { query, maxCalls: 2 }), /上限/); await assert.rejects(() => S.sfAcctPhones("", () => true, { query }), /いません/);
 });
+await t("電話で分かる親子：持ち主が SF や人の決めで決まっても、会社どうしの関係は残る", async () => {
+  const rows = [["青空商事株式会社", 1], ["青空商事東北株式会社", 2]].map(([co, at], i) => ({ id: String(i + 1), co, tel: "03-3201-5555", url: "", addr: "", neg: false, at }));
+  const go = async (o) => { const b = await E.buildEntities(rows, { houjin: [], ...o }); return [b.phones[0].how, 0, b.rels.map((r) => [r.src, r.kind, rows[b.corps[r.p].rep].co, rows[b.corps[r.c].rep].co])]; };
+  const base = await go({}); assert.equal(base[0], "group"); assert.equal(base[2].length, 1); assert.equal(base[2][0][0], "phone");
+  const sf = await go({ sfRecs: [{ company: "青空商事東北株式会社", phones: ["0332015555"] }] }); assert.equal(sf[0], "sf"); assert.deepEqual(sf[2], base[2], "SF で決まっても関係は同じ");
+  const pk = await go({ picks: [{ tel: "0332015555", i: 1, no: "", core: "" }] }); assert.equal(pk[0], "person"); assert.deepEqual(pk[2], base[2], "人が決めても関係は同じ");
+});
 await t("関係会社の表：見出しで種類を分け、注記・結合したセル・「その他〇社」・続きの部分を読み分ける", () => {
   const html = `<ix:nonNumeric continuedAt="c1" name="jpcrp_cor:OverviewOfAffiliatedEntitiesTextBlock"><h3>４【関係会社の状況】</h3><p>(1) 親会社</p>
    <table><tr><th>名称</th><th>住所</th><th>資本金</th></tr><tr><td>大親株式会社（注）２</td><td>東京都<br/>千代田区</td><td>100</td></tr></table><p>(2) 連結子会社</p>
