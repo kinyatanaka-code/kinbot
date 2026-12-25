@@ -2273,14 +2273,15 @@
   //   足りない人を上に赤で出して、その場で入れられるようにする（入れる先は本人の「自分の署名・名乗り」と同じ）
   function peopleHtml(people) {
     if (!people || !people.length) return "";
-    return `<div class="mcc-field">メンバーの名乗り（案内メールの名乗り・担当の紹介・署名に入ります）<p class="mcc-note" style="margin:2px 0 6px">足りない人がいると、その人が取った・担当するアポの案内メールは送られません。姓は名前の頭の部分（例：森康晴 → 森）、ローマ字は「名　姓」（例：Yasuharu Mori）です。</p>
+    return `<div class="mcc-field">メンバーの名乗り（案内メールの名乗り・担当の紹介・署名に入ります）<p class="mcc-note" style="margin:2px 0 6px">足りない人がいると、その人が取った・担当するアポの案内メールは送られません。姓は名前の頭の部分（例：森康晴 → 森）です。ローマ字は空ならメールアドレス（名.姓）から、携帯は Zoom で架けている番号を使います。どちらも、入れればそちら（携帯は Zoom の番号が無いときだけ）を使います。</p>
       <div style="display:grid;gap:8px">${people.map((p) => `<div style="display:grid;gap:4px;border:1px solid ${p.miss.length ? "#F0C9BC" : "var(--c-line,#d0ddd8)"};border-radius:8px;padding:6px 8px">
         <div style="font-weight:700;${p.miss.length ? "color:#B4441F" : ""}">${esc(p.name)}${p.fs ? "（FS）" : ""}${p.miss.length ? `<small style="font-weight:400">　足りない：${esc(p.miss.map((x) => x.replace(/^.*さんの/, "")).join("・"))}</small>` : ""}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           <input class="mcc-sel" data-mpsei="${esc(p.email)}" value="${esc(p.sei)}" placeholder="姓" autocomplete="off" style="width:6em" />
-          <input class="mcc-sel" data-mpro="${esc(p.email)}" value="${esc(p.romaji)}" placeholder="ローマ字（名 姓）" autocomplete="off" style="flex:1;min-width:150px;max-width:none" />
-          <input class="mcc-sel" data-mpmb="${esc(p.email)}" value="${esc(p.mobile)}" placeholder="携帯 080-…" inputmode="tel" autocomplete="off" style="width:10em" />
-          <button type="button" class="mca-sfb" data-mpsave="${esc(p.email)}">入れる</button></div></div>`).join("")}</div></div>`;
+          <input class="mcc-sel" data-mpro="${esc(p.email)}" value="${esc(p.romaji)}" placeholder="${esc(p.romajiAuto ? `自動：${p.romajiAuto}` : "ローマ字（名 姓）")}" autocomplete="off" style="flex:1;min-width:150px;max-width:none" />
+          <input class="mcc-sel" data-mpmb="${esc(p.email)}" value="${esc(p.mobile)}" placeholder="${esc(p.zoomTel ? `Zoom：${p.zoomTel}` : "携帯 080-…")}" inputmode="tel" autocomplete="off" style="width:11em" />
+          <button type="button" class="mca-sfb" data-mpsave="${esc(p.email)}">入れる</button></div>
+        <small class="mcc-note">署名に入る携帯：${esc(p.zoomTel ? `${p.zoomTel}（Zoom で架けている番号）` : p.mobile ? `${p.mobile}（入れた番号）` : "なし")}</small></div>`).join("")}</div></div>`;
   }
   async function apoMailDialog(fsEmail = "") {
     let c; try { c = await api(`/api/mccall/apo-mail-settings${fsEmail ? `?fs=${encodeURIComponent(fsEmail)}` : ""}`); } catch (e) { toast(e.message); return; }
