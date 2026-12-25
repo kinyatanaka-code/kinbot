@@ -634,6 +634,13 @@
   .bk-prev{margin-top:2px;} .bk-pv{background:var(--c-bg);border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:4px;} .bk-pv pre{white-space:pre-wrap;font:inherit;font-size:13px;line-height:1.7;margin:0;color:var(--c-ink);}
   .bk-err{margin:0;font-size:12.5px;color:var(--c-danger);font-weight:700;} .bk-warn{margin:0;font-size:12.5px;color:var(--c-warn);} .bk-ok{margin:0;font-size:12.5px;color:#0d5b47;}
   .bk-empty{background:#fff;border:1px dashed #BFD9DC;border-radius:14px;padding:28px;text-align:center;color:var(--c-muted);font-size:13px;}
+  .bk-rd details{border:1px solid var(--c-line);border-radius:12px;padding:6px 12px;background:#fff;} .bk-rd details.ng{border-color:#F1D3B5;background:var(--c-warn-soft);} .bk-rd details.warn{border-color:#F1E3B5;background:#FFFBEF;}
+  .bk-rd summary{cursor:pointer;display:flex;align-items:center;gap:8px;min-height:32px;font-size:13px;color:var(--c-ink);} .bk-rd ul{list-style:none;margin:4px 0 6px;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:4px 16px;}
+  .bk-rd li{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;line-height:1.6;} .bk-rd li svg{flex:none;margin-top:1px;} .bk-rd li small{display:block;color:var(--c-muted);font-size:12px;} .bk-rd li.ng small{color:var(--c-warn);}
+  .bk-src{display:inline-block;font-size:11px;font-weight:800;border-radius:99px;padding:0 8px;margin-right:6px;line-height:18px;} .bk-src.sf{background:#E4F1FB;color:#1B5E8E;} .bk-src.kb{background:var(--c-bg);color:var(--c-muted);} .bk-src.ng{background:#FDEDE4;color:#A2480C;}
+  .bk-alt{font-size:12px;color:var(--c-muted);margin-top:2px;} .bk-mini{font:inherit;font-size:11.5px;font-weight:800;color:var(--c-deep);background:#fff;border:1px solid #BFD9DC;border-radius:99px;padding:0 10px;min-height:22px;cursor:pointer;} .bk-mini:hover{background:var(--c-soft);}
+  .bk-rp{display:inline-block;font-size:11px;font-weight:800;border-radius:99px;padding:0 8px;line-height:18px;margin-left:4px;} .bk-rp.reply{background:#E3F4EC;color:#0d5b47;} .bk-rp.optout{background:#FDEDE4;color:#A2480C;} .bk-rp.bounce{background:#F1EEF8;color:#5B4A8A;} .bk-chip.rp{background:var(--c-soft);color:var(--c-deep);}
+  .bk-hold{border:1px solid #F1D3B5;background:var(--c-warn-soft);border-radius:12px;padding:8px 12px;display:flex;flex-direction:column;gap:6px;} .bk-hr{display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;} .bk-hr>div{flex:1 1 320px;min-width:0;} .bk-ex{font-size:12.5px;color:var(--c-ink);line-height:1.6;}
   @media (prefers-reduced-motion:reduce){.bk-btn{transition:none;}}
   /* AI利用状況（public/mcaiuse.js・2026-12-22 福井さん）：リスト分析・コール分析の部品（la-*・cs-*）に足す */
   .ai{display:flex;flex-direction:column;gap:10px;} .ai-box{background:#fff;border:1px solid #DDEFF2;border-radius:12px;padding:10px 14px;}
@@ -828,7 +835,7 @@
   <script src="/kbchat.js?v=20261119f" defer></script>
   <!-- 開発期間だけの「困った」ボタン（押すと MOCHICALL のエラーの記録を開発メモへ送る）。最初のエラーから拾うため mccall.js より前に読む。開発期間が終わったらこの1行を消す（2026-11-25 福井さん） -->
   <script src="/mcaiuse.js?v=20261222aiuse"></script>
-  <script src="/mcbulk.js?v=20261224bulk2"></script>
+  <script src="/mcbulk.js?v=20261226reply"></script>
   <script src="/mcintern.js?v=20261225intern"></script>
   <script src="/mchelp.js?v=20261126help"></script>
   <!-- ボタン・タブの使われ方を数える（使われない機能を消すかどうかオーナーが決める材料。何も消さない）。数え終わったらこの1行を消す（2026-11-27 福井さん） -->

@@ -14,6 +14,9 @@
     mail: '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="3.5" y="5.5" width="17" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="m5 8 7 5 7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     form: '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="4.5" y="3.5" width="15" height="17" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 9h7M8.5 13h7M8.5 16.5h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   };
+  const OKI = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="#E3F4EC" stroke="#1d9e75" stroke-width="2"/><path d="m8 12.3 2.8 2.8L16.2 9.5" fill="none" stroke="#0d5b47" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const NGI = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="#FDEDE4" stroke="#C4572A" stroke-width="2"/><path d="M12 7.5v5.5M12 16.4v.2" fill="none" stroke="#A2480C" stroke-width="2.4" stroke-linecap="round"/></svg>';
+  const RP = { reply: "返信あり", optout: "配信停止の希望", bounce: "不達" };
   const S = {};   // kind ごとの状態
 
   function st(kind) { return (S[kind] ||= { kind, box: null, state: null, list: [], sel: null, det: null, tab: "to", sources: null, msg: "", busy: false, found: [], pick: [] }); }
@@ -83,9 +86,12 @@
   function table(s, items) {
     if (!items.length) return "";
     return `<div class="bk-wrap"><table class="bk-tbl"><thead><tr><th>会社</th><th>${s.kind === "mail" ? "宛先" : "フォーム"}</th><th>状態</th><th>理由・メモ</th></tr></thead><tbody>${items.map((i) => {
-      const where = s.kind === "mail" ? esc(i.to_addr || "") : (i.form_url ? `<a href="${esc(i.form_url)}" target="_blank" rel="noopener">${esc(i.form_url.replace(/^https?:\/\//, "").slice(0, 40))}</a>` : "");
+      const alt = s.kind === "mail" && i.alt_addr ? `<div class="bk-alt"><span class="bk-src ${i.alt_src === "sf" ? "sf" : "kb"}">${i.alt_src === "sf" ? "SF" : "kinbot"}</span>${esc(i.alt_addr)}${i.status === "queued" && s.det.item.status === "draft" && s.state.admin ? ` <button type="button" class="bk-mini" data-bk="swap" data-i="${i.id}">こちらにする</button>` : ""}</div>` : "";
+      const src = s.kind === "mail" && i.to_addr && i.pick_src ? `<span class="bk-src ${i.pick_src === "sf" ? "sf" : "kb"}" title="${i.pick_src === "sf" ? "SF のアドレスを使います" + (i.alt_addr ? "（SF の更新日が新しいため）" : "") : "kinbot のアドレスを使います"}">${i.pick_src === "sf" ? "SF" : "kinbot"}</span>` : "";
+      const sfx = s.kind === "mail" && i.sf_checked === false ? '<div class="bk-alt"><span class="bk-src ng">SF 未確認</span>SF を読めなかったので、配信を断る印を確かめられていません</div>' : "";
+      const where = s.kind === "mail" ? `${src}${esc(i.to_addr || "")}${alt}${sfx}` : (i.form_url ? `<a href="${esc(i.form_url)}" target="_blank" rel="noopener">${esc(i.form_url.replace(/^https?:\/\//, "").slice(0, 40))}</a>` : "");
       const pr = i.probe ? (i.probe.status === "found" ? "フォーム確認済み" : i.probe.note || "") : (s.kind === "form" && i.status === "queued" ? "未確認" : "");
-      return `<tr class="${i.status}"><td>${esc(i.company || "")}</td><td>${where}</td><td><span class="bk-st ${i.status}">${IT[i.status] || i.status}</span></td><td>${esc(i.why || pr)}</td></tr>`;
+      return `<tr class="${i.status}"><td>${esc(i.company || "")}</td><td>${where}</td><td><span class="bk-st ${i.status}">${IT[i.status] || i.status}</span>${i.reply ? ` <span class="bk-rp ${i.reply}">${RP[i.reply] || i.reply}</span>` : ""}</td><td>${esc(i.why || pr)}</td></tr>`;
     }).join("")}</tbody></table></div>`;
   }
 
@@ -115,7 +121,7 @@
     const optBox = mail ? `<details class="bk-id"><summary>配信停止した宛先（${t.optouts}件・二度と送りません）</summary>
         <p class="bk-sub">受け取った人が本文のリンクで止めると、自動でここに入ります。返信で「配信停止」と来たら、下で登録します。</p>
         <div class="bk-row"><label>アドレス<input data-bk="oaddr" placeholder="name@example.co.jp"></label><label>返信の文（任意）<input data-bk="otext" placeholder="貼ると、停止の依頼か判定します"></label><button type="button" class="bk-btn" data-bk="addopt">配信停止に登録</button></div></details>` : "";
-    return `${idForm}${optBox}
+    return `${mail ? '<div id="bkReady" class="bk-rd" role="status">送る前の準備を確かめています…</div>' : ""}${idForm}${optBox}
       <div class="bk-col">
         ${mail ? `<div class="bk-row"><label>試し送信の宛先（社内のアドレスだけ）<input data-bk="testto" placeholder="自分のメール"></label><button type="button" class="bk-btn" data-bk="test">自分に試し送信</button></div>` : ""}
         <p class="bk-sub">送る予定：<b>${n}</b>${mail ? "通" : "件"}　／　間隔 ${t.gapSec}秒　／　1日の上限 ${t.cap}${mail ? "通" : "件"}${s.kind === "form" ? "　／　本物の送信は夜（21:00〜翌7:00）だけ動きます" : ""}</p>
@@ -126,11 +132,27 @@
 
   function paneRes(s, c) {
     const k = s.det.counts || {};
+    const rc = s.det.replyCounts || {}; const holds = s.det.holds || []; const mail = s.kind === "mail";
+    const reps = mail && c.status !== "draft" ? `<div class="bk-chips"><span class="bk-chip rp">返信あり ${(rc.reply || 0)}</span><span class="bk-chip rp">配信停止の希望 ${rc.optout || 0}</span><span class="bk-chip rp">不達 ${rc.bounce || 0}</span><span class="bk-chip">自動応答 ${rc.auto || 0}（返信には数えません）</span></div>
+      <div class="bk-row">${s.state.admin ? '<button type="button" class="bk-btn" data-bk="scanrep">返信を確かめる</button>' : ""}<span class="bk-sub">送ったメールのスレッドと、その不達の知らせだけを読みます（ほかのメールは読みません）。${s.state.replyAuto ? "15分ごとにも自動で読みます。" : "自動では読まず、このボタンで1回読みます。"}配信停止の希望は台帳に入り、届かなかった宛先には次から送りません。</span></div>` : "";
+    const hold = holds.length ? `<div class="bk-hold"><b>配信停止かどうか迷う返信（${holds.length}件）</b><span class="bk-sub">確かめるまで、この宛先は次の送信から外れています。</span>${holds.map((h) => `<div class="bk-hr"><div><b>${esc(h.company || "")}</b> <small>${esc(h.addr)}</small><div class="bk-ex">${esc(h.excerpt || h.evidence || "")}</div></div>${s.state.admin ? `<button type="button" class="bk-btn" data-bk="rv" data-id="${h.id}" data-as="optout">配信停止にする</button><button type="button" class="bk-btn" data-bk="rv" data-id="${h.id}" data-as="ok">続けてよい</button>` : ""}</div>`).join("")}</div>` : "";
     return `<div class="bk-chips">${counts(s.det)}</div>
+      ${s.det.note && (c.status === "scheduled" || c.status === "running") ? `<div class="bk-note warn" role="status"><b>いま止まっています。</b>${esc(s.det.note)}</div>` : ""}
+      ${reps}${hold}
       ${c.status === "draft" ? '<p class="bk-sub">まだ予約していません。</p>' : ""}
       ${(k.dry || 0) > 0 ? '<p class="bk-note warn">「送ったことにした」は、送信のスイッチが OFF のため実際には送っていない記録です。</p>' : ""}
       <p class="bk-sub">${c.startedAt ? `開始 ${hm(c.startedAt)}` : ""} ${c.finishedAt ? `／ 終了 ${hm(c.finishedAt)}` : ""}　送った会社は、架電画面の履歴にも出ます。</p>
       ${table(s, s.det.items.filter((i) => i.status !== "queued" || c.status !== "draft"))}`;
+  }
+
+  // 送る前の準備：そろっているか・足りないときの直し方（値は出さない）。足りないときだけ開く
+  async function loadReady(s) {
+    const el = s.box && s.box.querySelector("#bkReady"); if (!el) return;
+    try {
+      const r = await api(`/api/mccall/bulk/campaigns/${s.sel}/ready`); const bad = r.items.filter((i) => !i.ok);
+      const head = bad.length ? `送る前の準備：あと ${bad.length} 項目${r.blocking ? "（足りないうちは実際には送りません）" : ""}` : `送る前の準備：そろっています（${r.items.length}項目）`;
+      el.innerHTML = `<details ${bad.length ? "open" : ""} class="${bad.length ? (r.blocking ? "ng" : "warn") : "ok"}"><summary>${bad.length ? NGI : OKI}<b>${head}</b></summary><ul>${r.items.map((i) => `<li class="${i.level}">${i.ok ? OKI : NGI}<span><b>${esc(i.label)}</b>${i.ok ? "" : `<small>${esc(i.fix)}</small>`}</span></li>`).join("")}</ul></details>`;
+    } catch (e) { el.textContent = `準備の状態を読めませんでした：${e.message}`; }
   }
 
   function wire(s) {
@@ -150,7 +172,7 @@
       if (s.tab !== "to" && s.sel) s.det = await api(`/api/mccall/bulk/campaigns/${s.sel}`).catch(() => s.det); draw(s);
     }));
     if (s.tab === "to" && !s.sources) api("/api/mccall/bulk/sources").then((x) => { s.sources = x; draw(s); }).catch(() => {});
-    const setTargets = (source) => run(async () => { const r = await api(`/api/mccall/bulk/campaigns/${cid()}/targets`, { body: { source } }); await reload(`${r.label}：送る ${r.queued} 社・外した ${r.skipped} 社${Object.keys(r.why).length ? `（${Object.entries(r.why).map(([k, v]) => `${k} ${v}`).join("・")}）` : ""}`); });
+    const setTargets = (source) => run(async () => { const r = await api(`/api/mccall/bulk/campaigns/${cid()}/targets`, { body: { source } }); await reload(`${r.label}：送る ${r.queued} 社・外した ${r.skipped} 社${Object.keys(r.why).length ? `（${Object.entries(r.why).map(([k, v]) => `${k} ${v}`).join("・")}）` : ""}${r.sf && s.kind === "mail" ? `。SF を確かめました（呼び出し ${r.sf.calls} 回）：SF と違うアドレス ${r.sf.differs} 社・SF で配信を断っている ${r.sf.optedOut} 社${r.sf.failed ? `・読めなかった ${r.sf.failed} 社` : ""}` : ""}`); });
     $("usegroup")?.addEventListener("click", () => { const v = +box.querySelector('[data-bk="srcg"]').value; if (!v) return say("グループを選んでください"); setTargets({ type: "group", id: v }); });
     $("uselist")?.addEventListener("click", () => { const v = +box.querySelector('[data-bk="srcl"]').value; if (!v) return say("リストを選んでください"); setTargets({ type: "list", id: v }); });
     $("useleads")?.addEventListener("click", () => setTargets({ type: "leads", ids: s.pick }));
@@ -170,6 +192,16 @@
       try { await api("/api/mccall/bulk/optouts", { body: b }); await reload("配信停止に登録しました"); }
       catch (e) { if (e.j && e.j.needForce && confirm(`${e.message}\nそれでも登録しますか？`)) { await api("/api/mccall/bulk/optouts", { body: { ...b, force: true } }); await reload("配信停止に登録しました"); } else throw e; }
     }));
+    box.querySelectorAll('[data-bk="swap"]').forEach((b) => b.addEventListener("click", () => run(async () => { const r = await api(`/api/mccall/bulk/campaigns/${cid()}/items/${b.dataset.i}/swap`, { body: {} }); await reload(`宛先を ${r.to} に替えました`); })));
+    $("scanrep")?.addEventListener("click", () => run(async () => {
+      say("返信を確かめています…"); const r = await api(`/api/mccall/bulk/campaigns/${cid()}/replies/run`, { body: {} });
+      const f = r.found || {}; await reload(r.errs && r.errs.length ? `読めませんでした：${r.errs.map((e) => e.why).join("／")}` : `確かめました：返信 ${f.reply || 0}・配信停止の希望 ${f.optout || 0}・不達 ${f.bounce || 0}・自動応答 ${f.auto || 0}（見た送信 ${r.items}件）`);
+    }));
+    box.querySelectorAll('[data-bk="rv"]').forEach((b) => b.addEventListener("click", () => run(async () => {
+      if (b.dataset.as === "optout" && !confirm("この宛先を配信停止の台帳に入れます。二度と送らなくなります（台帳からは消せません）。よろしいですか？")) return;
+      await api(`/api/mccall/bulk/replies/${b.dataset.id}/review`, { body: { as: b.dataset.as } }); await reload(b.dataset.as === "optout" ? "配信停止に登録しました" : "続けて送ってよいことにしました");
+    })));
+    if (s.tab === "go" && s.kind === "mail" && s.sel) loadReady(s);
     const sched = (body) => run(async () => { const r = await api(`/api/mccall/bulk/campaigns/${cid()}/schedule`, { body }); s.tab = "res"; await reload(r.real ? `予約しました（${r.queued}件）` : `予約しました（${r.queued}件）。送信のスイッチが OFF なので、実際には送らず「送ったことにする」記録だけ残します`); });
     $("sched")?.addEventListener("click", () => { const v = $("at").value; if (!v) return say("送る日時を入れてください"); sched({ at: new Date(v).toISOString() }); });
     $("now")?.addEventListener("click", () => { if (!confirm(s.state.sendOn ? "いますぐ送ります。よろしいですか？（送った分は取り消せません）" : "いますぐ「送ったことにする」記録を残します。実際には送りません。よろしいですか？")) return; sched({ now: true }); });

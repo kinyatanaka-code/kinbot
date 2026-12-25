@@ -20,7 +20,7 @@ const P = () => dbPool();
 const SCAN_MS = 3 * 60e3;   // 同じ人の Gmail を見に行く間隔（何人が何度タブを開いても、これより多くは見に行かない）
 // 案内メールの件名（server/mcapomail.js の APO_MAIL_SUBJECT「【ご案内】お打ち合わせ日程について（…）」）。先方が別のアドレスから返信したときも拾えるように
 const SUBJECT_WORD = "お打ち合わせ日程について";
-const BOT_RE = /mailer-daemon|postmaster|no-?reply|donotreply/i;
+export const BOT_RE = /mailer-daemon|postmaster|no-?reply|donotreply/i;
 
 export async function ensureMcApoReply(q) {
   await q(`CREATE TABLE IF NOT EXISTS mc_apo_replies (
@@ -104,7 +104,7 @@ export function findDates(text, { base = Date.now(), apoAt = null } = {}) {
 // 返信の種類（札に出す見立て。決めるのは人）
 //   change＝日程変更（新しい日時がある、または日程を変えたいと書いてある）／resched＝リスケ（延期・見送り・改めて連絡など、日時が無い）
 //   auto＝自動返信（不在のお知らせなど）／other＝それ以外（承知しました・質問など）
-const RE_AUTO = /自動(応答|返信|送信)|不在(にしております|のため|期間|の(ご)?連絡)|out of (the )?office|auto(matic)?[- ]?reply/i;
+export const RE_AUTO = /自動(応答|返信|送信)|不在(にしております|のため|期間|の(ご)?連絡)|out of (the )?office|auto(matic)?[- ]?reply/i;
 const RE_RESCHED = /リスケ|延期|日程(を|の)?(再調整|調整し直|改め|白紙)|改めて(ご連絡|調整|日程|ご相談|お願い)|別(の)?日|後日(改めて|ご連絡)|落ち着(い|き)|白紙|一旦|いったん|見送|キャンセル|取りやめ|取り止め|中止|都合(が|により|で|上)?(悪|つかな|合わな|つきません)|伺えな|参加(でき|が難し)|出席(でき|が難し)|難しくな|対応(でき|が難し)/;
 const RE_CHANGE = /(日程|日時|時間|お時間|時刻|開始|お打ち合わせ)(の|を)?(変更|調整|ずら)|変更(させて|して|いただ|をお願い|願え|可能|でき)|ずらし|(こちら|以下|下記)の(日程|日時|候補)|候補(日|を|の)|ご都合(は|が|いかが|よろしい)|いかがでしょうか|可能でしょうか/;
 export function classifyReply({ subject = "", text = "", at = Date.now(), apoAt = null } = {}) {

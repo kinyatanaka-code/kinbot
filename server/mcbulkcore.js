@@ -110,7 +110,7 @@ export function unsubHeaders(opt = {}) {
 
 // 返信の文が「配信停止の依頼」か。取りこぼし（法令違反）より取りすぎ（台帳から戻せる）のほうが軽いので、迷ったら止める側。
 //   引用された自社の表示・相手の署名のメルマガ解除リンクは、本人の言葉ではないので数えない
-const NEGATION = /(配信停止|購読停止)(の|を)?(解除|取り?消|撤回)|配信(の|を)?再開|(停止|止め)(し)?ないで|(配信|購読)停止(の(お)?手続き)?(は|も)(不要|しなくて|いりません)|re-?subscribe/i;
+export const NEGATION = /(配信停止|購読停止)(の|を)?(解除|取り?消|撤回)|配信(の|を)?再開|(停止|止め)(し)?ないで|(配信|購読)停止(の(お)?手続き)?(は|も)(不要|しなくて|いりません)|re-?subscribe/i;
 const OPT_PATTERNS = [
   /配信(を)?(停止|不要|解除|中止|拒否|お断り)|配信(を)?(止め|とめ)|購読(を)?(停止|解除)|受信(を)?拒否/,
   /(今後|以後|以降|二度と|一切|これ以上)[^。\n]{0,12}(ご?案内|ご?連絡|メール|メルマガ|配信|送付|送信)[^。\n]{0,8}(不要|結構(です|でございます)|お断り|ご?遠慮|お?控え|送らないで|送付しないで|送信しないで|しないで|いりません|必要ありません|停止|止めて|やめて)/,
@@ -264,6 +264,11 @@ export function decideTarget(kind, f) {
     if (!isAddr(f.addr)) return { ok: false, code: "badaddr", why: "メールアドレスの形式が正しくありません" };
     if (isOwnAddr(f.addr)) return { ok: false, code: "own", why: "社内のアドレスです" };
     if (f.optedOut) return { ok: false, code: "optout", why: "配信停止の申し出があるため、二度と送りません" };
+    // SF でメール配信を断っている印（HasOptedOutOfEmail）。SF は読むだけで、こちらの台帳には書かない
+    if (f.sfOptedOut) return { ok: false, code: "sfoptout", why: "SF でメール配信を断っている印があるため、送りません" };
+    // 先方の返信で「配信停止かもしれない」と読んだもの。人が確かめるまで次の送信から外す
+    if (f.held) return { ok: false, code: "hold", why: "返信に配信停止らしい言葉があり、確認待ちです（結果の画面で確かめてください）" };
+    if (f.bounced) return { ok: false, code: "bounced", why: "前に送ったとき届かなかった（不達）アドレスのため、送りません" };
   } else {
     if (!f.url) return { ok: false, code: "nourl", why: "会社のホームページが分かりません" };
     if (f.ban === "ban") return { ok: false, code: "salesban", why: "問い合わせ窓口に営業お断りの記載があります" };
@@ -282,4 +287,15 @@ export function sendGate({ kind, flag, used = 0, cap }) {
   if (!flag) return { send: false, dry: true, why: "送信フラグが OFF のため、実際には送っていません（送ったことにする記録だけ残します）" };
   if (used >= cap) return { send: false, dry: false, stop: true, why: `今日の上限（${cap}${kind === "mail" ? "通" : "件"}）に達したので、残りは明日にします` };
   return { send: true, dry: false, why: "" };
+}
+
+/* ====================== 送る前の準備（画面に出す・送るのを断る） ====================== */
+// 値は返さない（画面にもログにも出さない）。「設定してあるか」の真偽だけを見る。
+//   blockers：実際に送るとき（フラグ ON）に1つでもあれば断る。PUBLIC_URL と SESSION_SECRET のどちらが欠けても、配信停止リンクが作れない
+export function sendBlockers({ kind, publicUrl, secret }) {
+  const out = [];
+  if (kind !== "mail") return out;
+  if (!String(publicUrl || "").trim()) out.push({ key: "publicUrl", why: "配信停止のページの住所（PUBLIC_URL）が決まっていないので、実際には送れません" });
+  if (!String(secret || "").trim()) out.push({ key: "secret", why: "配信停止リンクの署名の鍵（SESSION_SECRET）が空なので、実際には送れません" });
+  return out;
 }

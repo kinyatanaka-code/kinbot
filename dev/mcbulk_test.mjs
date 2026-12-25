@@ -131,7 +131,7 @@ await pgm.initDb();
 const P = () => pgm.dbPool(); const q = (s, p) => P().query(s, p);
 await q(`CREATE TABLE mc_call_lists (id SERIAL PRIMARY KEY, name TEXT, closed BOOLEAN DEFAULT false)`);
 await q(`CREATE TABLE mc_cut_saved (id SERIAL PRIMARY KEY, name TEXT, filters JSONB, created_at TIMESTAMPTZ DEFAULT now())`);
-await q(`CREATE TABLE mc_call_leads (id SERIAL PRIMARY KEY, list_id INT, company TEXT, person TEXT, phone TEXT, sf_lead_id TEXT, src TEXT DEFAULT 'csv', src_key TEXT, data JSONB, hearing JSONB, info JSONB, last_outcome TEXT, last_at TIMESTAMPTZ, done BOOLEAN DEFAULT false)`);
+await q(`CREATE TABLE mc_call_leads (id SERIAL PRIMARY KEY, list_id INT, company TEXT, person TEXT, phone TEXT, sf_lead_id TEXT, src TEXT DEFAULT 'csv', src_key TEXT, data JSONB, hearing JSONB, info JSONB, last_outcome TEXT, last_at TIMESTAMPTZ, done BOOLEAN DEFAULT false, created_at TIMESTAMPTZ DEFAULT now())`);
 await q(`CREATE TABLE mc_call_logs (id SERIAL PRIMARY KEY, lead_id INT, outcome TEXT, undone BOOLEAN DEFAULT false, created_at TIMESTAMPTZ DEFAULT now())`);
 await q(`CREATE TABLE mc_form_sends (id SERIAL PRIMARY KEY, lead_id INT, sender TEXT, url TEXT, status TEXT, note TEXT, subject TEXT, body TEXT, sf_task_id TEXT, sf_err TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
 await B.ensureMcBulk(q);
@@ -151,7 +151,7 @@ const deps = { guard: (f) => f, adminOnly: (f) => f, isAdmin: () => true, me: ()
   publicUrl: () => process.env.PUBLIC_URL, secret: () => process.env.SESSION_SECRET, sendMail: async (o, m) => { sent.push({ owner: o, ...m }); return {}; },
   cutGroupOf: async () => null, cutsLeads: async () => [], formProfile: async () => ({ ready: true, P: {} }), formRun: async () => { throw new Error("フォームは試験では送らない"); }, timer: false };
 const mk = async (kind = "mail") => (await q(`INSERT INTO mc_bulk_campaigns (kind, name, subject, body, created_by, status, scheduled_at) VALUES ($1,'試験','{会社名}様のご案内','{会社名}\n{担当者}様\n新卒採用のご案内です。','boss@neo-career.co.jp','scheduled', now()) RETURNING *`, [kind])).rows[0];
-const rowsOf = async (...k) => (await q(`SELECT c.id, c.company, c.person, c.phone, c.sf_lead_id, c.src, c.src_key, c.data, c.hearing, c.info, c.list_id, c.last_outcome, c.last_at FROM mc_call_leads c WHERE c.id = ANY($1) ORDER BY c.id`, [k])).rows;
+const rowsOf = async (...k) => (await q(`SELECT c.id, c.company, c.person, c.phone, c.sf_lead_id, c.src, c.src_key, c.data, c.hearing, c.info, c.list_id, c.last_outcome, c.last_at, c.created_at FROM mc_call_leads c WHERE c.id = ANY($1) ORDER BY c.id`, [k])).rows;
 
 await t("B1 送り先：外れる理由が会社ごとに出る（アポ禁・3か月以内の断り・配信停止・同じ会社・アドレス無し・社内）", async () => {
   const ev = await B.evaluate("mail", await rowsOf(...Object.values(ids)), deps);

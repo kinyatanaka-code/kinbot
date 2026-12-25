@@ -24,7 +24,7 @@ import { setFairPeople, mcFairRepair1210, mcGrpPushMarks, mcGrpPushGroups } from
 import { setRosterAll } from "./mcfair.js";   // 名簿の全員（2026-12-14）   // 補充は名簿の人だけ（2026-12-10）
 import { rowOfLead, leadOfRow, listKeyOfLead, rowKeyOfLead } from "./mcrowlink.js";   // リードと行の結び方を1か所に寄せた式（前は SQL に直書き）
 import { dbPool, normCompanyKey, memberRolesFor, listUsers, approachBanHit, approachBanHitSync as banHitSyncRaw, approachBanHitLead as banHitLeadRaw, approachBanHitLeadSync as banHitLeadSyncRaw, loadApproachBans as loadBansRaw, addApproachBans, applyApproachBansToTargets, listMembers, memberProfiles, getSettings, saveSettings, mcBalesToday, mcBalesTodayTopUp, TODAY_N, TODAY_CUT, TOPUP_LOW, mcBalesTodayPeek, mcBalesValues, mcBalesOwnerIndex, mcOwnedByOther, mcNurtureTargets, BALES_MCU, mcBalesUniEnsure, ensureMcFlowRows, FLOW_KAKERU } from "./db.js";
-import { freeBusy, gmailSend as gmailSendRaw, gmailCreateDraft as gmailCreateDraftRaw, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads } from "./google.js";
+import { freeBusy, gmailSend as gmailSendRaw, gmailCreateDraft as gmailCreateDraftRaw, gmailDraftExists, isConnected as googleConnected, createCalendarEvent, deleteCalendarEvent, getCalendarEventState, patchCalendarEvent, listCalendarEvents, gmailSearchThreads, gmailGetThread, tokenScopes } from "./google.js";
 import { getUserSettings, saveUserSettings, mcHoldCapUndo, mcBalesClearMember } from "./db.js";   // FS の会議室 URL（設定 → 登録リンク）。アポ後の案内メールに入れる（2026-11-30）。管理者が代わりに入れる（2026-12-03）
 import { notifyPerson, registerMcChat, apoWarn } from "./mcchat.js";   // 1人あての Chat（メールでなく番号・名前で相手を探す。2026-12-22）
 import { ensureSequences, registerSequences } from "./mcmailsequence.js";
@@ -119,6 +119,7 @@ import { readMemoHearing, applyMemoHearing, handKeys, logMemoFacts, backfillMemo
 import { ensureMcBan, registerMcBan } from "./mcban.js";   // アポ禁の申請を、チームの社員に出して承認してもらう（2026-12-07 福井さん）
 import { ensureMcApoReply, registerMcApoReply, markReplyDone } from "./mcaporeply.js";
 import { registerMcApoRemind } from "./mcaporemind.js";   // 前日リマインド（2026-12-15 福井さん）   // アポの案内メールへの返信・リスケ失注（2026-12-03 福井さん）
+import { makeSfMails } from "./mcbulksf.js";   // 一斉配信の送り先：SF の最新のアドレスと配信を断る印を読む（読むだけ。2026-12-26）
 import { registerMcBulkFix } from "./mcbulkfix.js";   // CSV で項目をまとめて直す（同上）
 import { registerMcTidy } from "./mctidy.js";         // リストの整理（同上）
 import { registerMcSize, startSize } from "./mcsize.js";   // 従業員数・採用人数を出どころ付きで調べる（2026-12-08 福井さん「全件埋める」）
@@ -2097,9 +2098,21 @@ export function registerMcCall(app, deps) {
   registerMcAiUse(app, { adminOnly, guard, isAdmin });
   registerMcCuts(app, { adminOnly, guard, isAdmin });
   // メール一斉配信・フォーム営業（2026-12-24 福井さん）。送り先は切り口のグループ・リスト・会社から。実際に送るのは MC_BULK_MAIL_SEND・MC_FORMSALES_SEND が "1" のときだけ。中身は server/mcbulk.js
+  const bulkSf = makeSfMails({ sfQueryAll, describeObject, ownerOf: (u) => sfActor({ user: u }) });
   registerMcBulk(app, { guard, adminOnly, isAdmin, me, nameMap, getSettings, saveSettings, cutGroupOf, cutsLeads,
     banHitIds: (rows) => banHitIds(rows), publicUrl: () => String(process.env.PUBLIC_URL || "").replace(/\/+$/, ""), secret: () => process.env.SESSION_SECRET || "",
     sendMail: (owner, m) => gmailSend(owner, m), formRun,
+    // 返信・不達の知らせを読む（送った Gmail のスレッドと、その不達の知らせだけ。server/mcbulkreply.js）
+    gmailSearch: (owner, q, max) => gmailSearchThreads(owner, q, max), gmailThread: (owner, id) => gmailGetThread(owner, id),
+    // SF の最新のメールアドレスと「メール配信を断る」印（読むだけ）
+    sfMails: (rows, user) => bulkSf.lookup(rows, user), sfStatus: (user) => bulkSf.status(user),
+    // 送る人の Google 連携と、付いている許可（送る・読む）。値は返さず、あるかないかだけ
+    gmailStatus: async (owner) => {
+      if (!(await googleConnected(owner).catch(() => false))) return { connected: false };
+      const r = await tokenScopes(owner).catch(() => null); if (!r || !r.ok) return { connected: true, scopesKnown: false };
+      const sc = r.scopes || [];
+      return { connected: true, scopesKnown: true, canSend: sc.some((x) => /^gmail\.(send|compose|modify)$/.test(x)), canRead: sc.some((x) => /^gmail\.(readonly|modify)$/.test(x)) };
+    },
     formProfile: async (u, lead, b) => { const fake = { user: u }; const r = await formProfile(fake, lead, b); return { ready: r.ready, P: r.P }; } });
   registerMcListAna(app, { adminOnly, nameMap });
   //   コール分析（2026-12-18 餌取さん。管理者だけ・読むだけ）。GET /api/mccall/callstats?from=YYYY-MM-DD&to=YYYY-MM-DD&group=番号（月の YYYY-MM でもよい）

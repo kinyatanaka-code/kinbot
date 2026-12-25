@@ -21,6 +21,8 @@ import { dbPool, normCompanyKey } from "./db.js";
 import { inNight, nightState } from "./mcnight.js";
 import { leadMails } from "./mcmail.js";
 import * as C from "./mcbulkcore.js";
+import { pickMail } from "./mcbulksf.js";
+import { ensureMcBulkReply, scanBulkReplies, KIND_LABEL } from "./mcbulkreply.js";
 
 const P = () => dbPool();
 const JSTDAY_SQL = `(date_trunc('day', now() AT TIME ZONE 'Asia/Tokyo') AT TIME ZONE 'Asia/Tokyo')`;
@@ -41,6 +43,20 @@ export async function ensureMcBulk(q) {
   await q(`CREATE INDEX IF NOT EXISTS ix_mc_bulk_items_camp ON mc_bulk_items(campaign_id, status)`);
   // 配信停止の台帳。消す道は作らない（「二度と送らない」を人の操作で外せないようにする）
   await q(`CREATE TABLE IF NOT EXISTS mc_mail_optout (addr TEXT PRIMARY KEY, reason TEXT, source TEXT, campaign_id INT, at TIMESTAMPTZ DEFAULT now())`);
+  // 送り先のアドレスを kinbot と SF のどちらから取ったか（2026-12-26）：違うときは、もう一方も控えておき、画面で選び直せるようにする
+  await q(`ALTER TABLE mc_bulk_items ADD COLUMN IF NOT EXISTS alt_addr TEXT`);
+  await q(`ALTER TABLE mc_bulk_items ADD COLUMN IF NOT EXISTS alt_src TEXT`);
+  await q(`ALTER TABLE mc_bulk_items ADD COLUMN IF NOT EXISTS pick_src TEXT`);
+  await q(`ALTER TABLE mc_bulk_items ADD COLUMN IF NOT EXISTS sf_at TIMESTAMPTZ`);
+  await q(`ALTER TABLE mc_bulk_items ADD COLUMN IF NOT EXISTS sf_checked BOOLEAN`);
+  await q(`ALTER TABLE mc_bulk_campaigns ADD COLUMN IF NOT EXISTS note TEXT`);   // 止まっている理由（準備が足りない・上限・SF が読めない）
+  await ensureMcBulkReply(q);   // 返信・配信停止の希望・不達の控え（server/mcbulkreply.js）
+}
+
+// 配信停止の台帳に入れる（リンク・返信の自動判定・人の登録のどれも同じ入口。消す道は作らない）
+export async function optOutAddr(addr, campaignId, source) {
+  await P().query(`INSERT INTO mc_mail_optout (addr, reason, source, campaign_id) VALUES ($1,$2,$3,$4) ON CONFLICT (addr) DO NOTHING`, [addr, "本人の申し出", source, campaignId || null]);
+  await P().query(`UPDATE mc_bulk_items SET status='unsub', code='optout', why='配信停止の申し出があるため送りません' WHERE to_addr=$1 AND status='queued'`, [addr]);
 }
 
 /* ============ 送り先を集める ============ */
@@ -63,7 +79,7 @@ async function dataOf(rows) {
   for (const r of rows) if (!out.has(r.src_key)) out.set(r.src_key, r.data || {});
   return out;
 }
-const LEAD_COLS = `c.id, c.company, c.person, c.phone, c.sf_lead_id, c.src, c.src_key, c.data, c.hearing, c.info, c.list_id, c.last_outcome, c.last_at`;
+const LEAD_COLS = `c.id, c.company, c.person, c.phone, c.sf_lead_id, c.src, c.src_key, c.data, c.hearing, c.info, c.list_id, c.last_outcome, c.last_at, c.created_at`;
 export async function resolveSource(source, deps) {
   const s = source || {};
   if (s.type === "group") {
@@ -85,7 +101,7 @@ export async function resolveSource(source, deps) {
 
 /* ============ 外す理由を調べる（メール・フォーム共通） ============ */
 // 送らない理由は、送り先を決めるとき（ここ）と、送る直前（sendOne）の2回確かめる
-export async function evaluate(kind, rows, deps, { campaignId = 0, now = new Date() } = {}) {
+export async function evaluate(kind, rows, deps, { campaignId = 0, now = new Date(), user = "" } = {}) {
   rows = [...rows].sort((a, b) => a.id - b.id);   // 同じ会社が2行あるとき、毎回同じ行（番号の小さいほう）を残す
   const ids = rows.map((r) => r.id);
   const bans = await deps.banHitIds(rows).catch(() => new Map());
@@ -99,23 +115,39 @@ export async function evaluate(kind, rows, deps, { campaignId = 0, now = new Dat
       WHERE i.lead_id = ANY($1) AND k.kind=$2 AND i.status='queued' AND k.status IN ('scheduled','running') AND i.campaign_id <> $3`, [ids, kind, campaignId]).catch(() => ({ rows: [] }))).rows.map((r) => r.lead_id));
   const data = await dataOf(rows);
   const picks = rows.map((r) => ({ r, d: data.get(r.src_key) || {} }));
-  const mails = new Map(picks.map(({ r, d }) => [r.id, kind === "mail" ? leadMails({ lead: r, data: d }).map((m) => m.addr).filter((a) => C.isAddr(a) && !C.isOwnAddr(a)) : []]));
-  const allAddrs = [...new Set([...mails.values()].flat().map(C.normAddr))];
-  const opt = new Set(allAddrs.length ? (await P().query(`SELECT addr FROM mc_mail_optout WHERE addr = ANY($1)`, [allAddrs])).rows.map((r) => r.addr) : []);
+  // メールの宛先：kinbot が持っているアドレス（先が優先）と、SF のリード・取引先責任者の最新のアドレス・断りの印を、1回のまとめ問い合わせで読む
+  const sfMap = kind === "mail" && deps.sfMails ? await deps.sfMails(rows, user).catch(() => null) : null;
+  const plans = new Map(picks.map(({ r, d }) => {
+    if (kind !== "mail") return [r.id, null];
+    const kb = leadMails({ lead: r, data: d }).filter((m) => C.isAddr(m.addr) && !C.isOwnAddr(m.addr));
+    const I = r.info || {}; const s0 = kb[0] && kb[0].src;
+    const kbAt = (s0 === "edit" || s0 === "contact") && I.at ? I.at : s0 === "hear" ? (r.last_at || r.created_at) : r.created_at;
+    return [r.id, pickMail({ kb, kbAt, sf: sfMap ? (sfMap.get(r.id) || null) : null })];
+  }));
+  const allAddrs = [...new Set([...plans.values()].filter(Boolean).flatMap((p) => p.order.map((o) => o.addr)))];
+  const optSet = async (sql) => new Set(allAddrs.length ? (await P().query(sql, [allAddrs])).rows.map((r) => r.addr) : []);
+  const opt = await optSet(`SELECT addr FROM mc_mail_optout WHERE addr = ANY($1)`);
+  const bounced = await optSet(`SELECT addr FROM mc_mail_bounce WHERE addr = ANY($1)`).catch(() => new Set());
+  const held = await optSet(`SELECT DISTINCT addr FROM mc_bulk_replies WHERE hold AND review IS NULL AND addr = ANY($1)`).catch(() => new Set());
   const seenCo = new Set(); const out = [];
   for (const { r, d } of picks) {
-    const addrs = mails.get(r.id) || [];
-    // 配信停止していないアドレスを先頭から1つ選ぶ（全部停止済みなら、停止済みの理由で外す）
-    const addr = addrs.find((a) => !opt.has(C.normAddr(a))) || "";
+    const pk = plans.get(r.id); const order = pk ? pk.order : [];
+    // 先頭から、配信停止・確認待ち・不達のどれでもないアドレスを1つ選ぶ（全部だめなら、いちばん強い理由で外す：配信停止 ＞ 確認待ち ＞ 不達）
+    const chosen = order.find((o) => !opt.has(o.addr) && !held.has(o.addr) && !bounced.has(o.addr));
+    const alt = chosen ? order.find((o) => o.addr !== chosen.addr && o.src !== chosen.src && !opt.has(o.addr) && !held.has(o.addr) && !bounced.has(o.addr)) : null;
+    const addr = chosen ? chosen.addr : "";
     const f = { banned: bans.has(r.id), bannedWhy: bans.get(r.id) || "", declinedAt: declined.get(r.id) || null, recentSent: recent.get(r.id) || null, pendingElsewhere: pending.has(r.id),
-      optedOut: kind === "mail" && addrs.length > 0 && !addr, addr: addr || addrs[0] || "", url: kind === "form" ? webOf(r, d) : "", now };
+      optedOut: kind === "mail" && !addr && order.some((o) => opt.has(o.addr)), held: kind === "mail" && !addr && order.some((o) => held.has(o.addr)), bounced: kind === "mail" && !addr && order.some((o) => bounced.has(o.addr)),
+      sfOptedOut: !!(pk && pk.sfOptedOut), addr: addr || (order[0] && order[0].addr) || "", url: kind === "form" ? webOf(r, d) : "", now };
     let v = C.decideTarget(kind, f);
     // 同じ会社が2行あっても、1社に1通（会社名の揺れをそろえた鍵で見る）
     const ck = normCompanyKey(r.company || "") || `lead:${r.id}`;
     if (v.ok && seenCo.has(ck)) v = { ok: false, code: "dupco", why: "同じ会社がこの配信にすでに入っています" };
     if (v.ok) seenCo.add(ck);
-    out.push({ lead: r, to: kind === "mail" ? f.addr : "", url: f.url, ...v });
+    const hasSf = !!(sfMap && /^00Q/.test(String(r.sf_lead_id || "")));
+    out.push({ lead: r, to: kind === "mail" ? f.addr : "", url: f.url, ...v, alt: alt ? alt.addr : "", altSrc: alt ? alt.src : "", pick: chosen ? chosen.src : "", differs: !!(pk && pk.differs), sfAt: pk && pk.sfAt, sfChecked: !!(pk && pk.sfChecked), sfFailed: hasSf && !(pk && pk.sfChecked) });
   }
+  out.sf = { calls: sfMap ? sfMap.calls || 0 : 0, failed: sfMap ? sfMap.failed || 0 : 0 };
   return out;
 }
 
@@ -167,7 +199,7 @@ export async function probeForm(homepage, { fetchFn = fetch, gapMs = 1500 } = {}
 export function buildMail({ campaign, item, identity, senderName, unsubBase, secret, replyTo }) {
   const vars = { 会社名: item.company || "", 担当者: item.person || "ご担当者", 差出人: senderName || "", 差出人の会社名: identity.legalName || "" };
   const subject = C.noBreaks(C.mergeText(campaign.subject, vars));
-  const url = unsubBase ? `${unsubBase}/api/mccall/bulk/unsub?t=${C.makeUnsubToken(item.to_addr, campaign.id, secret)}` : "";
+  const url = unsubBase && secret ? `${unsubBase}/api/mccall/bulk/unsub?t=${C.makeUnsubToken(item.to_addr, campaign.id, secret)}` : "";
   const opt = { url, replyTo };
   const body = C.withFooter(C.mergeText(campaign.body, vars), C.buildFooter(identity, opt));
   return { subject, body, headers: C.unsubHeaders(opt), unsubUrl: url };
@@ -185,20 +217,34 @@ export async function sendOne(campaign, item, deps, env = process.env) {
   // 送る直前にもう一度、配信停止・アポ禁・断りを確かめる（予約のあとに増えたものを逃さない）
   const lead = (await P().query(`SELECT ${LEAD_COLS} FROM mc_call_leads c WHERE c.id=$1`, [item.lead_id])).rows[0];
   if (!lead) { await record(item.id, { status: "skipped", code: "gone", why: "この会社はリストから無くなっています" }); return {}; }
-  const [ev] = await evaluate(kind, [lead], deps, { campaignId: campaign.id });
+  const [ev] = await evaluate(kind, [lead], deps, { campaignId: campaign.id, user: campaign.created_by });
   const recheck = ev && !ev.ok && ev.code !== "pending" ? ev : null;
   if (recheck) { await record(item.id, { status: recheck.code === "optout" ? "unsub" : "skipped", code: recheck.code, why: recheck.why }); return {}; }
   if (kind === "mail" && (await P().query(`SELECT 1 FROM mc_mail_optout WHERE addr=$1`, [C.normAddr(item.to_addr)])).rowCount) { await record(item.id, { status: "unsub", code: "optout", why: "配信停止の申し出があるため、二度と送りません" }); return {}; }
+  if (kind === "mail") {
+    // 選んだアドレスそのものが、届かなかった・返信で配信停止かもしれないと読まれたものなら送らない（SF の更新で別のアドレスに替えた場合も、ここで見る）
+    const a = C.normAddr(item.to_addr);
+    if ((await P().query(`SELECT 1 FROM mc_mail_bounce WHERE addr=$1`, [a])).rowCount) { await record(item.id, { status: "skipped", code: "bounced", why: "前に送ったとき届かなかった（不達）アドレスのため、送りません" }); return {}; }
+    if ((await P().query(`SELECT 1 FROM mc_bulk_replies WHERE addr=$1 AND hold AND review IS NULL`, [a])).rowCount) { await record(item.id, { status: "skipped", code: "hold", why: "返信に配信停止らしい言葉があり、確認待ちです" }); return {}; }
+  }
   const gate = C.sendGate({ kind, flag: kind === "mail" ? C.mailSendOn(env) : C.formSendOn(env), used: await usedToday(kind), cap: kind === "mail" ? C.mailDailyCap(env) : C.formDailyCap(env) });
   if (gate.stop) return { stop: true, why: gate.why };
+  // 実際に外へ出すときは、配信停止リンクの住所と署名の鍵がそろっていないと送らない（片方でも欠けると、リンクが作れない・偽造できてしまう）。止めて、理由を残す
+  if (gate.send && kind === "mail") {
+    const bl = C.sendBlockers({ kind, publicUrl: deps.publicUrl(), secret: deps.secret() });
+    if (bl.length) return { stop: true, why: bl.map((b) => b.why).join("／") };
+    // SF を読めなかった宛先は、断りの印を確かめられていない。実際に送るときは待つ（次の見回りでもう一度読む）
+    if (ev && ev.sfFailed) return { wait: true, why: "SF を読めなかったので、メール配信を断っている印を確かめられません。少し待って、もう一度読みます" };
+  }
   const names = await deps.nameMap().catch(() => new Map());
   const senderName = names.get(campaign.created_by) || campaign.created_by;
   if (kind === "mail") {
     const m = buildMail({ campaign, item, identity, senderName, unsubBase: deps.publicUrl(), secret: deps.secret(), replyTo: identity.contactEmail || campaign.created_by });
     if (!gate.send) { await record(item.id, { status: "dry", dry: true, sent_at: new Date(), why: gate.why }); return {}; }
     try {
-      await deps.sendMail(campaign.created_by, { to: item.to_addr, subject: m.subject, bodyText: m.body, extraHeaders: m.headers });
-      await record(item.id, { status: "sent", sent_at: new Date(), why: "" });
+      const g = await deps.sendMail(campaign.created_by, { to: item.to_addr, subject: m.subject, bodyText: m.body, extraHeaders: m.headers });
+      // 返信・不達を後から結びつけるために、Gmail のスレッド番号を控える（読むのはこのスレッドだけ）
+      await record(item.id, { status: "sent", sent_at: new Date(), why: "", thread_id: (g && g.threadId) || null, gmail_id: (g && g.id) || null });
     } catch (e) { await record(item.id, { status: "failed", why: clip(e.message, 300) }); }
     return { paced: true };
   }
@@ -216,6 +262,51 @@ export async function sendOne(campaign, item, deps, env = process.env) {
   return { paced: true };
 }
 
+/* ============ 送る前の準備（画面に出す・足りなければ実際には送らない） ============ */
+// 値は返さない（画面にもログにも出さない）。「そろっているか」の真偽と、足りないときの直し方だけを返す。
+const _gm = new Map();   // 送る人 → { at, v }（Google への問い合わせを1分に1回に抑える）
+async function gmailOf(owner, deps) {
+  if (!deps.gmailStatus) return null;
+  const c = _gm.get(owner); if (c && Date.now() - c.at < (deps.gmailTtlMs ?? 60e3)) return c.v;
+  const v = await deps.gmailStatus(owner).catch(() => null); _gm.set(owner, { at: Date.now(), v }); return v;
+}
+// 実際に送るとき（フラグ ON）に、1つでも足りなければ断る項目
+export async function blockersFor(c, deps) {
+  const out = C.sendBlockers({ kind: c.kind, publicUrl: deps.publicUrl(), secret: deps.secret() });
+  if (c.kind === "mail") {
+    const g = await gmailOf(String(c.created_by || "").toLowerCase(), deps);
+    if (g && !g.connected) out.push({ key: "gmail", why: "送る人の Google 連携がありません。連携してから送ってください" });
+    else if (g && g.scopesKnown && !g.canSend) out.push({ key: "gmailSend", why: "送る人の Google 連携に、メールを送る許可がありません。連携し直してください" });
+  }
+  return out;
+}
+export async function readinessOf(c, deps, identityErrors = []) {
+  if (c.kind !== "mail") return { items: [], blocking: false, real: C.formSendOn() };   // フォーム営業には、配信停止リンクも Gmail も要らない
+  const items = []; const add = (key, label, ok, fix, o = {}) => items.push({ key, label, ok, level: ok ? "ok" : (o.warn ? "warn" : "ng"), fix: ok ? "" : fix });
+  const url = String(deps.publicUrl() || "");
+  add("publicUrl", "配信停止リンクの住所（PUBLIC_URL）", !!url, "Railway の環境変数 PUBLIC_URL に、この画面の住所（https:// で始まるもの）を入れてください。管理者に頼んでください");
+  if (url && !/^https:\/\//i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)/i.test(url)) add("publicUrlHttps", "配信停止リンクの住所が https:// で始まる", false, "メールを受け取った人が開くので、https:// で始まる住所にしてください", { warn: true });
+  add("secret", "配信停止リンクの署名の鍵（SESSION_SECRET）", !!String(deps.secret() || "").trim(), "Railway の環境変数 SESSION_SECRET が空です。管理者に頼んで入れてください（空のあいだは実際には送りません）");
+  add("identity", "送信者の表示（名称・住所・窓口）", !identityErrors.length, "「送信者の表示」を入れてください（特定電子メール法で必須）");
+  if (c.kind === "mail" && deps.gmailStatus) {
+    const g = await gmailOf(String(c.created_by || "").toLowerCase(), deps);
+    if (!g) add("gmail", "送る人の Google 連携", false, "Google の状態を確かめられませんでした。少し待って、画面を読み直してください", { warn: true });
+    else {
+      add("gmail", "送る人の Google 連携", !!g.connected, "送る人が、設定 → 連携 → Google 連携 で連携してください");
+      if (g.connected && g.scopesKnown) {
+        add("gmailSend", "メールを送る許可", !!g.canSend, "設定 → 連携 → Google 連携 で「連携解除」→「再連携」を行い、メールの項目を許可してください");
+        add("gmailRead", "返信・不達の知らせを読む許可", !!g.canRead, "返信の自動判定が動きません。Google を連携し直して、メールを読む項目を許可してください", { warn: true });
+      }
+    }
+    if (deps.sfStatus) {
+      const s = await deps.sfStatus(c.created_by).catch(() => ({ connected: false }));
+      add("sf", "SF の連携（最新のアドレスと断りの印を読む）", !!s.connected, "SF を読めないと、SF 側の新しいアドレスと断りの印が見えません。SF の連携を確かめてください", { warn: true });
+      if (s.connected && (s.leadOpt === false || s.contactOpt === false)) add("sfOpt", "SF の「メール配信の除外」の項目が見える", false, "SF のリード／取引先責任者で HasOptedOutOfEmail の項目が見えません。見えるまで、SF の断りの印は使えません（管理者に項目の権限を頼んでください）", { warn: true });
+    }
+  }
+  return { items, blocking: items.some((i) => i.level === "ng"), real: c.kind === "mail" ? C.mailSendOn() : C.formSendOn() };
+}
+
 // 予約の時刻が来た配信を進める。1回の呼び出しで、上限か間隔か窓が許すところまで
 let _busy = false;
 export async function runDue(deps, { env = process.env, now = new Date(), sleepFn = sleep } = {}) {
@@ -223,15 +314,23 @@ export async function runDue(deps, { env = process.env, now = new Date(), sleepF
   try {
     const camps = (await P().query(`SELECT * FROM mc_bulk_campaigns WHERE status IN ('scheduled','running') AND scheduled_at <= $1 ORDER BY scheduled_at LIMIT 5`, [now])).rows;
     for (const c of camps) {
+      // 実際に外へ出す配信は、準備（配信停止リンクの住所・署名の鍵・送る人の Gmail）がそろっていなければ始めない（予約のまま残し、理由を画面に出す）
+      const real = c.kind === "mail" ? C.mailSendOn(env) : C.formSendOn(env);
+      if (real && c.kind === "mail") {
+        const bl = await blockersFor(c, deps).catch(() => []);
+        if (bl.length) { await P().query(`UPDATE mc_bulk_campaigns SET note=$2 WHERE id=$1`, [c.id, bl.map((b) => b.why).join("／").slice(0, 400)]); continue; }
+      }
       if (c.status === "scheduled") await P().query(`UPDATE mc_bulk_campaigns SET status='running', started_at=now() WHERE id=$1`, [c.id]);
+      // 送り始めに、この配信の宛先ぶんの SF を1回のまとめ問い合わせで先読みする（送る直前の確かめが、1件ずつ SF を呼ばないように）
+      if (c.kind === "mail" && deps.sfMails) { const lr = (await P().query(`SELECT ${LEAD_COLS} FROM mc_call_leads c WHERE c.id IN (SELECT lead_id FROM mc_bulk_items WHERE campaign_id=$1 AND status='queued')`, [c.id])).rows; await deps.sfMails(lr, c.created_by).catch(() => {}); }
       let guard = 0;
       while (guard++ < 500) {
         const it = (await P().query(`SELECT * FROM mc_bulk_items WHERE campaign_id=$1 AND status='queued' ORDER BY id LIMIT 1`, [c.id])).rows[0];
-        if (!it) { await P().query(`UPDATE mc_bulk_campaigns SET status='done', finished_at=now() WHERE id=$1`, [c.id]); break; }
+        if (!it) { await P().query(`UPDATE mc_bulk_campaigns SET status='done', finished_at=now(), note=NULL WHERE id=$1`, [c.id]); break; }
         const cur = (await P().query(`SELECT status FROM mc_bulk_campaigns WHERE id=$1`, [c.id])).rows[0];
         if (!cur || cur.status !== "running") break;   // 止められた
         const r = await sendOne(c, it, deps, env); did++;
-        if (r.stop || r.wait) break;
+        if (r.stop || r.wait) { await P().query(`UPDATE mc_bulk_campaigns SET note=$2 WHERE id=$1`, [c.id, String(r.why || "").slice(0, 400)]); break; }
         if (r.paced) await sleepFn(c.kind === "mail" ? C.mailGapMs(env) : C.formGapMs(env));
       }
     }
@@ -243,15 +342,20 @@ export async function runDue(deps, { env = process.env, now = new Date(), sleepF
 export async function bulkTimeline(leadId, names, blindUser = null) {
   const rows = (await P().query(`SELECT i.*, k.kind, k.name, k.created_by FROM mc_bulk_items i JOIN mc_bulk_campaigns k ON k.id=i.campaign_id
     WHERE i.lead_id=$1 AND i.status IN ('sent','dry','failed','unsub') ${blindUser ? "AND k.created_by=$2" : ""} ORDER BY COALESCE(i.sent_at, i.created_at) DESC LIMIT 20`, blindUser ? [leadId, blindUser] : [leadId]).catch(() => ({ rows: [] }))).rows;
-  return rows.map((s) => ({ at: s.sent_at || s.created_at, src: "kinbot", who: names.get(String(s.created_by || "").toLowerCase()) || s.created_by,
+  const rep = (await P().query(`SELECT r.*, k.name FROM mc_bulk_replies r JOIN mc_bulk_campaigns k ON k.id=r.campaign_id WHERE r.lead_id=$1 AND r.kind <> 'auto' ${blindUser ? "AND k.created_by=$2" : ""} ORDER BY r.at DESC LIMIT 20`, blindUser ? [leadId, blindUser] : [leadId]).catch(() => ({ rows: [] }))).rows;
+  const repRows = rep.map((r) => ({ at: r.at || r.created_at, src: "kinbot", who: "先方", title: "メール一斉配信への返信", text: [KIND_LABEL[r.kind] || r.kind, r.hold && !r.review ? "（配信停止かどうか確認待ち）" : "", r.addr ? `：${r.addr}` : "", r.excerpt ? `\n${r.excerpt}` : r.evidence ? `\n${r.evidence}` : "", `\n配信：${r.name}`].join("") }));
+  return [...repRows, ...rows.map((s) => ({ at: s.sent_at || s.created_at, src: "kinbot", who: names.get(String(s.created_by || "").toLowerCase()) || s.created_by,
     title: s.kind === "mail" ? "メール一斉配信" : "フォーム営業",
-    text: [`${STATUS_LABEL[s.status] || s.status}${s.to_addr ? `：${s.to_addr}` : ""}`, s.kind === "form" && s.form_url ? s.form_url : "", s.why, `配信：${s.name}`].filter(Boolean).join("\n") }));
+    text: [`${STATUS_LABEL[s.status] || s.status}${s.to_addr ? `：${s.to_addr}` : ""}`, s.kind === "form" && s.form_url ? s.form_url : "", s.why, `配信：${s.name}`].filter(Boolean).join("\n") }))].sort((a, b) => new Date(b.at) - new Date(a.at));
 }
 
 /* ============ API ============ */
 const view = (c) => ({ id: c.id, kind: c.kind, name: c.name, status: c.status, subject: c.subject || "", body: c.body || "", source: c.source || null, createdBy: c.created_by, scheduledAt: c.scheduled_at, startedAt: c.started_at, finishedAt: c.finished_at, createdAt: c.created_at });
 const MAIL_TEMPLATE = { subject: "{会社名}様 新卒採用のご支援について", body: "{会社名}\n{担当者}様\n\nはじめてご連絡いたします。{差出人の会社名}の{差出人}と申します。\n\n新卒採用の母集団づくりから選考の歩留まりまでを、一つの画面で管理できるサービス「MOCHICA」をご案内したく、メールをお送りしました。\n\n詳しい資料をお送りすることもできます。ご関心がありましたら、このメールへのご返信でお知らせください。\n\nどうぞよろしくお願いいたします。" };
 const FORM_TEMPLATE = { subject: "新卒採用のご支援について", body: "{会社名}\n{担当者}様\n\nはじめてご連絡いたします。{差出人の会社名}の{差出人}と申します。\n\n新卒採用の母集団づくりから選考の歩留まりまでを、一つの画面で管理できるサービス「MOCHICA」を提供しております。採用のご担当の方にご覧いただければと思い、こちらのフォームからご連絡しました。\n\n詳しい資料をお送りすることもできます。ご不要でしたら、このご連絡は破棄してください。\n\nどうぞよろしくお願いいたします。" };
+
+export const replyAutoOn = async (deps) => process.env.MC_BULK_REPLY_AUTO === "1" || ((await deps.getSettings().catch(() => ({}))).mcBulkReplyAuto === true);
+export const runReplyScan = (deps, campaignId = null) => scanBulkReplies({ P: P(), searchThreads: deps.gmailSearch, getThread: deps.gmailThread, optOut: optOutAddr }, { campaignId });
 
 export function registerMcBulk(app, deps) {
   const { guard, adminOnly, me } = deps;
@@ -264,7 +368,7 @@ export function registerMcBulk(app, deps) {
   app.get(`${base}/state`, guard(async (req, res) => {
     const kind = req.query.kind === "form" ? "form" : "mail"; const id = await identityOf(); const v = C.validateIdentity(id);
     res.json({ ok: true, kind, admin: !!deps.isAdmin(req), sendOn: kind === "mail" ? C.mailSendOn() : C.formSendOn(), cap: kind === "mail" ? C.mailDailyCap() : C.formDailyCap(), used: await usedToday(kind).catch(() => 0),
-      gapSec: Math.round((kind === "mail" ? C.mailGapMs() : C.formGapMs()) / 1000), identity: id, identityErrors: v.errors, identityWarnings: v.warnings, unsubUrlReady: !!deps.publicUrl(),
+      gapSec: Math.round((kind === "mail" ? C.mailGapMs() : C.formGapMs()) / 1000), identity: id, identityErrors: v.errors, identityWarnings: v.warnings, unsubUrlReady: !!deps.publicUrl(), secretReady: !!String(deps.secret() || "").trim(), replyAuto: await replyAutoOn(deps),
       night: kind === "form" ? nightState(undefined, { jobs: false }) : null, template: kind === "mail" ? MAIL_TEMPLATE : FORM_TEMPLATE, optouts: +((await P().query(`SELECT count(*) AS n FROM mc_mail_optout`)).rows[0].n) });
   }));
   app.put(`${base}/identity`, adminOnly(async (req, res) => {
@@ -297,8 +401,11 @@ export function registerMcBulk(app, deps) {
   }));
   app.get(`${base}/campaigns/:id`, guard(async (req, res) => {
     const c = await need(req, res); if (!c) return;
-    const items = (await P().query(`SELECT id, lead_id, company, person, to_addr, form_url, status, code, why, dry, sent_at, probe FROM mc_bulk_items WHERE campaign_id=$1 ORDER BY (status='queued') DESC, id LIMIT 800`, [c.id])).rows;
-    res.json({ ok: true, item: view(c), counts: await counts(c.id), items });
+    const items = (await P().query(`SELECT id, lead_id, company, person, to_addr, form_url, status, code, why, dry, sent_at, probe, alt_addr, alt_src, pick_src, sf_at, sf_checked, reply, reply_at FROM mc_bulk_items WHERE campaign_id=$1 ORDER BY (status='queued') DESC, id LIMIT 800`, [c.id])).rows;
+    // 返信の集計（自動応答は返信に数えず、別に出す）と、確認待ちの返信
+    const rc = Object.fromEntries((await P().query(`SELECT kind, count(*) AS n FROM mc_bulk_replies WHERE campaign_id=$1 GROUP BY 1`, [c.id])).rows.map((r) => [r.kind, +r.n]));
+    const holds = (await P().query(`SELECT r.id, r.lead_id, r.addr, r.at, r.kind, r.evidence, r.excerpt, i.company FROM mc_bulk_replies r LEFT JOIN mc_bulk_items i ON i.id=r.item_id WHERE r.campaign_id=$1 AND r.hold AND r.review IS NULL ORDER BY r.at DESC LIMIT 50`, [c.id])).rows;
+    res.json({ ok: true, item: view(c), note: c.note || "", counts: await counts(c.id), replyCounts: { reply: rc.reply || 0, optout: rc.optout || 0, bounce: rc.bounce || 0, auto: rc.auto || 0, hold: holds.length }, holds, items });
   }));
   app.put(`${base}/campaigns/:id`, adminOnly(async (req, res) => {
     const c = await need(req, res); if (!c) return;
@@ -313,13 +420,13 @@ export function registerMcBulk(app, deps) {
     const c = await need(req, res); if (!c) return;
     if (c.status !== "draft") return res.status(409).json({ error: "予約した配信の送り先は変えられません。取り消してからやり直してください" });
     const src = await resolveSource((req.body || {}).source, deps);
-    const ev = await evaluate(c.kind, src.rows, deps, { campaignId: c.id });
+    const ev = await evaluate(c.kind, src.rows, deps, { campaignId: c.id, user: me(req) });
     await P().query(`DELETE FROM mc_bulk_items WHERE campaign_id=$1`, [c.id]);
-    for (const e of ev) await P().query(`INSERT INTO mc_bulk_items (campaign_id, lead_id, company, person, to_addr, form_url, status, code, why) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
-      [c.id, e.lead.id, e.lead.company, e.lead.person, e.to, e.url, e.ok ? "queued" : "skipped", e.code, e.why]);
+    for (const e of ev) await P().query(`INSERT INTO mc_bulk_items (campaign_id, lead_id, company, person, to_addr, form_url, status, code, why, alt_addr, alt_src, pick_src, sf_at, sf_checked) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING`,
+      [c.id, e.lead.id, e.lead.company, e.lead.person, e.to, e.url, e.ok ? "queued" : "skipped", e.code, e.why, e.differs ? e.alt || null : null, e.differs ? e.altSrc || null : null, e.pick || null, e.sfAt || null, c.kind === "mail" ? e.sfChecked : null]);
     await P().query(`UPDATE mc_bulk_campaigns SET source=$2 WHERE id=$1`, [c.id, JSON.stringify({ ...((req.body || {}).source || {}), label: src.label })]);
     const why = {}; for (const e of ev) if (!e.ok) why[e.why] = (why[e.why] || 0) + 1;
-    res.json({ ok: true, label: src.label, total: ev.length, queued: ev.filter((e) => e.ok).length, skipped: ev.filter((e) => !e.ok).length, why });
+    res.json({ ok: true, label: src.label, total: ev.length, queued: ev.filter((e) => e.ok).length, skipped: ev.filter((e) => !e.ok).length, why, sf: { calls: (ev.sf && ev.sf.calls) || 0, failed: (ev.sf && ev.sf.failed) || 0, differs: ev.filter((e) => e.ok && e.differs).length, optedOut: ev.filter((e) => e.code === "sfoptout").length } });
   }));
   // フォームを探す（先頭から10社ずつ。相手のサイトを数ページ取るだけで、送りはしない）
   app.post(`${base}/campaigns/:id/probe`, adminOnly(async (req, res) => {
@@ -352,6 +459,7 @@ export function registerMcBulk(app, deps) {
     const to = C.normAddr((req.body || {}).to || me(req));
     if (!C.isAddr(to) || !C.isOwnAddr(to)) return res.status(400).json({ error: "試し送信は社内のメールアドレスだけに送れます" });
     const id = await identityOf(); const v = C.validateIdentity(id); if (v.errors.length) return res.status(400).json({ error: `先に送信者の表示を入れてください：${v.errors.join("／")}` });
+    const bl = C.sendBlockers({ kind: "mail", publicUrl: deps.publicUrl(), secret: deps.secret() }); if (bl.length) return res.status(400).json({ error: `配信停止のリンクが作れないので、試し送信もできません：${bl.map((b) => b.why).join("／")}` });
     const names = await deps.nameMap().catch(() => new Map());
     const m = buildMail({ campaign: c, item: { company: "（試し）サンプル株式会社", person: "", to_addr: to }, identity: id, senderName: names.get(c.created_by) || c.created_by, unsubBase: deps.publicUrl(), secret: deps.secret(), replyTo: id.contactEmail || c.created_by });
     try { await deps.sendMail(me(req), { to, subject: `【試し送信】${m.subject}`, bodyText: m.body, extraHeaders: m.headers }); }
@@ -364,7 +472,7 @@ export function registerMcBulk(app, deps) {
     if (c.status !== "draft") return res.status(409).json({ error: "この配信はもう予約されています" });
     const id = await identityOf(); const v = C.validateIdentity(id);
     if (c.kind === "mail" && v.errors.length) return res.status(400).json({ error: `送信者の表示が足りません：${v.errors.join("／")}` });
-    if (c.kind === "mail" && C.mailSendOn() && !deps.publicUrl()) return res.status(400).json({ error: "配信停止のページの住所（PUBLIC_URL）が決まっていないので、実際には送れません" });
+    if (c.kind === "mail" && C.mailSendOn()) { const bl = await blockersFor(c, deps); if (bl.length) return res.status(400).json({ error: `送る前の準備が足りません：${bl.map((b) => b.why).join("／")}` }); }
     const ck = C.checkText({ subject: C.mergeText(c.subject, { 会社名: "x", 担当者: "x", 差出人: "x", 差出人の会社名: id.legalName || "x" }), body: C.mergeText(c.body, { 会社名: "x", 担当者: "x", 差出人: "x", 差出人の会社名: id.legalName || "x" }), kind: c.kind });
     if (!ck.clean) return res.status(400).json({ error: `文面を直してください：${ck.issues.filter((i) => i.severity === "error").map((i) => i.message).join("／")}` });
     const n = (await counts(c.id)).queued || 0; if (!n) return res.status(400).json({ error: "送る会社がありません。先に送り先を選んでください" });
@@ -382,6 +490,42 @@ export function registerMcBulk(app, deps) {
     await P().query(`UPDATE mc_bulk_items SET status='skipped', code='canceled', why='配信を取り消しました' WHERE campaign_id=$1 AND status='queued'`, [c.id]);
     res.json({ ok: true });
   }));
+  // 送る前の準備（そろっているか・足りないときの直し方。値は出さない）
+  app.get(`${base}/campaigns/:id/ready`, guard(async (req, res) => {
+    const c = await need(req, res); if (!c) return;
+    res.json({ ok: true, ...(await readinessOf(c, deps, C.validateIdentity(await identityOf()).errors)) });
+  }));
+  // 送り先のアドレスを、kinbot と SF のもう一方に替える（下書きのときだけ。替える先が配信停止・不達・確認待ちなら断る）
+  app.post(`${base}/campaigns/:id/items/:itemId/swap`, adminOnly(async (req, res) => {
+    const c = await need(req, res); if (!c) return;
+    if (c.status !== "draft") return res.status(409).json({ error: "予約した配信の宛先は変えられません。取り消してからやり直してください" });
+    const it = (await P().query(`SELECT * FROM mc_bulk_items WHERE id=$1 AND campaign_id=$2`, [parseInt(req.params.itemId, 10) || 0, c.id])).rows[0];
+    if (!it || it.status !== "queued" || !it.alt_addr) return res.status(404).json({ error: "入れ替えられるアドレスがありません。画面を読み直してください" });
+    const a = C.normAddr(it.alt_addr);
+    const bad = (await P().query(`SELECT CASE WHEN EXISTS (SELECT 1 FROM mc_mail_optout WHERE addr=$1) THEN '配信停止の申し出があるアドレスです' WHEN EXISTS (SELECT 1 FROM mc_mail_bounce WHERE addr=$1) THEN '届かなかったアドレスです' WHEN EXISTS (SELECT 1 FROM mc_bulk_replies WHERE addr=$1 AND hold AND review IS NULL) THEN '返信の確認待ちのアドレスです' END AS why`, [a])).rows[0].why;
+    if (bad) return res.status(409).json({ error: `こちらには替えられません：${bad}` });
+    await P().query(`UPDATE mc_bulk_items SET to_addr=$2, alt_addr=$3, pick_src=$4, alt_src=$5 WHERE id=$1`, [it.id, a, it.to_addr, it.alt_src, it.pick_src]);
+    res.json({ ok: true, to: a });
+  }));
+  // 返信・不達の知らせを探す（送ったメールのスレッドと、その不達の知らせだけを読む。管理者が手で押す）
+  app.post(`${base}/campaigns/:id/replies/run`, adminOnly(async (req, res) => {
+    const c = await need(req, res); if (!c) return; if (c.kind !== "mail") return res.status(400).json({ error: "返信を読むのはメールだけです" });
+    res.json({ ok: true, ...(await runReplyScan(deps, c.id)) });
+  }));
+  // 配信停止かどうか迷った返信を、人が決める。as=optout で台帳へ、as=ok で次の送信から外すのをやめる
+  app.post(`${base}/replies/:rid/review`, adminOnly(async (req, res) => {
+    const r = (await P().query(`SELECT * FROM mc_bulk_replies WHERE id=$1`, [parseInt(req.params.rid, 10) || 0])).rows[0];
+    if (!r || !r.hold || r.review) return res.status(404).json({ error: "確認待ちの返信が見つかりません。画面を読み直してください" });
+    const as = (req.body || {}).as === "optout" ? "optout" : (req.body || {}).as === "ok" ? "ok" : "";
+    if (!as) return res.status(400).json({ error: "「配信停止にする」か「続けてよい」を選んでください" });
+    if (as === "optout") await optOutAddr(r.addr, r.campaign_id, `返信を確かめて登録（${me(req)}）`);
+    await P().query(`UPDATE mc_bulk_replies SET review=$2, reviewed_by=$3, reviewed_at=now() WHERE id=$1`, [r.id, as, me(req)]);
+    res.json({ ok: true });
+  }));
+  // 返信の自動判定のスイッチ（既定オフ。Gmail の API は無料だが「自動で回る処理を増やす」に当たるので、田中さんの許可が出てから入れる）
+  app.post(`${base}/replies/auto`, adminOnly(async (req, res) => {
+    await deps.saveSettings({ mcBulkReplyAuto: !!(req.body || {}).on }); res.json({ ok: true, auto: await replyAutoOn(deps) });
+  }));
   // 架電画面：この会社に送った記録
   app.get(`${base}/lead/:id`, guard(async (req, res) => {
     const names = await deps.nameMap().catch(() => new Map());
@@ -391,10 +535,7 @@ export function registerMcBulk(app, deps) {
   // ---- 配信停止（ログイン不要の公開ページ。署名つきの目印が合うものだけ受ける） ----
   const page = (title, msg, form) => `<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font-family:sans-serif;max-width:480px;margin:12vh auto;padding:0 20px;color:#12292C;line-height:1.8"><h1 style="font-size:18px">${title}</h1><p>${msg}</p>${form || ""}</body></html>`;
   const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-  async function optOut(addr, campaignId, source) {
-    await P().query(`INSERT INTO mc_mail_optout (addr, reason, source, campaign_id) VALUES ($1,$2,$3,$4) ON CONFLICT (addr) DO NOTHING`, [addr, "本人の申し出", source, campaignId || null]);
-    await P().query(`UPDATE mc_bulk_items SET status='unsub', code='optout', why='配信停止の申し出があるため送りません' WHERE to_addr=$1 AND status='queued'`, [addr]);
-  }
+  const optOut = optOutAddr;
   app.get(`${base}/unsub`, async (req, res) => {
     const t = C.readUnsubToken(req.query.t, deps.secret());
     if (!t) return res.status(400).type("html").send(page("リンクが正しくありません", "このリンクでは手続きできません。お手数ですが、メールにご返信ください。"));
@@ -419,5 +560,6 @@ export function registerMcBulk(app, deps) {
   }));
 
   // 予約の時刻が来た配信を、20秒ごとに進める（業務時間中のメールも動く。フォームの本物の送信は sendOne の中で夜の窓だけ）
+  if (deps.timer !== false) { const t2 = setInterval(async () => { try { if (await replyAutoOn(deps)) { const r = await runReplyScan(deps); if (r.items) console.log(`[mcbulk] 返信の自動判定：見たメール ${r.items}・返信 ${r.found.reply}・配信停止 ${r.found.optout}・不達 ${r.found.bounce}`); } } catch (e) { console.warn("[mcbulk] 返信の自動判定に失敗", e.message); } }, 15 * 60e3); t2.unref?.(); }
   if (deps.timer !== false) { const t = setInterval(() => { runDue(deps).catch((e) => console.warn("[mcbulk] 配信の実行に失敗", e.message)); }, 20e3); t.unref?.(); }
 }
