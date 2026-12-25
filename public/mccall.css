@@ -1248,9 +1248,9 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-srcleg i{width:10px;height:10px;border-radius:50%;display:inline-block;flex:none;}
 .mcc-srcleg small{color:var(--c-muted,#5C7377);font-weight:600;font-variant-numeric:tabular-nums;}
 /* リスト管理のメンバー別の画面：その人のかけるリストの内訳（帯とソースごとの件数・％）。色は管理者の表と同じ */
-.mcc-srcmem{display:block;width:100%;box-sizing:border-box;margin:0 0 10px;padding:12px 14px;border:1px solid #D9ECEE;border-radius:14px;background:#fff;cursor:default;}
+.bl-lc.mcc-srcmem{display:block;width:100%;box-sizing:border-box;margin:0 0 10px;padding:12px 14px;border:1px solid #D9ECEE;border-radius:14px;background:#fff;cursor:default;}
 .mcc-srcmem>b{font-size:13px;color:#12292C;margin-right:8px;} .mcc-srcmem>small{font-size:12px;color:#5C7377;font-weight:600;}
-.mcc-srcmem .mcc-srcband{margin-top:8px;height:24px;border-radius:12px;} .mcc-srcmem .mcc-srcband span{font-size:12px;}
+.mcc-srcmem .mcc-srcband{width:100%;margin-top:8px;height:24px;border-radius:12px;} .mcc-srcmem .mcc-srcband span{font-size:12px;}
 /* 掛け直しの枠の整え（2026-12-07 福井さん）：「日時を決めたのは」の2択チップと「追いかけ優先度：高」を同じ見た目で並べる */
 /* .mcc-field の縦並び（column）が勝つと、ラベルとチップが中央に縦積みになり間延びするので、横1行・左寄せを明示する */
 .mcc-gateform .mcc-field.mcc-cbsrc-row{display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:10px;flex-wrap:wrap;margin-top:2px;}
