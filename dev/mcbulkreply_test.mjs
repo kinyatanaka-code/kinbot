@@ -362,5 +362,23 @@ await t("C6 返信の自動判定のスイッチ：既定オフ（環境変数�
   const st = await L.call("GET", "/api/mccall/bulk/state?kind=mail"); assert.equal(st.replyAuto, false); assert.equal(st.secretReady, true);
 });
 
+await t("C7 独立レビューの指摘：別のアドレスの返信でも送った宛先を止める／不達は完全に同じアドレスだけ／SF を読めない1件で配信が詰まらない", async () => {
+  const x = await lead("同僚株式会社", "boss2@dou.example.jp"); const y = await lead("部分株式会社", "a@part.example.jp"); const z = await lead("部分2株式会社", "aa@part.example.jp");
+  const c = await mk(); await itemFor(c, x, "boss2@dou.example.jp", { thread: "T-dou" }); const iy = await itemFor(c, y, "a@part.example.jp", { thread: "T-y" }); await itemFor(c, z, "aa@part.example.jp", { thread: "T-z" });
+  const g = mkGmail([{ threadId: "T-dou", messages: [msg("d0", BOSS, "boss2@dou.example.jp", "案内", "x"), msg("d1", "colleague@dou.example.jp", BOSS, "Re: 案内", "配信停止をお願いします。")] },
+    { threadId: "B-p", messages: [msg("bp", "mailer-daemon@googlemail.com", BOSS, "Delivery Status Notification (Failure)", "Your message wasn't delivered to aa@part.example.jp\n550 5.1.1 does not exist")] }]);
+  // 同僚の返信は matchThreads が宛先の To で結びつける（from の検索語に同僚を足す）
+  const st = g.searchThreads; g.searchThreads = async (o, qs) => (/from:\(mailer-daemon/.test(qs) ? st(o, qs) : [{ threadId: "T-dou", messages: [{ id: "d0", from: BOSS, to: "boss2@dou.example.jp", cc: "", date: new Date(Date.now() - 3600e3).toUTCString() }, { id: "d1", from: "colleague@dou.example.jp", to: BOSS, cc: "boss2@dou.example.jp", date: new Date().toUTCString() }] }]);
+  await R.scanBulkReplies({ P: P(), searchThreads: g.searchThreads, getThread: g.getThread, optOut: B.optOutAddr }, { campaignId: c.id });
+  assert.equal(+(await q(`SELECT count(*) AS n FROM mc_mail_optout WHERE addr='boss2@dou.example.jp'`)).rows[0].n, 1, "送った宛先を止める");
+  assert.equal(+(await q(`SELECT count(*) AS n FROM mc_mail_bounce WHERE addr='aa@part.example.jp'`)).rows[0].n, 1);
+  assert.equal(+(await q(`SELECT count(*) AS n FROM mc_mail_bounce WHERE addr='a@part.example.jp'`)).rows[0].n, 0, "部分一致で別人を不達にしない");
+  // SF を読めない1件：3回目で外し、配信は進む
+  sfInfo = new Map([[y, { ok: false, err: "x" }]]); await q(`UPDATE mc_call_leads SET sf_lead_id='00Q000000000099AAA' WHERE id=$1`, [y]);
+  await q(`UPDATE mc_bulk_items SET status='queued', thread_id=NULL WHERE id=$1`, [iy.id]);
+  const rs = []; for (let i = 0; i < 3; i++) rs.push(await B.sendOne(c, iy, deps, { MC_BULK_MAIL_SEND: "1" }));
+  assert.deepEqual(rs.map((r) => !!r.wait), [true, true, false]); assert.equal((await q(`SELECT code FROM mc_bulk_items WHERE id=$1`, [iy.id])).rows[0].code, "sfunread");
+});
+
 L.srv && L.srv.close(); await pgs.stop().catch(() => {}); await db.close().catch(() => {});
 console.log(`\n${pass} 通過・${fail} 失敗`); process.exit(fail ? 1 : 0);

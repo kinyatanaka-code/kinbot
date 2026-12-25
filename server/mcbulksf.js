@@ -13,7 +13,7 @@
 //   ・SF が断りの印を付けている人（リード・コンバート先の取引先責任者のどちらか）は、送り先から外す（こちらの配信停止の台帳には書かない）。
 import { isAddr, isOwnAddr, normAddr } from "./mcbulkcore.js";
 
-const SF_LEAD_ID = /^00Q[0-9A-Za-z]{12,15}$/;
+export const SF_LEAD_ID = /^00Q[0-9A-Za-z]{12,15}$/;
 const CHUNK = 150, TTL_MS = 10 * 60e3, DESC_TTL_MS = 6 * 3600e3;
 const inList = (ids) => ids.map((i) => `'${String(i).replace(/[^0-9A-Za-z]/g, "")}'`).join(",");
 const okAddr = (a) => isAddr(a) && !isOwnAddr(a);

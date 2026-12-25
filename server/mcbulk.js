@@ -21,7 +21,7 @@ import { dbPool, normCompanyKey } from "./db.js";
 import { inNight, nightState } from "./mcnight.js";
 import { leadMails } from "./mcmail.js";
 import * as C from "./mcbulkcore.js";
-import { pickMail } from "./mcbulksf.js";
+import { pickMail, SF_LEAD_ID } from "./mcbulksf.js";
 import { ensureMcBulkReply, scanBulkReplies, KIND_LABEL } from "./mcbulkreply.js";
 
 const P = () => dbPool();
@@ -144,7 +144,7 @@ export async function evaluate(kind, rows, deps, { campaignId = 0, now = new Dat
     const ck = normCompanyKey(r.company || "") || `lead:${r.id}`;
     if (v.ok && seenCo.has(ck)) v = { ok: false, code: "dupco", why: "同じ会社がこの配信にすでに入っています" };
     if (v.ok) seenCo.add(ck);
-    const hasSf = !!(sfMap && /^00Q/.test(String(r.sf_lead_id || "")));
+    const hasSf = !!(kind === "mail" && deps.sfMails && SF_LEAD_ID.test(String(r.sf_lead_id || "")));   // SF を問い合わせられなかった場合も「未確認」に数える
     out.push({ lead: r, to: kind === "mail" ? f.addr : "", url: f.url, ...v, alt: alt ? alt.addr : "", altSrc: alt ? alt.src : "", pick: chosen ? chosen.src : "", differs: !!(pk && pk.differs), sfAt: pk && pk.sfAt, sfChecked: !!(pk && pk.sfChecked), sfFailed: hasSf && !(pk && pk.sfChecked) });
   }
   out.sf = { calls: sfMap ? sfMap.calls || 0 : 0, failed: sfMap ? sfMap.failed || 0 : 0 };
@@ -212,6 +212,7 @@ async function usedToday(kind) {
   return +((await P().query(`SELECT count(*) AS n FROM mc_bulk_items i JOIN mc_bulk_campaigns k ON k.id = i.campaign_id WHERE k.kind=$1 AND i.status='sent' AND NOT i.dry AND i.sent_at >= ${JSTDAY_SQL}`, [kind])).rows[0].n);
 }
 // item を1件送る（またはフラグ OFF なら「送ったことにする」）。戻り値：{ stop } 上限に達したら true
+const _sfWait = new Map();
 export async function sendOne(campaign, item, deps, env = process.env) {
   const kind = campaign.kind; const identity = C.normalizeIdentity((await deps.getSettings().catch(() => ({}))).mcBulkIdentity);
   // 送る直前にもう一度、配信停止・アポ禁・断りを確かめる（予約のあとに増えたものを逃さない）
@@ -234,7 +235,12 @@ export async function sendOne(campaign, item, deps, env = process.env) {
     const bl = C.sendBlockers({ kind, publicUrl: deps.publicUrl(), secret: deps.secret() });
     if (bl.length) return { stop: true, why: bl.map((b) => b.why).join("／") };
     // SF を読めなかった宛先は、断りの印を確かめられていない。実際に送るときは待つ（次の見回りでもう一度読む）
-    if (ev && ev.sfFailed) return { wait: true, why: "SF を読めなかったので、メール配信を断っている印を確かめられません。少し待って、もう一度読みます" };
+    if (ev && ev.sfFailed) {
+      // 1件が読めないだけで配信全体が止まり続けないように、3回待っても読めなければその1件だけ外す（送らない側に倒す）
+      const n = (_sfWait.get(item.id) || 0) + 1; _sfWait.set(item.id, n);
+      if (n >= 3) { _sfWait.delete(item.id); await record(item.id, { status: "skipped", code: "sfunread", why: "SF を読めず、メール配信を断っている印を確かめられなかったので外しました（SF にリードが無い・連携切れなど）" }); return {}; }
+      return { wait: true, why: "SF を読めなかったので、メール配信を断っている印を確かめられません。少し待って、もう一度読みます" };
+    }
   }
   const names = await deps.nameMap().catch(() => new Map());
   const senderName = names.get(campaign.created_by) || campaign.created_by;

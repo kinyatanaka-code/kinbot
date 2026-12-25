@@ -127,7 +127,9 @@ export function scanBulkReplies(deps, opts = {}) {
           if (!full.has(h.threadId)) full.set(h.threadId, await deps.getThread(owner, h.threadId).catch(() => null));
           const th = full.get(h.threadId); const m = th && (th.messages || []).find((x) => x.id === h.msgId); if (!m) continue;
           const it = byId.get(h.logId); const c = classifyReply({ from: m.from, subject: m.subject, body: m.body });
-          await done({ itemId: it.id, campaignId: it.campaign_id, leadId: it.lead_id, addr: normAddr(h.from), msgId: h.msgId, threadId: h.threadId, at: h.at, kind: c.kind, hold: c.hold, evidence: c.evidence, excerpt: excerptOf(m.body) });
+          await done({ itemId: it.id, campaignId: it.campaign_id, leadId: it.lead_id, addr: normAddr(it.to_addr), msgId: h.msgId, threadId: h.threadId, at: h.at, kind: c.kind, hold: c.hold, evidence: c.evidence, excerpt: excerptOf(m.body) });
+          // 送った宛先ではなく同僚など別のアドレスから「停止して」と来ても、送った宛先を止める（上で宛先を台帳に入れた）。返信者のアドレスも念のため止める
+          if (c.kind === "optout" && normAddr(h.from) !== normAddr(it.to_addr)) await deps.optOut(normAddr(h.from), it.campaign_id, "返信（自動で読んだ・別のアドレスから）");
         }
         // 不達：mailer-daemon・postmaster から来た知らせのうち、本文にこの配信の宛先が書いてあるものだけ
         const bThreads = [];
@@ -140,9 +142,9 @@ export function scanBulkReplies(deps, opts = {}) {
             if (!bFull.has(th.threadId)) bFull.set(th.threadId, await deps.getThread(owner, th.threadId).catch(() => null));
             const m = ((bFull.get(th.threadId) || {}).messages || []).find((x) => x.id === m0.id); if (!m) continue;
             const c = classifyReply({ from: m.from, subject: m.subject, body: m.body }); if (c.kind !== "bounce") continue;
-            const at = Date.parse(m.date); const text = String(m.body || "").toLowerCase();
+            const at = Date.parse(m.date); const present = new Set(emailsIn(m.body));   // 宛先は完全に同じアドレスだけ（a@b.com が aa@b.com の知らせに当たらないように）
             // 本文に書いてある宛先のうち、この配信で送った宛先（送ったあとの知らせ）だけを結びつける。合わなければ何も残さない
-            const its2 = its.filter((it) => text.includes(normAddr(it.to_addr)) && (!Number.isFinite(at) || at >= new Date(it.sent_at).getTime() - 60e3));
+            const its2 = its.filter((it) => present.has(normAddr(it.to_addr)) && (!Number.isFinite(at) || at >= new Date(it.sent_at).getTime() - 60e3));
             for (const it of its2) await done({ itemId: it.id, campaignId: it.campaign_id, leadId: it.lead_id, addr: normAddr(it.to_addr), msgId: `${m.id}:${it.id}`, threadId: th.threadId, at: Number.isFinite(at) ? new Date(at).toISOString() : new Date(now).toISOString(), kind: "bounce", hold: false, hard: c.hard, evidence: c.evidence, excerpt: "" });
           }
         }
