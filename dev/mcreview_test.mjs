@@ -12,7 +12,7 @@ import { perf, rowsOf, SCALE } from "./mcperf.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(HERE, "..");
 const M = await import(pathToFileURL(path.join(ROOT, "server", "mcreview.js")).href);
-const { roleCat, roleCats, normPosted, urlOk, cleanReviewItem, sortForLead, pickQueue, GIST_MAX, registerMcReviews, linkOf, pageOf, searchName, REVIEW_SOURCES, rankToday } = M;
+const { roleCat, roleCats, normPosted, urlOk, cleanReviewItem, sortForLead, pickQueue, GIST_MAX, registerMcReviews, linkOf, pageOf, searchName, REVIEW_SOURCES, rankToday, themesOf, digestReviews } = M;
 const { heatOf } = await import(pathToFileURL(path.join(ROOT, "server", "mcheat.js")).href);
 let fail = 0;
 const t = async (name, fn) => { try { await fn(); console.log("ok  ", name); } catch (e) { fail++; console.log("FAIL", name, "\n   ", e.message); } };
@@ -103,7 +103,37 @@ await t("今日の分を集める順：激アツ → アツい → 推定アポ�
   assert.deepEqual(rows.map((r) => r.id), [1, 2, 3, 4, 5, 6], "元の並びは変えない");
 });
 
+await t("口コミの要点：テーマに分け、採用の困りごとを先に・代表は並びのいちばん上（2026-12-15）", () => {
+  assert.deepEqual(themesOf({ gist: "若手がすぐ辞めて定着しない。教育の仕組みも無い" }), ["teichaku", "ikusei"]);
+  assert.deepEqual(themesOf({ gist: "面接は2回で最終は社長", topic: "" }), ["senko"]);
+  assert.deepEqual(themesOf({ gist: "人事と役員の最終面接", kind: "student" }), ["senko"]);
+  assert.deepEqual(themesOf({ gist: "残業が多く有給が取りにくい", rating: 4 }), ["hataraki", "good"]);
+  assert.deepEqual(themesOf({ gist: "インフラ向けの製品が強み" }), []);
+  const items = [
+    { id: 1, gist: "人手不足で残業が多い" }, { id: 2, gist: "若手の離職が多い" }, { id: 3, gist: "人手が足りない" },
+    { id: 4, gist: "面接はオンライン", topic: "面接・選考" }, { id: 5, gist: "製品が強み" },
+  ];
+  const d = digestReviews(items);
+  assert.deepEqual(d.themes.map((x) => [x.k, x.n, x.ids[0]]), [["teichaku", 1, 2], ["hitode", 2, 1], ["senko", 1, 4], ["hataraki", 1, 1]]);
+  assert.equal(d.used, 4, "テーマに入らない口コミ（製品が強み）は要点に数えない");
+  assert.match(d.hook, /「人手不足」「定着・離職」/, "困りごとは多い順に2つまで");
+  // 困りごとの代表は評価の低いもの、良い点の代表は評価の高いもの
+  const d2 = digestReviews([{ id: 1, gist: "キャリアのために前向きに退職した", rating: 3.5 }, { id: 2, gist: "若手がすぐ辞める", rating: 1 }, { id: 3, gist: "x", rating: 4 }, { id: 4, gist: "y", rating: 5 }]);
+  assert.deepEqual(d2.themes.find((x) => x.k === "teichaku").ids, [2, 1]);
+  assert.deepEqual(d2.themes.find((x) => x.k === "good").ids, [4, 3]);
+  // 同じ口コミを2つのテーマの代表にしない（代わりが無いときだけ同じもの）
+  const d3 = digestReviews([{ id: 1, gist: "若手が辞めて育たない", rating: 1 }, { id: 2, gist: "研修が少ない", rating: 2 }]);
+  assert.deepEqual(d3.themes.map((x) => [x.k, x.pick]), [["teichaku", 1], ["ikusei", 2]]);
+  const d4 = digestReviews([{ id: 1, gist: "若手が辞めて育たない", rating: 1 }]);
+  assert.deepEqual(d4.themes.map((x) => [x.k, x.pick]), [["teichaku", 1], ["ikusei", 1]]);
+  assert.equal(digestReviews([{ id: 1, gist: "面接は1回" }]).hook, "", "困りごとが無ければきっかけの文は出さない");
+});
+
 // ---- 3) 重さ ----
+await t(`重さ：口コミ30件をテーマに分けて要点にする（${SCALE.users}人が同時に開く）`, async () => {
+  const items = rowsOf(30, (i) => ({ id: i, gist: ["若手が辞める・教育が手薄で人手不足", "面接は2回", "残業が多く給与が低い", "製品が強み"][i % 4], rating: i % 5, topic: i % 3 ? "" : "面接・選考" }));
+  await perf("口コミ：30件を要点にする ×30人", async () => { for (let u = 0; u < SCALE.users; u++) digestReviews(items.map((x) => ({ ...x, themes: themesOf(x) }))); }, { ms: 50 });
+});
 await t("重さ：今日の分 3,000社に熱さを付けて並べる（全員の今日の分の最大くらい）", async () => {
   const now = Date.now(), ym = new Date(now + 9 * 3600e3).toISOString().slice(0, 7);
   const rows = rowsOf(3000, (i) => ({ id: i, company: `会社${i}`, hot: i % 4, apo_p: (i % 97) / 1000, seg: i % 7 ? {} : { whenYm: ym }, hearing: {}, xd: {} }));
