@@ -1,6 +1,6 @@
 // 会社どうしの見分け（mccorprel.js）の試験。会社名はすべて作り物。使い方：node dev/mccorprel_test.mjs
 import assert from "node:assert/strict";
-import { corpRelation, tellingPart, placeSet } from "../server/mccorprel.js";
+import { corpRelation, tellingPart, placeSet, oldNames, shareWord } from "../server/mccorprel.js";
 let n = 0, failed = 0;
 const t = (name, fn) => { try { fn(); n++; console.log(`ok  ${name}`); } catch (e) { failed++; console.log(`NG  ${name}\n    ${e.message.split("\n").slice(0, 6).join(" ")}`); } };
 const k = (a, b) => { const r = corpRelation(a, b), q = corpRelation(b, a); assert.equal(r.kind, q.kind, `${a}／${b} は順番を変えても同じ答え`); assert.equal(!!r.near, !!q.near); return r.near ? "near" : r.kind; };
@@ -42,5 +42,19 @@ t("地名の表に無い市区町村も、法人番号データの市区町村�
 t("地名のあとに同じ社名があれば、関係は残る", () => {
   all("group", [["北海道青葉運輸", "北海道青葉商事"], ["青葉山電機販売", "青葉山電機工業"]]); all("parent", [["北海道青葉", "北海道青葉サービス"]]);
   assert.equal(tellingPart("北海道"), ""); assert.equal(tellingPart("北海道庁"), "");
+});
+t("本番の標本で分かれていた書き方：英字の読み・JA・市役所・法人本部・媒体の付け足し", () => {
+  all("same", [["株式会社UKアオバ", "株式会社ユーケイアオバ"], ["株式会社XBX", "株式会社エックスビーエックス"], ["アオバL&F東京株式会社", "アオバエルアンドエフ東京株式会社"], ["JAあおば中央", "あおば中央農業協同組合"], ["あおば農業協同組合", "JAあおば本店"],
+    ["赤松市", "赤松市役所"], ["白梅町", "白梅町役場"], ["社会福祉法人青葉会", "青葉会法人本部"], ["株式会社青葉", "(株)青葉PICK UP"], ["株式会社青葉", "(株)青葉<青葉の湯>"], ["株式会社青葉ステップ", "会社青葉ステップ"], ["青葉農業協同組合", "2026優先リストA 青葉農業協同組合"],
+    ["株式会社青葉", "株式会社青葉/総務局/人事部"], ["株式会社青葉", "株式会社青葉本社・工場"], ["国立大学法人青葉大学附属病院", "国立大学法人青葉大学付属病院"], ["AOBAグループ", "AOBA group"]]);
+  for (const [a, b] of [["株式会社UKアオバ", "医療法人ユーケイアオバ"], ["株式会社UKアオバ", "株式会社ユーエスアオバ"], ["株式会社MKアオバ", "株式会社NKアオバ"], ["JAあおば", "あおば中央農業協同組合"], ["株式会社JAあおば", "あおば農業協同組合"], ["赤松市", "赤松市民病院"], ["株式会社赤松市", "赤松市役所"], ["株式会社青葉", "青葉法人本部"], ["株式会社KO", "株式会社ケイオー"], ["Cアオバ", "シアオバ"], ["株式会社青葉", "株式会社青葉<大阪支店>"], ["株式会社青葉", "青葉<第二工場>"], ["株式会社青葉", "株式会社青葉&lt;青葉保育園&gt;"]]) assert.notEqual(k(a, b), "same", a + "／" + b);
+});
+t("旧社名の注記から名前を取り出す。持株会社・グループの注記と、短い言葉は使わない", () => {
+  assert.deepEqual(oldNames("(株)アオックス(旧社名:青葉電機(株))").map((x) => x.core), ["青葉電機"]); assert.deepEqual(oldNames("青葉NX運輸(株)【旧赤松運輸(株)】").map((x) => x.core), ["赤松運輸"]); assert.equal(oldNames("(株)アオックス(旧青葉電機システム").length, 1);
+  for (const x of ["(株)青葉ホールディングス(旧社名:青葉電機(株))", "青葉グループ(旧青葉電機)", "青葉(旧館)", "青葉旧市街店", "青葉(旧東京)"]) assert.deepEqual(oldNames(x), [], x);
+});
+t("同じドメインの会社：見分ける力のある言葉が共通なら関係あり。業種の言葉・地名だけなら無し", () => {
+  for (const [a, b] of [["青葉労働金庫", "赤松労働金庫"], ["赤松自動車株式会社", "京都赤松自動車株式会社"], ["アオバ建設", "アオバ不動産"], ["赤松赤十字病院", "白梅赤十字病院"]]) assert.ok(shareWord(a, b) && shareWord(b, a), a);
+  for (const [a, b] of [["青葉工業株式会社", "赤松工業株式会社"], ["東京青葉システム", "東京赤松システム"], ["株式会社アオゾラネットワーク", "赤松株式会社"], ["HRマネージメント株式会社", "赤松マネージメント"]]) assert.ok(!shareWord(a, b), a);
 });
 console.log(`\n${n}件 ok / ${failed}件 NG`); process.exit(failed ? 1 : 0);

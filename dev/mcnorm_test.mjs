@@ -249,6 +249,35 @@ await t("持株会社：同じ社名の会社が全国に複数あるときは�
   assert.deepEqual(x.rels.map((e) => [e.kind, x.corps[e.p].no, x.corps[e.c].no]), [["holding", "6200000000001", "6200000000002"]]);
 });
 
+await t("旧社名の注記：同じ番号の旧社名の会社は1社に。別の番号だけの会社・別の法人番号の会社・持株会社になった会社はまとめない", async () => {
+  const hj = [H("6500000000001", "株式会社アオックス", "東京都", "港区"), H("6500000000002", "赤松精機株式会社", "東京都", "港区"), H("6500000000003", "白梅ホールディングス株式会社", "東京都", "港区")], at = "東京都港区1";
+  const x = await build(hj, [{ co: "株式会社アオックス", tel: "03-3201-6501", addr: at }, { co: "(株)アオックス(旧社名：青葉電機(株))", tel: "03-3201-6501" }, { co: "青葉電機株式会社", tel: "03-3201-6501" },
+    { co: "株式会社アオックス(旧社名：赤松精機(株))", tel: "03-3201-6502", addr: at }, { co: "赤松精機株式会社", tel: "03-3201-6502", addr: at },
+    { co: "白梅ホールディングス株式会社(旧社名：白梅電機(株))", tel: "03-3201-6503", addr: at }, { co: "白梅電機株式会社", tel: "03-3201-6503" }]);
+  assert.equal(x.corpOf[2], x.corpOf[0]); assert.notEqual(x.corpOf[4], x.corpOf[3], "別の法人番号"); assert.notEqual(x.corpOf[6], x.corpOf[5], "持株会社");
+  const y = await build(hj, [{ co: "(株)アオックス(旧社名：青葉電機(株))", tel: "03-3201-6504", addr: at }, { co: "青葉電機株式会社", tel: "03-3201-6505" }]); assert.notEqual(y.corpOf[0], y.corpOf[1], "番号が違えばまとめない");
+  const z = await build([hj[1]], [{ co: "株式会社アオガキ(旧社名：赤松精機(株))", tel: "03-3201-6506" }, { co: "赤松精機株式会社", tel: "03-3201-6506", addr: at }, { co: "株式会社アオガキ", tel: "06-6201-6507" }]); assert.notEqual(z.corpOf[0], z.corpOf[1], "旧社名の法人がいまもある"); assert.equal(z.corps[z.corpOf[2]].no, "");
+  const v = await build([], [{ co: "株式会社アオガキ(旧社名：青葉電機(株))", tel: "03-3201-6508" }, { co: "青葉電機株式会社", tel: "03-3201-6508" }, { co: "青葉電機株式会社", tel: "092-201-6509" }]); assert.equal(v.corpOf[1], v.corpOf[0]); assert.notEqual(v.corpOf[2], v.corpOf[0], "ほかの番号の行は動かさない");
+});
+await t("閉鎖した会社が持ち主：承継した会社・1つだけの営業中の会社へ移す。営業中が2社・相手に法人番号が無い・ほかの県の閉鎖では動かさない", async () => {
+  const shut = (no, name, pref, city, successor = null) => ({ ...H(no, name, pref, city), closeDate: "2024-04-01", closeCause: "11", successor }), tel = "03-3201-6601", at = "東京都港区1";
+  const own = async (hj, cos, sf) => { const x = await build(hj, cos.map((c) => (typeof c === "string" ? { co: c, tel, addr: at } : { tel, ...c })), { sfRecs: [{ company: sf, phones: [tel] }] }), p = x.phones.find((e) => e.how !== "only"); return p ? [x.corps[x.sites[p.site].corp].name, p.how] : ["", "open"]; };
+  const A = shut("6600000000001", "株式会社アオゾラ", "東京都", "港区"), B = H("6600000000002", "赤松物産株式会社", "東京都", "港区"), C = H("6600000000003", "白梅精機株式会社", "東京都", "港区");
+  assert.deepEqual(await own([A, B], ["株式会社アオゾラ", "赤松物産株式会社"], "株式会社アオゾラ"), ["赤松物産株式会社", "closed"]);
+  assert.deepEqual(await own([{ ...A, successor: C.no }, B, C], ["株式会社アオゾラ", "赤松物産株式会社", "白梅精機株式会社"], "株式会社アオゾラ"), ["白梅精機株式会社", "closed"]);
+  assert.deepEqual(await own([A, B, C], ["株式会社アオゾラ", "赤松物産株式会社", "白梅精機株式会社"], "株式会社アオゾラ"), ["株式会社アオゾラ", "sf"]);
+  assert.deepEqual(await own([{ ...A, successor: "6600000000009" }, B], ["株式会社アオゾラ", "赤松物産株式会社"], "株式会社アオゾラ"), ["株式会社アオゾラ", "sf"], "承継先がこの番号に無い");
+  assert.deepEqual(await own([A, B], ["株式会社アオゾラ", "赤松物産株式会社", "黒松商店", "黒松商店"], "株式会社アオゾラ"), ["株式会社アオゾラ", "sf"], "法人番号の無い会社の行の方が多い");
+  assert.deepEqual(await own([{ ...A, pref: "福岡県" }, B], [{ co: "株式会社アオゾラ" }, "赤松物産株式会社"], "株式会社アオゾラ"), ["株式会社アオゾラ", "sf"], "所在地まで合っていない閉鎖");
+  assert.deepEqual(await own([A], ["株式会社アオゾラ", "赤松物産株式会社"], "株式会社アオゾラ"), ["株式会社アオゾラ", "sf"]);
+  assert.deepEqual(await own([A, B], ["株式会社アオゾラ", "赤松物産株式会社"], "赤松物産株式会社"), ["赤松物産株式会社", "sf"]);
+});
+await t("関係：求人サイトのように共用のドメインでは作らない／持株は名前だけなら同じ県のときだけ", async () => {
+  const u = "https://www.aobajobs-kyujin.jp/x", x = await build([], [{ co: "青葉工業株式会社", tel: "03-3201-6701", url: u }, { co: "赤松工業株式会社", tel: "03-3201-6702", url: u }, { co: "アオゾラ建設株式会社", tel: "03-3201-6703", url: "https://aozora-g.co.jp/" }, { co: "アオゾラ不動産株式会社", tel: "03-3201-6704", url: "https://aozora-g.co.jp/" },
+    { co: "株式会社白梅ホールディングス", tel: "03-3201-6705" }, { co: "株式会社白梅", tel: "092-201-6706" }, { co: "株式会社黒松ホールディングス", tel: "03-3201-6707" }, { co: "株式会社黒松", tel: "03-3201-6708" }]);
+  assert.deepEqual(x.rels.map((e) => [e.kind, e.src, e.p, e.c].join()).sort(), [["group", "domain", x.corpOf[2], x.corpOf[3]].join(), ["holding", "name", x.corpOf[6], x.corpOf[7]].join()].sort());
+});
+
 // ---------------- 国税庁の CSV の1行 ----------------
 await t("国税庁の CSV の1行を読む（法人番号・名前・種別・所在地・閉鎖・承継先・ふりがな）", () => {
   const f = new Array(30).fill("");
