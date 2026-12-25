@@ -26,7 +26,7 @@
 //
 // 既定は下見（何も書かない）。confirm で書いて切り替える。書いた中身は mc_owner_log に残し、undo で戻せる（あとで人が変えたものは戻さない）。
 // 環境変数 MC_OWNER_ONE_OFF=1 で、読み方もトリガーも前の動きに戻る。AI・有料の API は使わない。
-import { dbPool, getSettings, saveSettings, mcBalesMainKey, mcBalesMainCol, BALES_NONE, mcOwnerIndexReset, ownerAliasMap, listUsers, MC_FREED_DUP, mcKeepOf } from "./db.js";
+import { dbPool, saveSettings, mcBalesMainKey, mcBalesMainCol, BALES_NONE, mcOwnerIndexReset, ownerAliasMap, listUsers, MC_FREED_DUP, mcKeepOf } from "./db.js";
 import { ownerOne, setOwnerOne } from "./mcmodel_owner.js";
 import { onNightTick, nightKey, inNight, jstHourNow } from "./mcnight.js";
 import { ensureCompanyTables } from "./mccompany.js";
@@ -206,7 +206,9 @@ async function people(vals) {
   for (const [n, e] of own) if (e) byF.set(fold(n), { name: canon.get(low(e)), email: low(e) });
   //   前に当てた書き方は残す（書き方をそろえたあとは、名字だけの書き方が一覧に無くなって別名を作れないため）。メールが今もある人だけ
   for (const x of old) if (!byF.has(x.f) && x.email && byF.has(x.email)) byF.set(x.f, byF.get(x.email));
-  const of = (name, email) => byF.get(fold(name)) || byF.get(low(email)) || (String(name || "").trim() ? { name: String(name).trim(), email: low(email) || null } : email ? { name: low(email), email: low(email) } : null);
+  //   同じ名前のアカウントが2つある人は、メールが分かっていればそのメールの方（名前だけで当てると、もう片方のアカウントへ書き換わるため。2026-12-25）
+  const same = (name, email) => { const p = email ? byF.get(low(email)) : null; return p && fold(p.name) === fold(name) ? p : null; };
+  const of = (name, email) => same(name, email) || byF.get(fold(name)) || byF.get(low(email)) || (String(name || "").trim() ? { name: String(name).trim(), email: low(email) || null } : email ? { name: low(email), email: low(email) } : null);
   return { byF, of };
 }
 async function savePeople(pp) {
@@ -536,14 +538,24 @@ export async function ownerTidy() {
 }
 
 export async function loadOwnerOne() {
-  const v = off() ? null : ((await getSettings()) || {})[KEY], on = !!(v && v.on);
+  //   getSettings は、DB の準備の前や読めなかったときに空を返す（＝切り替えていない、と区別できない）。起動のたびに前の読み方へ戻っていたので、
+  //   ここでは表を直に読み、読めなければ失敗にして読み直す（2026-12-25）
+  if (!P()) throw new Error("DB の準備がまだです");
+  const v = off() ? null : ((await P().query(`SELECT data->'${KEY}' AS v FROM settings WHERE id = 1`)).rows[0] || {}).v, on = !!(v && v.on);
   if (on) { await ensure(); await installTriggers(); await setLive(true); }
   else if (off()) { await ensure(); await setLive(false); }
   setOwnerOne(on); mcOwnerIndexReset(); return on;
 }
+/** 起動のとき：設定を読めるまで繰り返す（画面の登録は DB の準備より先に走るため、1回目はいつも読めない） */
+export async function ownerBoot({ wait = 1000 } = {}) {
+  for (let i = 0; ; i++) {
+    try { const on = await loadOwnerOne(); console.log(`[mcowner] 所有者の読み方：${on ? "1つ（正本）" : "前のまま"}`); return on; }
+    catch (e) { if (i % 20 === 5) console.warn("[mcowner] 所有者の設定をまだ読めません。読めるまで繰り返します", e.message); await new Promise((r) => setTimeout(r, Math.min(wait * (i + 1), 15e3)).unref?.()); }
+  }
+}
 export function registerMcOwner(app, { adminOnly, me, owners }) {
   _owners = owners || null;
-  loadOwnerOne().catch((e) => { console.warn("[mcowner] 所有者の設定を読めませんでした。1分後にもう一度読みます", e.message); setTimeout(() => loadOwnerOne().catch((x) => console.warn("[mcowner] 所有者の設定を読めませんでした（前の読み方のまま）", x.message)), 60e3).unref?.(); });
+  ownerBoot();
   const pickOf = (v) => { if (!v) return {}; let j = v; if (typeof v === "string") { try { j = JSON.parse(v); } catch { throw bad("pick は {\"会社の鍵\":\"名前\"} の形で渡してください", 400); } } return j && typeof j === "object" ? j : {}; };
   const run = (fn) => adminOnly(async (req, res) => { try { res.json({ ok: true, ...(await fn(req)) }); } catch (e) { res.status(Number(e.code) >= 400 && Number(e.code) < 500 ? Number(e.code) : 500).json({ error: e.message }); } });
   app.get("/api/mccall/owner-one", run((req) => ownerPreview({ kake: true, pick: pickOf((req.query || {}).pick) })));

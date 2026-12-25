@@ -30,7 +30,8 @@ await pgs.start();
 process.env.DATABASE_URL = `postgres://postgres@127.0.0.1:${PORT}/postgres?sslmode=disable`;
 const L0 = console.log, W0 = console.warn, hush = async (fn) => { console.log = console.warn = () => {}; try { return await fn(); } finally { console.log = L0; console.warn = W0; } };
 const D = await import("../server/db.js"), O = await import("../server/mcowner.js"), M = await import("../server/mcmodel_owner.js"), T = await import("../server/mctransfer.js"), FL = await import("../server/mcflow.js"), C = await import("../server/mccompany.js");
-await hush(async () => { await D.initDb().catch(() => {}); await D.mcBalesMainKey(); await C.ensureCompanyTables(); });
+let earlyWaited = true, inited = false; const early = O.ownerBoot({ wait: 20 }).then((v) => { if (!inited) earlyWaited = false; return v; }); await new Promise((r) => setTimeout(r, 100));   // 本番と同じ順（登録 → DB の準備）
+inited = true; await hush(async () => { await D.initDb().catch(() => {}); await D.mcBalesMainKey(); await C.ensureCompanyTables(); });
 const q = (s, p) => D.dbPool().query(s, p);
 const LK = "bales:すべてのリード", SF = "sf:リスト", COL = "operatorName", RUN = "2026-12-20T00:00:00Z", NONE = D.BALES_NONE, HUMAN = "記録した人が決めた時刻";
 await q(`ALTER TABLE mochica_bales_rows ADD COLUMN IF NOT EXISTS id BIGSERIAL`);
@@ -288,6 +289,19 @@ await t("H5 決めた会社を本物の DB で：相手の約束・追いかけ�
   await q(`UPDATE mc_call_leads SET locked_by='mori@x.jp', locked_at=now() - interval '20 minutes' WHERE id=$1`, [l2]); const v = await O.ownerPreview(); assert.deepEqual(v.busy.map((x) => [x.id, x.who]), [[l2, "森康晴"]]);
   await assert.rejects(() => hush(() => O.ownerMerge({ expect: v.changes })), /開かれている会社/); assert.equal(await snap(), a); assert.equal(M.ownerOne(), false);
   await q(`UPDATE mc_call_leads SET locked_at=now() - interval '31 minutes' WHERE id=$1`, [l2]); assert.equal((await O.ownerPreview()).busy.length, 0); await q(`UPDATE mc_call_leads SET locked_by=NULL`);
+});
+await t("I1 起動の順：DB の準備ができる前・設定を読めない間は待ち、読めたら「1つ」に戻る（起動のたびに前の読み方へ戻らない）", async () => {
+  assert.equal(await early, false, "切り替えていないときは前の読み方"); assert.ok(earlyWaited, "DB の準備の前に、読めたことにした");
+  const p = await O.ownerPreview(), r = await hush(() => O.ownerMerge({ expect: p.changes })); M.setOwnerOne(false);
+  await q(`ALTER TABLE settings RENAME TO settings_x`); let done = false; const b = hush(() => O.ownerBoot({ wait: 20 })).then((v) => { done = true; return v; });
+  await new Promise((x) => setTimeout(x, 300)); assert.equal(done, false); assert.equal(M.ownerOne(), false); await q(`ALTER TABLE settings_x RENAME TO settings`);
+  assert.equal(await b, true); assert.equal(M.ownerOne(), true); await hush(() => O.ownerUndo({ runId: r.runId }));
+});
+await t("I2 同じ名前のアカウントが2つある人：切り替えたあとの点検で、もう片方のアカウントへ書き換えない", async () => {
+  for (const e of ["tw1@x.jp", "tw2@x.jp"]) await q(`INSERT INTO users (email, name, pass_hash) VALUES ($1,'双子 太郎','x')`, [e]);
+  await row("twin1", { cid: 501 }); await row("twin2", { cid: 502 }); const a1 = await lead("twin1", "tw1@x.jp"), a2 = await lead("twin2", "tw2@x.jp");
+  const p = await O.ownerPreview(), r = await hush(() => O.ownerMerge({ expect: p.changes })); assert.equal((await O.ownerPreview()).changes, 0); await hush(() => O.ownerTidy());
+  assert.equal(await to(a1), "tw1@x.jp"); assert.equal(await to(a2), "tw2@x.jp"); await hush(() => O.ownerUndo({ runId: r.runId }));
 });
 await t(`F 重さ：主のリスト${Number(process.env.MCOWNER_N || SCALE.leads)}行`, async () => {
   const n = Number(process.env.MCOWNER_N || SCALE.leads), ks = [], ds = []; for (let i = 0; i < n; i++) { ks.push(`p${i}`); ds.push(JSON.stringify({ companyName: `会社${i}`, [COL]: ["趙", "足立", "森康晴", "岩浪 大己", ""][i % 5] })); }
