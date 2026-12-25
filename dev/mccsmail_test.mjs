@@ -118,8 +118,8 @@ const dir = process.env.MCCALL_TEST_PGLITE;
 if (!dir) console.log("skip：MCCALL_TEST_PGLITE が無いので、API の試験は飛ばします");
 else {
   const { PGlite } = await import(pathToFileURL(path.join(dir, "node_modules/@electric-sql/pglite/dist/index.js")).href);
-  const db = new PGlite(); const writes = [], hooks = { sending: null }; let watch = false;   // sending：「送信中」の印を付けた直後に割り込むもの（もう1台のサーバーのかわり）
-  const pool = { query: async (q, a) => { if (watch && !/^\s*SELECT/i.test(q)) writes.push(q); if (hooks.sending && /SET status='sending'/.test(q)) { const f = hooks.sending; hooks.sending = null; const r = await db.query(q, a); await f(); return { rows: r.rows, rowCount: r.affectedRows }; } const r = await db.query(q, a); return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length }; } };
+  const db = new PGlite(); const writes = [], hooks = { sending: null, noSent: false }; let watch = false;   // sending：「送信中」の印を付けた直後に割り込むもの（もう1台のサーバーのかわり）
+  const pool = { query: async (q, a) => { if (watch && !/^\s*SELECT/i.test(q)) writes.push(q); if (hooks.noSent && /SET status='sent'/.test(q)) return { rows: [], rowCount: 0 }; if (hooks.sending && /SET status='sending'/.test(q)) { const f = hooks.sending; hooks.sending = null; const r = await db.query(q, a); await f(); return { rows: r.rows, rowCount: r.affectedRows }; } const r = await db.query(q, a); return { rows: r.rows, rowCount: r.affectedRows ?? r.rows.length }; } };
   await pool.query(`CREATE TABLE mochica_miitel_events (id TEXT PRIMARY KEY, received_at TIMESTAMPTZ DEFAULT now(), title TEXT, started_at TIMESTAMPTZ, payload JSONB)`);
   const routes = [], app = Object.fromEntries(["get", "post", "put"].map((m) => [m, (p, fn) => routes.push({ m: m.toUpperCase(), re: new RegExp("^" + p.replace(/:(\w+)/g, "(?<$1>[^/]+)") + "$"), fn })]));
   const CS = "cs@example.com";
@@ -132,13 +132,14 @@ else {
   const soon = (n) => { const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); }, CY = soon(2);
   const A = "001000000000001", B = "001000000000002", never = () => { throw new Error("呼んではいけない"); };
   const cust = [A, B].map((id, i) => ({ id: id + "AAA", name: `株式会社テスト${i}`, inCsv: true, active: true, state: i ? "churn" : "active", csvRow: { end: CY, plan: "ライト" } }));
-  let sfDown = false, google = true, admin = true, NOW = Date.now(), raise = null, price = 1, fromAddr = "", status = "ユーザー", flag = {}, cons = () => [{ Id: "003000000000001AAA", AccountId: A + "AAA", Name: "山田 花子", Email: "yamada@example.jp", ...flag }], sfRaise = null, sfLate = false, wide = [], mailSf = true, setOk = true, onSend = null, onTask = null, hang = null; const mails = [], tasks = [];
+  let sfDown = false, google = true, admin = true, NOW = Date.now(), raise = null, price = 1, fromAddr = "", status = "ユーザー", flag = {}, cons = () => [{ Id: "003000000000001AAA", AccountId: A + "AAA", Name: "山田 花子", Email: "yamada@example.jp", ...flag }], sfRaise = null, sfLate = false, wide = [], mailSf = true, leads = [], leadSf = true, setOk = true, onSend = null, onTask = null, hang = null; const mails = [], tasks = [];
   const front = { Id: "o1", Account__c: A + "AAA", CreatedDate: new Date().toISOString(), front_PIC__c: "003000000000001AAA", front_PIC__r: { Name: "山田 花子", Email: "yamada@example.jp", AccountId: A + "AAA" } };
   const mem = (email, name) => ({ email, name, active: true, businesses: ["MOCHICA"], biz_roles: { MOCHICA: ["cs"] } });
   const deps = { pool, mailSfTimeoutMs: 300, mochicaSet: async () => new Set([CS, TRIAL_USER, "naibu", "noname@example.com"]), isAdmin: () => admin, custData: async () => ({ rows: cust, csv: true, sfBase: "", notes: [] }), csvAccounts: async () => [], custVer: () => 0,
     listMembers: async () => [mem(CS, "試験 太郎"), mem(TRIAL_USER, "試験 次郎")], getSettings: async () => { if (!setOk) throw new Error("設定"); return {}; }, isConnected: async () => google, fromOf: async (u) => fromAddr || u, now: () => NOW, mailPageOpen: true,
     gmailSend: async (u, o) => { await new Promise((r) => setTimeout(r, 5)); if (raise) throw raise; mails.push({ u, ...o }); return { id: "g" + mails.length }; },
     sfQueryAll: async (_o, q) => { if (sfDown) throw new Error("SF"); if (/FROM PricebookEntry/.test(q)) return priceRows.map((x) => ({ ...x, UnitPrice: x.UnitPrice * price })); if (/FROM Onboading__c/.test(q)) return q.includes(A) ? [front] : []; if (/FROM Task/.test(q)) { if (onTask) await onTask(); } if (/FROM Task/.test(q)) return tasks.filter((t) => !t.hidden).map((t, i) => ({ Id: t.id, Description: t.Description })); if (/FROM Account WHERE/.test(q)) return [{ Id: A, acount_status__c: status }];
+      if (/FROM Lead WHERE Email/.test(q)) { if (!leadSf) throw new Error("SF"); assert.match(q, /HasOptedOutOfEmail = true/); return leads.filter((x) => q.includes(`'${x}'`)).map(() => ({ Id: "00Q1" })); }
       if (/FROM Contact WHERE Email/.test(q)) { if (!mailSf) throw new Error("SF"); assert.match(q, /HasOptedOutOfEmail/); return [...cons(), { Id: "003000000000099AAA", AccountId: "001000000000009AAA", Name: "別 太郎", Email: "betsu@example.jp", Account: { Name: "別会社" } }, ...wide].filter((x) => q.includes(`'${String(x.Email).toLowerCase()}'`)); } if (/FROM Contact/.test(q)) return cons(); if (/FROM OpportunityLineItem/.test(q)) return [L("o", "ミニマムプラン", "2026-02-01"), L("o", "lineLight", "2026-02-01")]; return []; },
     sfOperator: async () => "x", sfActor: async (rq) => rq.user, sfUserIdByEmail: async () => "005x",
     createTask: async (o, d) => { if (hang) await hang; await new Promise((r) => setTimeout(r, 5)); if (sfRaise && !sfLate) throw sfRaise; tasks.push({ id: "00T" + (tasks.length + 1), o, ...d }); if (sfRaise) throw sfRaise; return { id: tasks.at(-1).id }; }, updateTask: never, sfUpdateMany: never, sfCreate: never, sfUpdate: never, createCalendarEvent: never, deleteCalendarEvent: never, listCalendarEvents: async () => [] };
@@ -298,6 +299,12 @@ else {
   wide = dupC({ Name: "山田 花子（退職）" }); r = await ready(); assert.ok(r.ready && has(r.alerts, /「旧名の会社」のほうでは.*退職/)); wide = dupC({ IsEmailBounced: true }); assert.ok(has((await ready()).alerts, /「旧名の会社」のほうに.*届かなかった/));
   wide = Array.from({ length: 200 }, () => dupC({})[0]); await why0(/多すぎて/); wide = [];
   await late(/旧名の会社/, async () => { wide = dupC({ HasOptedOutOfEmail: true }); }, async () => { wide = []; });
+  // この会社の人でも、会社の一覧（1,000人まで）に載らなかった人の配信停止を見る
+  wide = dupC({ AccountId: A + "AAA", HasOptedOutOfEmail: true }); await why0(/この会社の取引先責任者のほうで.*配信停止/); wide = [];
+  flag = { HasOptedOutOfEmail: true }; assert.equal((await post("draft", b())).stops.filter((s) => /配信停止/.test(s)).length, 1, "同じことを2回出さない"); flag = {};
+  // リードにだけ付いた配信停止：印があれば止める・読めなければ止める・無ければ送れる
+  leads = ["yamada@example.jp"]; await why0(/リードで.*配信停止/); leads = ["betsu@example.jp"]; assert.ok((await ready()).ready, "ほかの人のリードの印では止めない"); leads = [];
+  leadSf = false; await why0(/リードの配信停止を確かめられません/); leadSf = true; await late(/リードで.*配信停止/, async () => { leads = ["yamada@example.jp"]; }, async () => { leads = []; }); assert.ok((await ready()).ready);
   mailSf = false; r = await post("draft", b()); assert.ok(has(r.stops, /SF で宛先の会社を確かめられません/) && !has(r.alerts, /手入力/), "SF 全体を見られなければ止める"); assert.equal((await ready()).ready, false); mailSf = true;
   // 控えに手で足した、SF に1件も無いアドレス
   const pid2 = (await db.query("INSERT INTO mc_cs_people (aid, name, email) VALUES ($1,'新任 三郎','typo@exmaple.jp') RETURNING id", [A])).rows[0].id; k = await ready({ who: "p:" + pid2 }); assert.ok(k.ready && has(k.alerts, /SF に無い手入力のアドレスです/), k.stops.join()); assert.match((await post("send", { id: k.id, ack: false })).error, /赤い注意/); await db.query("DELETE FROM mc_cs_people");
@@ -349,9 +356,11 @@ else {
   { const d = await post("draft", b(Q2)); assert.ok(has(d.warns, /自動で見られなくなります/)); }
   raise = new Error("Gmail送信 400: bad"); await send(); assert.equal((await page(e1.pageUrl)).code, 200, "送れなかったら、前のページは残す");
   raise = new Error("fetch failed"); const [e2] = await send(); raise = null; assert.equal((await page(e1.pageUrl)).code, 200, "届いたか分からない間も残す"); await post("settle", { id: e2.id, sent: true }); assert.deepEqual([(await page(e1.pageUrl)).code, (await page(e2.pageUrl)).code], [410, 200], "届いていたと決めたら、前のページを取り消す");
-  await db.query("UPDATE mc_cs_mails SET at=now() - interval '2 days'"); const other = await put({ kind: "quote", cycle: soon(3) }); await db.query("UPDATE mc_cs_mails SET token='tk', valid='2099-01-01' WHERE id=$1", [other]); await db.query("UPDATE mc_cs_mails SET at=now() - interval '2 days'");
-  const [e3, z3] = await send(); assert.equal(z3.code, 200); assert.deepEqual([(await page(e2.pageUrl)).code, (await page(e3.pageUrl)).code, (await row(other)).revoked_at], [410, 200, null], "別の更新月の見積書には触らない"); assert.ok(has(e3.alerts, /自動では取り消しません/)); assert.match((await row(e2.id)).revoked_by, /送り直し/);
+  await db.query("UPDATE mc_cs_mails SET at=now() - interval '2 days'"); const other = await put({ kind: "quote", cycle: soon(3) }); await db.query("UPDATE mc_cs_mails SET token='tk', valid='2099-01-01' WHERE id=$1", [other]); const alien = await put({ aid: B, kind: "quote" }); await db.query("UPDATE mc_cs_mails SET token='tk2', valid='2099-01-01' WHERE id=$1", [alien]); await db.query("UPDATE mc_cs_mails SET at=now() - interval '2 days'");
+  const [e3, z3] = await send(); assert.equal(z3.code, 200); assert.deepEqual([(await page(e2.pageUrl)).code, (await page(e3.pageUrl)).code, (await row(other)).revoked_at], [410, 200, null], "別の更新月の見積書には触らない"); assert.equal((await row(alien)).revoked_at, null, "別の会社（同じ更新月）の見積書には触らない"); assert.ok(has(e3.alerts, /自動では取り消しません/)); assert.match((await row(e2.id)).revoked_by, /送り直し/);
   assert.equal(await n("SELECT count(*)::int AS n FROM mc_cs_history WHERE body LIKE '見積もりを送り直したので%'"), 2);
+  // 「送った」の印が付かなかったら、前のページを残す
+  await db.query("UPDATE mc_cs_mails SET at=now() - interval '2 days'"); hooks.noSent = true; const [e4] = await send(); hooks.noSent = false; assert.deepEqual([(await row(e4.id)).status, (await row(e3.id)).revoked_at], ["sending", null], "送った印が無い間は、前のページを残す");
   // 日程調整メールを送っても、見積書は取り消さない
   k = await ready(); assert.equal((await post("send", { id: k.id })).code, 200); assert.equal((await page(e3.pageUrl)).code, 200);
   // API の鍵には見積書の URL を渡さない

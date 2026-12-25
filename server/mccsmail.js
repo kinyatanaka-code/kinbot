@@ -417,8 +417,13 @@ export function registerMcCsMail(app, deps) {
         let read = true;
         const rows = (await sfQueryAll(await owner(req), `SELECT Id, Name, Title, AccountId, Account.Name, HasOptedOutOfEmail, IsEmailBounced FROM Contact WHERE Email = '${low(to).replace(/[\\']/g, "\\$&")}' LIMIT ${SAME_MAX}`, SAME_MAX).catch(() => { stops.push("SF で宛先の会社を確かめられませんでした。少し待ってから、もう一度開いてください。"); read = false; return []; })) || [];
         const mine = (x) => !!sfId && p15(x.AccountId) === p15(sfId), far = rows.filter((x) => !mine(x)), o = far[0], at = (x) => `別の取引先「${(x.Account || {}).Name || "名前の分からない取引先"}」`;
+        // リードにだけ印が付いていることもある（商談になる前に断った人など）。本人が断っているのは同じなので止める
+        const lead = (await sfQueryAll(await owner(req), `SELECT Id FROM Lead WHERE Email = '${low(to).replace(/[\\']/g, "\\$&")}' AND HasOptedOutOfEmail = true LIMIT 1`, 1).catch(() => { stops.push("SF のリードの配信停止を確かめられませんでした。少し待ってから、もう一度開いてください。"); return []; })) || [];
+        if (lead.length) stops.push("この宛先は、SF のリードで「メール送信の除外（配信停止）」になっています。送ってよいか電話などで確かめてください。");
         if (rows.length >= SAME_MAX) stops.push("この宛先のアドレスは SF に多すぎて、配信停止の人がいるかを確かめきれません。別の宛先を選んでください。");
-        if (far.some((x) => x.HasOptedOutOfEmail === true)) stops.push(`この宛先は、SF の${at(far.find((x) => x.HasOptedOutOfEmail === true))}のほうで「メール送信の除外（配信停止）」になっています。送ってよいか電話などで確かめて、SF の印を直してから送ってください。`);
+        // この会社の人も、この検索の結果で見る（会社の一覧は1,000人までなので、それより多い会社では見落とす）。一覧のほうでもう止まっていれば、同じことを2回出さない
+        const out = far.find((x) => x.HasOptedOutOfEmail === true) || rows.find((x) => x.HasOptedOutOfEmail === true);
+        if (out && !(t.stop && mine(out))) stops.push(`この宛先は、SF の${mine(out) ? "この会社の取引先責任者" : at(out)}のほうで「メール送信の除外（配信停止）」になっています。送ってよいか電話などで確かめて、SF の印を直してから送ってください。`);
         const gone = far.find(goneName), back = far.find((x) => x.IsEmailBounced === true);
         if (gone) alerts.push(`同じアドレスの人が、SF の${at(gone)}のほうでは「${line([gone.Name, gone.Title].filter(Boolean).join("・"), 60)}」となっていて、退職か異動をしたようです。今もこの会社の担当か確かめてください。`);
         if (back) alerts.push(`この宛先は、SF の${at(back)}のほうに「前に送ったメールが届かなかった」と記録されています。アドレスが今も使われているか確かめてください。`);
