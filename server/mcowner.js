@@ -45,6 +45,8 @@ export const PICKED = {
   c4948: ["ニッポー", "重永 浩汰"], c144262: ["DAIWA", "内藤 賴郁亜"], c10212: ["技研製作所", "小賀坂"], c3046: ["中山組", "内藤 賴郁亜"], c15488: ["東亜工業", "森康晴"],
   c3897: ["ネットワーク", "足立"], c37229: ["鳥取西部農業協同組合", "足立"], c30141: ["トラストライフ", "小賀坂"], c37020: ["大東建託リーシング", "内藤 賴郁亜"],
   c7346: ["オティックス", "小賀坂"], c7440: ["ジャノメ", "小賀坂"], c4441: ["児湯食鳥", "小賀坂"], c5631: ["鎌田建設", "重永 浩汰"],
+  //   愛誠会の3つ目のリード（20246）。会社の番号がまだ付いていない行で、上の番号では当たらないため行の鍵で当てる
+  "rbales:すべてのリード|c532320ebdb771a3775059d3ab7eb218c6359713": ["愛誠会", "重永 浩汰"],
 };
 const coKey = (s) => String(s || "").normalize("NFKC").replace(/株式会社|\(株\)|㈱|[\s　]+/g, "");
 const P = () => dbPool();
@@ -348,7 +350,7 @@ export function planOwners({ rows, leads }, of, prevAt = new Map(), { keep = new
   //   決めた会社と同じ社名なのに、会社の番号が違うもの（1人に決めたつもりでも、別の会社として別の人に残るため、下見で知らせる）
   if (first) {
     const nk = (v) => coKey(v).replace(/^(社会福祉法人|医療法人)/, ""), G2 = new Map(decided.filter((d) => PICKED[d.k]).map((d) => [nk(d.co), d.k]));
-    for (const [k, x] of G) { const d = G2.get(nk(coOf(x))); if (d && d !== k) twins.push({ k, co: coOf(x), of: d, owner: (owners.get(k) || {}).name || "", leads: x.leads.map((c) => c.id) }); }
+    for (const [k, x] of G) { const d = G2.get(nk(coOf(x))); if (d && d !== k && !PICKED[k]) twins.push({ k, co: coOf(x), of: d, owner: (owners.get(k) || {}).name || "", leads: x.leads.map((c) => c.id) }); }
   }
   const seen = new Set(); W.rows = W.rows.filter((r) => { const s = `${r.l}|${r.k}`; if (seen.has(s)) return false; seen.add(s); return true; });
   //   守る会社が、だれのものでもなくなる・別の人へ移る（人が決めたものを除く）・担当のメールが分からず空になるなら、切り替えを止める材料にする

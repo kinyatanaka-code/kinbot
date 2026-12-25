@@ -252,9 +252,12 @@ await t("H4 1社ずつ決めた17社：仮の規則で別の人になる形で�
   const E = { "重永 浩汰": "s@x", "足立": "a@x", "小賀坂": "k@x", "趙": "c@x", "内藤 賴郁亜": "n@x", "森康晴": "m@x" }, byE = Object.fromEntries(Object.entries(E).map(([n, e]) => [e, n]));
   const of = (n, e) => { const x = E[n] ? n : byE[e] || n || e; return x ? { name: x, email: E[x] || null } : null; };
   const want = { c20080: "重永 浩汰", c4841: "足立", c26142: "小賀坂", c2656: "趙", c4948: "重永 浩汰", c144262: "内藤 賴郁亜", c10212: "小賀坂", c3046: "内藤 賴郁亜", c15488: "森康晴", c3897: "足立", c37229: "足立", c30141: "小賀坂", c37020: "内藤 賴郁亜", c7346: "小賀坂", c7440: "小賀坂", c4441: "小賀坂", c5631: "重永 浩汰" };
-  assert.deepEqual(Object.fromEntries(Object.entries(O.PICKED).map(([k, v]) => [k, v[1]])), want);
+  const cs = Object.entries(O.PICKED).filter(([k]) => k[0] === "c"); assert.deepEqual(Object.fromEntries(cs.map(([k, v]) => [k, v[1]])), want);
+  //   番号の無い行（愛誠会の3つ目のリード）も同じ人に寄る
+  const [rk0] = Object.keys(O.PICKED).filter((k) => k[0] === "r"), [rl, rk1] = rk0.slice(1).split("|"), lone = O.planOwners({ rows: [], leads: [{ id: 1, l: rl, k: rk1, c: null, company: "社会福祉法人愛誠会", e: "k@x", at: 1, cur: true }] }, of);
+  assert.ok(lone.guard.ok); assert.deepEqual(lone.W.leads.map((x) => [x.id, x.n]), [[1, "s@x"]]); assert.equal(lone.owners.get(rk0).name, "重永 浩汰");
   const leads = [], keep = new Map(); let id = 0;
-  for (const [k, [co, w]] of Object.entries(O.PICKED)) { const rival = w === "趙" ? "a@x" : "c@x", third = w === "森康晴" ? "n@x" : "m@x";
+  for (const [k, [co, w]] of cs) { const rival = w === "趙" ? "a@x" : "c@x", third = w === "森康晴" ? "n@x" : "m@x";
     //   ほかの人の方が約束があって新しい（仮の規則ならその人）・決めた人は古い印だけ・3人目は手付かず
     for (const [e, chase, at] of [[rival, true, "2026-12-24"], [E[w], false, "2026-11-01"], [third, false, "2026-12-20"]]) { const rk = `${k}-${++id}`; leads.push({ id, l: LK, k: rk, c: k.slice(1), company: `株式会社 ${co}`, e, chase, next_at: at, last_at: at, created_at: at, cur: true, an: "x" }); if (e !== third) keep.set(`${LK}|${rk}`, ["cx"]); } }
   const p = O.planOwners({ rows: [], leads }, of, new Map(), { keep }); assert.ok(p.guard.ok, JSON.stringify(p.guard)); assert.equal(p.split.length, 17); assert.ok(p.split.every((x) => x.picked)); assert.equal(p.decided.filter((d) => d.ok && d.to === d.want).length, 17);
