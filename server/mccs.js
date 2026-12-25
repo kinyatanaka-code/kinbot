@@ -946,7 +946,7 @@ export function registerMcCs(app, deps = {}) {
   registerMcCsSfFix(app, { P, guard, who, isAdmin, sfQueryAll: deps.sfQueryAll, sfActor: deps.sfActor, sfUpdateMany: deps.sfUpdateMany, sfCreate: deps.sfCreate });
   // ---- ワンボタンの日程調整メール・更新見積もり。中身は server/mccsmail.js（2026-12-25 福井さん）----
   mailApi = registerMcCsMail(app, { P, guard, who, acctOf, rowEnd, stages: RENEW_STAGES, isAdmin, hist, touch, renewAdvance, peopleOf: ppl.listOf, sfQueryAll: deps.sfQueryAll, sfOperator: deps.sfOperator, sfActor: deps.sfActor,
-    getSettings: deps.getSettings, isConnected: deps.isConnected, gmailSend: deps.gmailSend, fromOf: deps.fromOf, now: deps.now, pageOpen: deps.mailPageOpen });
+    getSettings: deps.getSettings, isConnected: deps.isConnected, gmailSend: deps.gmailSend, fromOf: deps.fromOf, now: deps.now, pageOpen: deps.mailPageOpen, createTask: deps.createTask, sfUserIdByEmail: deps.sfUserIdByEmail });
   // ---- 採用担当者の顔（MiiTel の録画から切り抜く）。中身は server/mccsface.js（2026-12-21 福井さん）----
   //   AI に「当社の人」の名前を渡して、先方の人の顔だけを選ばせる
   registerMcCsFace(app, { P, guard, who, acctOf, isAdmin, titleHasCompany, likeWords, askVision: deps.askVision, faceAccTtl: deps.faceAccTtl,

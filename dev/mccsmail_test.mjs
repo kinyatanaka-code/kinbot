@@ -5,17 +5,34 @@ import path from "node:path";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { perf, rowsOf, BUDGET } from "./mcperf.mjs";
-import { ITEMS, planOf, priceMap, quoteOf, termOf, lastDeal, checkTo, gate, stageOf, canUse, frontOf, live, newToken, TOKEN_RE, surelyFailed, goneHtml, TRIAL_USER, STAGE2_MAX, PAGE_OPEN } from "../server/mccsmail.js";
+import { ITEMS, planOf, priceMap, quoteOf, termOf, lastDeal, checkTo, gate, stageOf, canUse, frontOf, live, newToken, TOKEN_RE, surelyFailed, goneHtml, TRIAL_USER, STAGE2_MAX, PAGE_OPEN, STAGE_WORDS, RESUME_WORDS, confOf, capStop, DAY, bareName, textStops, sfMailTask, sfMark, surelyNoTask } from "../server/mccsmail.js";
 import { registerMcCs, planPrice } from "../server/mccs.js";
 
 let pass = 0; const ok = (n) => { pass++; console.log("ok", n); };
 const PRICE = { "スタンダード": 780000, "ミドルプラン": 600000, "ミニマムプラン": 420000, "データ利用プラン": 60000, lineLight: 60000, lineStd: 180000, richMenu: 120000 };
 const priceRows = Object.entries(ITEMS).map(([k, it]) => ({ Product2: { Name: it.sf }, UnitPrice: PRICE[k] }));
 
-{ // 送る道は1つだけ・自動で回るもの・SF への書き込みが無いこと
+{ // 送る道は1つだけ・自動で回るものが無いこと・SF に書くのは活動を作る1か所だけ
   const src = readFileSync(new URL("../server/mccsmail.js", import.meta.url), "utf8").split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
-  assert.equal(src.match(/await gmail\(/g).length, 1); assert.ok(!/setInterval|gmailCreateDraft|sfCreate|sfUpdate|createTask|callLLM|fetch\(/.test(src));
-  ok("送る場所は1つ・自動送信なし・SF に書かない");
+  assert.equal(src.match(/await gmail\(/g).length, 1); assert.ok(!/setInterval|gmailCreateDraft|sfCreate\b|sfUpdate|updateTask|callLLM|fetch\(/.test(src)); assert.equal(src.match(/await createTask\(/g).length, 1);
+  ok("送る場所は1つ・自動送信なし・SF に書くのは活動だけ");
+}
+{ // 設定が読み取れないときは止まる側・1日の上限・文面の抜け・SF の活動の中身
+  const c = (s, x, env) => confOf([s === undefined ? null : { key: "mailStage", val: s }, x === undefined ? null : { key: "mailStop", val: x }].filter(Boolean), env);
+  assert.deepEqual([c().stage, c().stop, c({ stage: 3 }).stop, c({ stage: 3 }, { stop: false }).stop], [1, "", "", ""]);
+  for (const s of [null, {}, { stage: "3" }, { stage: 9 }, 3]) assert.ok(c(s).stage === 1 && c(s).stop && c(s).bad, "段階がおかしければ全部止める");
+  for (const x of [null, {}, { stop: true }, { stop: "no" }, 1]) assert.ok(c({ stage: 3 }, x).stop, "停止の印がおかしければ止める"); assert.ok(c({ stage: 3 }, { stop: false }, { MC_CS_MAIL_OFF: "1" }).stop);
+  const k = (o, p) => capStop({ stage: 3, trial: false, aid: "a", c: { me: 0, all: 0, company: 0, trial: 0, aids: [], ...o }, ...p });
+  assert.equal(k({}), ""); assert.equal(k({ me: DAY.me - 1 }), ""); assert.match(k({ me: DAY.me }), /今日/); assert.ok(k({ all: DAY.all })); assert.ok(k({ company: DAY.company })); assert.equal(k({ me: DAY.me }, { add: 0 }), ""); assert.ok(k({ trial: DAY.trial }, { trial: true })); assert.equal(k({ me: 99 }, { trial: true }), "");
+  assert.ok(k({ aids: ["1", "2", "3", "4", "5"] }, { stage: 2 })); assert.ok(k({ aids: ["1", "2", "3", "4", "5", "a"] }, { stage: 2, add: 0 }), "2つのサーバーで同時に数えても6社目は止まる");
+  const T = (o) => textStops({ subject: "件名", body: "株式会社甲\n山田 様\nhttps://e.test/mb/me 60,000円", company: "株式会社甲", person: "山田", kind: "sched", url: "https://e.test/mb/me", base: "https://e.test", ...o });
+  assert.deepEqual(T({}), []);
+  for (const o of [{ company: "" }, { company: "株式会社乙" }, { person: "佐藤" }, { body: "株式会社甲\n 様\n山田 様" }, { subject: "undefined" }, { body: "株式会社甲\n山田 様\n合計：0円" }, { subject: "{会社名}" }, { body: "株式会社甲\n山田 様\nhttps://e.test/mb/other" }, { body: "株式会社甲\n山田 様\nhttps://e.test/mq/abc" }]) assert.ok(T(o).length, JSON.stringify(o));
+  assert.deepEqual(["山田 花子様", "山田さん", " 山田 ", "様"].map(bareName), ["山田 花子", "山田", "山田", ""]);
+  const url = "https://e.test/mq/" + newToken(), t = sfMailTask({ id: 12, what_id: "a01", contact_id: "", kind: "quote", cycle: "2027-01", person: "山田", to_addr: "y@example.jp", subject: `見積もり ${url}`, sender_name: "試験", resend_why: url, quote: { items: [{ name: "A" }], total: 528000, valid: "2027-01-24" } }, "2026-12-25");
+  assert.ok(!JSON.stringify(t).includes("/mq/"), "見積書の URL は残さない"); assert.deepEqual([t.WhatId, t.Subject, t.Status, "WhoId" in t], ["a01", "2026-12-25_メール_試験", "完了", false]); assert.ok(t.Description.includes(sfMark(12)) && t.Description.includes("528,000円"));
+  assert.ok(surelyNoTask(new Error("SF task 400: x")) && !surelyNoTask(new Error("SF task 503: x")) && !surelyNoTask(new Error("fetch failed")));
+  ok("設定が読めない・上限・文面の抜け・SF の活動の中身");
 }
 { // 段階の守り
   for (const v of [undefined, null, {}, { stage: "3" }, { stage: 0 }, { stage: 4 }, 3]) assert.equal(stageOf(v), 1, "おかしな設定はいちばんせまい段階");
@@ -66,7 +83,10 @@ const L = (o, k, at, price = PRICE[k]) => ({ OpportunityId: o, Opportunity: { Cl
   const C = [{ Id: "003000000000001AAA", Name: "今", Email: "Now@example.jp" }, { Id: "003000000000002AAA", Name: "前", Email: "old@example.jp" }], ppl = [{ sfid: "003000000000002", name: "前", status: "left", reason: "退職", email: "" }];
   assert.deepEqual(checkTo("now@example.jp", { people: ppl, contacts: C }), {});
   assert.match(checkTo("old@example.jp", { people: ppl, contacts: C }).stop, /外れた/);
-  assert.ok(checkTo("x@example.jp", { people: ppl, contacts: C }).warn);
+  assert.ok(checkTo("x@example.jp", { people: ppl, contacts: C }).unknown);
+  const one = (o, p) => checkTo("a@example.jp", { contacts: [{ Id: "003000000000005AAA", Name: "鈴木 一", Email: "a@example.jp", ...o }], ...p });
+  assert.match(one({ Name: "鈴木 一（退職）" }).stop, /退職/); assert.match(one({ Title: "2025年退社" }).stop, /退職/); assert.match(one({ HasOptedOutOfEmail: true }).stop, /配信停止/); assert.match(one({ IsEmailBounced: true }).alerts[0], /届かなかった/);
+  assert.match(one({}, { people: [{ status: "left", name: "鈴木一" }] }).stop, /外れた/, "番号もメールも無い控えは名前で当てる"); assert.match(one({}, { person: "山田" }).alerts[0], /鈴木 一/); assert.deepEqual([one({}, { person: "鈴木" }), one({}, { person: "鈴木　一" }), one({}, { person: "" })], [{}, {}, {}]);
   for (const v of ["", "a", "a@example.jp, b@example.jp", "a@example.jp\nBcc: b@example.jp", "x@neo-career.co.jp"]) assert.ok(checkTo(v, { contacts: C }).stop, v);
   assert.deepEqual(checkTo("saiyo@example.jp", { people: ppl, contacts: [{ Id: C[1].Id, Email: "saiyo@example.jp" }, { Id: C[0].Id, Email: "saiyo@example.jp" }] }), {}, "共用のアドレスは、残っている人がいれば止めない");
   ok("前回の受注・宛先の確かめ");
@@ -88,24 +108,27 @@ else {
   await pool.query(`CREATE TABLE mochica_miitel_events (id TEXT PRIMARY KEY, received_at TIMESTAMPTZ DEFAULT now(), title TEXT, started_at TIMESTAMPTZ, payload JSONB)`);
   const routes = [], app = Object.fromEntries(["get", "post", "put"].map((m) => [m, (p, fn) => routes.push({ m: m.toUpperCase(), re: new RegExp("^" + p.replace(/:(\w+)/g, "(?<$1>[^/]+)") + "$"), fn })]));
   const CS = "cs@example.com";
-  const call = async (m, url, { user = TRIAL_USER, body } = {}) => {
+  const call = async (m, url, { user = TRIAL_USER, body, imp } = {}) => {
     const r = routes.find((x) => x.m === m && x.re.test(url)); assert.ok(r, url);
     let code = 200, out, head = {}; const res = { status(c) { code = c; return this; }, set(h) { Object.assign(head, h); return this; }, json(j) { out = j; }, type() { return this; }, send(s) { out = /^\s*\{/.test(s) ? JSON.parse(s) : { html: s }; } };
-    await r.fn({ user, params: { ...(url.match(r.re).groups || {}) }, body, query: {} }, res); return { code, head, ...out };
+    await r.fn({ user, impersonatorFrom: imp === "token" ? null : imp || null, viaToken: imp === "token", params: { ...(url.match(r.re).groups || {}) }, body, query: {} }, res); return { code, head, ...out };
   };
   // 更新月は今の先の月で作る（試験の日付が過ぎても壊れないように）
   const soon = (n) => { const d = new Date(); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); }, CY = soon(2);
   const A = "001000000000001", B = "001000000000002", never = () => { throw new Error("呼んではいけない"); };
   const cust = [A, B].map((id, i) => ({ id: id + "AAA", name: `株式会社テスト${i}`, inCsv: true, active: true, state: i ? "churn" : "active", csvRow: { end: CY, plan: "ライト" } }));
-  let sfDown = false, google = true, admin = true, NOW = Date.now(), raise = null, price = 1; const mails = [];
+  let sfDown = false, google = true, admin = true, NOW = Date.now(), raise = null, price = 1, fromAddr = "", status = "ユーザー", flag = {}, sfRaise = null, sfLate = false; const mails = [], tasks = [];
   const front = { Id: "o1", Account__c: A + "AAA", CreatedDate: new Date().toISOString(), front_PIC__c: "003000000000001AAA", front_PIC__r: { Name: "山田 花子", Email: "yamada@example.jp", AccountId: A + "AAA" } };
   const mem = (email, name) => ({ email, name, active: true, businesses: ["MOCHICA"], biz_roles: { MOCHICA: ["cs"] } });
   registerMcCs(app, { pool, mochicaSet: async () => new Set([CS, TRIAL_USER]), isAdmin: () => admin, custData: async () => ({ rows: cust, csv: true, sfBase: "", notes: [] }), csvAccounts: async () => [], custVer: () => 0,
-    listMembers: async () => [mem(CS, "試験 太郎"), mem(TRIAL_USER, "試験 次郎")], getSettings: async () => ({}), isConnected: async () => google, fromOf: async (u) => u, now: () => NOW, mailPageOpen: true,
+    listMembers: async () => [mem(CS, "試験 太郎"), mem(TRIAL_USER, "試験 次郎")], getSettings: async () => ({}), isConnected: async () => google, fromOf: async (u) => fromAddr || u, now: () => NOW, mailPageOpen: true,
     gmailSend: async (u, o) => { await new Promise((r) => setTimeout(r, 5)); if (raise) throw raise; mails.push({ u, ...o }); return { id: "g" + mails.length }; },
-    sfQueryAll: async (_o, q) => { if (sfDown) throw new Error("SF"); if (/FROM PricebookEntry/.test(q)) return priceRows.map((x) => ({ ...x, UnitPrice: x.UnitPrice * price })); if (/FROM Onboading__c/.test(q)) return q.includes(A) ? [front] : []; if (/FROM Contact/.test(q)) return [{ Id: "003000000000001AAA", Name: "山田 花子", Email: "yamada@example.jp" }]; if (/FROM OpportunityLineItem/.test(q)) return [L("o", "ミニマムプラン", "2026-02-01"), L("o", "lineLight", "2026-02-01")]; return []; },
-    sfOperator: async () => "x", createTask: never, updateTask: never, sfUpdateMany: never, sfCreate: never, sfUpdate: never, createCalendarEvent: never, deleteCalendarEvent: never, listCalendarEvents: async () => [] });
-  const M = "/api/mochica/cs/mail/", b = (o) => ({ aid: A, cycle: CY, kind: "sched", ...o }), post = (k, body, user) => call("POST", M + k, { body, user });
+    sfQueryAll: async (_o, q) => { if (sfDown) throw new Error("SF"); if (/FROM PricebookEntry/.test(q)) return priceRows.map((x) => ({ ...x, UnitPrice: x.UnitPrice * price })); if (/FROM Onboading__c/.test(q)) return q.includes(A) ? [front] : []; if (/FROM Task/.test(q)) return tasks.filter((t) => !t.hidden).map((t, i) => ({ Id: t.id, Description: t.Description })); if (/FROM Account WHERE/.test(q)) return [{ Id: A, acount_status__c: status }];
+      if (/FROM Contact WHERE Email/.test(q)) return q.includes("betsu@") ? [{ Id: "003000000000099AAA", Name: "別 太郎", Account: { Name: "別会社" } }] : []; if (/FROM Contact/.test(q)) return [{ Id: "003000000000001AAA", Name: "山田 花子", Email: "yamada@example.jp", ...flag }]; if (/FROM OpportunityLineItem/.test(q)) return [L("o", "ミニマムプラン", "2026-02-01"), L("o", "lineLight", "2026-02-01")]; return []; },
+    sfOperator: async () => "x", sfActor: async (rq) => rq.user, sfUserIdByEmail: async () => "005x",
+    createTask: async (o, d) => { await new Promise((r) => setTimeout(r, 5)); if (sfRaise && !sfLate) throw sfRaise; tasks.push({ id: "00T" + (tasks.length + 1), o, ...d }); if (sfRaise) throw sfRaise; return { id: tasks.at(-1).id }; }, updateTask: never, sfUpdateMany: never, sfCreate: never, sfUpdate: never, createCalendarEvent: never, deleteCalendarEvent: never, listCalendarEvents: async () => [] });
+  const seals = new Map();   // 画面と同じように、確かめたときの印を送るときに返す
+  const M = "/api/mochica/cs/mail/", b = (o) => ({ aid: A, cycle: CY, kind: "sched", ...o }), post = async (k, body, user, imp) => { const r = await call("POST", M + k, { body: k === "send" ? { seal: seals.get(body.id), ack: true, ...body } : body, user, imp }); if (k === "check" && r.id) seals.set(r.id, r.seal); return r; };
   const stage = (n) => db.query(`INSERT INTO mc_cs_conf (key, val) VALUES ('mailStage', $1::jsonb) ON CONFLICT (key) DO UPDATE SET val=EXCLUDED.val`, [JSON.stringify({ stage: n })]);
   const page = (u) => call("GET", u.replace("https://example.test", ""), { user: undefined }), n = async (q) => (await db.query(q)).rows[0].n;
   // たたき台 → 確かめる、まで
@@ -114,7 +137,7 @@ else {
   await call("GET", "/api/mochica/cs/overview");
   assert.equal((await page("/mq/" + newToken())).code, 404, "表がまだ無くても落ちない");
   assert.deepEqual([(await call("GET", "/api/mochica/cs/me")).mail, (await call("GET", "/api/mochica/cs/me", { user: CS })).mail, (await call("GET", "/api/mochica/cs/me")).mailStage], [true, false, 1], "はじめは段階1・福井さんだけ");
-  for (const k of ["draft", "check", "send", "revoke", "settle"]) assert.equal((await post(k, b({ id: 1 }), CS)).code, 403, k);
+  for (const k of ["draft", "check", "send"]) assert.equal((await post(k, b({ id: 1 }), CS)).code, 403, k); for (const k of ["revoke", "settle", "sf"]) assert.equal((await post(k, b({ id: 1 }), CS)).code, 404, k);
   assert.equal((await post("draft", b(), "x@example.com")).code, 403);
   assert.deepEqual([(await post("draft", b({ aid: "001999999999999" }))).code, (await post("draft", b({ cycle: "2020-01" }))).code, (await post("draft", b({ cycle: "" }))).code, (await post("draft", b({ kind: "x" }))).code], [404, 409, 400, 400]);
   ok("使える人・入口の確かめ");
@@ -149,7 +172,7 @@ else {
   const k2 = await chk({ body: k.body }); assert.ok(k2.ready && k2.pageUrl !== k.pageUrl && !k2.body.includes(k.pageUrl), "戻って確かめ直すと、URL は新しいものだけになる");
   assert.equal((await page(k2.pageUrl)).code, 410, "送るまでは開けない"); assert.match((await call("GET", M + "preview/" + k2.id)).html, /528,000円/);
   price = 2; assert.equal((await post("send", { id: k2.id })).code, 200, "価格表は1時間おぼえるので、見せた金額のまま");
-  NOW += 3601e3; const k3 = await (async () => { await db.query(`UPDATE mc_cs_mails SET at=$2::timestamptz WHERE id=$1`, [k.id, new Date(NOW).toISOString()]); return post("send", { id: k.id }); })(); assert.deepEqual([k3.code, /内容が変わりました/.test(k3.error)], [409, true], "価格が変わったら止める"); price = 1; NOW += 3601e3;
+  NOW += 3601e3; const k3 = await (async () => { await db.query(`UPDATE mc_cs_mails SET status='draft', at=$2::timestamptz WHERE id=$1`, [k.id, new Date(NOW).toISOString()]); return post("send", { id: k.id }); })(); assert.deepEqual([k3.code, /内容が変わりました/.test(k3.error)], [409, true], "価格が変わったら止める"); price = 1; NOW += 3601e3;
   ok("更新見積もり：金額は価格表・食い違いと値上げで止まる");
 
   // 見積書ページ：中身・見出し・期限・取り消し・書き込みなし
@@ -165,8 +188,12 @@ else {
   ok("見積書ページ：期限・取り消し・推測・書き込みなし");
 
   // 段階を上げる
-  admin = false; assert.equal((await call("PUT", M + "stage", { body: { stage: 2 } })).code, 403); admin = true;
-  assert.equal((await call("PUT", M + "stage", { body: { stage: 3 } })).code, 400, "1つずつ"); assert.equal((await call("PUT", M + "stage", { body: { stage: 2 } })).stage, 2);
+  const up = (body, o) => call("PUT", M + "stage", { body, ...o }), W2 = { stage: 2, from: 1, words: STAGE_WORDS[2] };
+  admin = false; assert.equal((await up(W2)).code, 403); admin = true;
+  assert.deepEqual([(await up({ ...W2, stage: 3 })).code, (await up({ stage: 2 })).code, (await up({ ...W2, words: "はい" })).code, (await up({ ...W2, stage: "2" })).code, (await up({ ...W2, from: 2 })).code, (await up(W2, { imp: "x@example.com" })).code], [400, 409, 400, 400, 409, 403], "1つずつ・言葉つき・古い画面と代理ログインは不可");
+  await db.query(`UPDATE mc_cs_mails SET status='failed' WHERE status='sent'`); assert.match((await up(W2)).error, /試し送りが1通も/); await db.query(`UPDATE mc_cs_mails SET status='sent' WHERE status='failed' AND sent_at IS NOT NULL`);
+  assert.equal((await up(W2)).stage, 2); assert.match((await up({ stage: 3, from: 2, words: STAGE_WORDS[3] })).error, /1通も送っていません/);
+  assert.equal(tasks.length, 0, "試し送りでは SF に書かない");
   await db.query(`UPDATE mc_cs_mails SET at=now()`); NOW = Date.now(); mails.length = 0;
   r = await post("draft", b()); assert.deepEqual([r.to, r.trial, r.stops], ["yamada@example.jp", false, []], "お客様あては窓口がはじめの値");
   // ✕ の会社には注意を出す
@@ -176,6 +203,33 @@ else {
   const f0 = front.front_PIC__c; front.front_PIC__c = null; r = await post("draft", b()); assert.equal(r.to, ""); assert.ok(r.stops.length && r.warns.some((s) => /窓口が空/.test(s))); front.front_PIC__c = f0;
   ok("段階2・✕の注意・窓口の注意");
 
+  // 送ってはいけない相手・設定で止まる。どれも1通も送られない
+  const why0 = async (re, o) => { const r = await ready(o); assert.ok(!r.ready && r.stops.some((s) => re.test(s)), `${re} / ${r.stops}`); };
+  flag = { HasOptedOutOfEmail: true }; await why0(/配信停止/); flag = { Title: "退職" }; await why0(/退職/); flag = { IsEmailBounced: true }; assert.match((await post("draft", b())).alerts[0], /届かなかった/); flag = {};
+  status = "過去ユーザー"; await why0(/過去ユーザー/); status = "新規"; assert.match((await post("draft", b())).alerts[0], /「新規」/); status = "ユーザー";
+  front.OB_Cancellation__c = true; await why0(/解約の印/); front.OB_Cancellation__c = false; fromAddr = "other@example.com"; await why0(/返信が別の受信箱/); fromAddr = "";
+  await db.query(`CREATE TABLE mail_optout (email TEXT)`); await db.query(`INSERT INTO mail_optout VALUES ('yamada@example.jp')`); await why0(/配信停止を申し出/); await db.query(`DROP TABLE mail_optout`);
+  await db.query(`CREATE TABLE mc_mail_optout (addr TEXT)`); await db.query(`INSERT INTO mc_mail_optout VALUES ('yamada@example.jp')`); await why0(/配信停止を申し出/); await db.query(`ALTER TABLE mc_mail_optout RENAME addr TO x`); await why0(/台帳を読めません/); await db.query(`DROP TABLE mc_mail_optout`);
+  r = await post("draft", b({ to: "betsu@example.jp", person: "別 太郎" })); assert.ok(r.stops.some((s) => /別の取引先「別会社」/.test(s)));
+  assert.equal((await post("check", b(), TRIAL_USER, "x@example.com")).code, 403, "代理ログイン中は確かめられない");
+  // 確かめたあとに変わったら送らない
+  const late = async (re, change, back, send = {}) => { const k = await ready(); assert.ok(k.ready, k.stops.join()); await change(k); const x = await post("send", { id: k.id, ...send }); assert.ok(x.code === 409 && re.test(x.error), `${re} / ${x.code} ${x.error}`); await back(); };
+  const nop = async () => {}, conf = (key, val) => db.query(`INSERT INTO mc_cs_conf (key, val) VALUES ($1,$2::jsonb) ON CONFLICT (key) DO UPDATE SET val=EXCLUDED.val`, [key, JSON.stringify(val)]);
+  await late(/合いません/, (k) => db.query(`UPDATE mc_cs_mails SET to_addr='betsu@example.jp' WHERE id=$1`, [k.id]), nop); await late(/合いません/, nop, nop, { seal: "" });
+  await late(/古くなっています/, () => ready(), nop); await late(/配信停止/, async () => { flag = { HasOptedOutOfEmail: true }; }, async () => { flag = {}; }); await late(/過去ユーザー/, async () => { status = "過去ユーザー"; }, async () => { status = "ユーザー"; });
+  await late(/新しい注意/, () => db.query(`UPDATE mc_cs_renew SET kakudo='✕'`), nop); await late(/赤い注意/, nop, () => db.query(`UPDATE mc_cs_renew SET kakudo='〇'`), { ack: false });
+  await late(/新しい注意/, async () => { front.front_PIC__r.Email = "new@example.jp"; }, async () => { front.front_PIC__r.Email = "yamada@example.jp"; });
+  await late(/読み取れない/, () => conf("mailStage", { stage: "2" }), () => conf("mailStage", { stage: 2 })); await late(/試し送りの段階/, () => conf("mailStage", { stage: 1 }), () => conf("mailStage", { stage: 2 }));
+  await late(/MC_CS_MAIL_OFF/, async () => { process.env.MC_CS_MAIL_OFF = "1"; }, async () => { delete process.env.MC_CS_MAIL_OFF; });
+  await late(/全部止めています/, () => call("PUT", M + "stop", { body: {}, user: CS }), nop); assert.ok((await call("GET", "/api/mochica/cs/me")).mailStop); assert.match((await up({ stage: 3, from: 2, words: STAGE_WORDS[3] })).error, /再開してから/);
+  assert.deepEqual([(await call("PUT", M + "stop", { body: { stop: false } })).code, (await call("PUT", M + "stop", { body: { stop: false, words: RESUME_WORDS } })).stopped], [400, ""]);
+  k = await ready(); assert.equal((await post("send", { id: k.id }, TRIAL_USER, "x@example.com")).code, 403, "代理ログインでは送れない"); assert.equal((await post("send", { id: k.id }, TRIAL_USER, "token")).code, 403, "API の鍵では送れない"); assert.equal((await up({ stage: 3, from: 2, words: STAGE_WORDS[3] }, { imp: "token" })).code, 403);
+  await db.query(`ALTER TABLE mc_cs_conf RENAME TO conf_x`); assert.equal((await post("send", { id: k.id })).code, 500, "設定が読めなければ送らない"); await db.query(`ALTER TABLE conf_x RENAME TO mc_cs_conf`);
+  // 1日の上限
+  await db.query(`INSERT INTO mc_cs_mails (aid, cycle, kind, trial, status, to_addr, subject, body, sender) SELECT 'n:上'||(i%2), 'c'||i, 'sched', false, 'sent', 'z@example.jp', 's', 'b', $1 FROM generate_series(1,${DAY.me}) i`, [TRIAL_USER]);
+  await why0(/上限/); await db.query(`UPDATE mc_cs_mails SET at=now() - interval '25 hours' WHERE aid LIKE 'n:上%'`); assert.ok((await ready()).ready, "次の日は送れる"); await db.query(`DELETE FROM mc_cs_mails WHERE aid LIKE 'n:上%'`);
+  assert.deepEqual([mails.length, tasks.length], [0, 0], "ここまで1通も送らず、SF にも書かない"); ok("送ってはいけない相手・確認のあとの変化・停止・上限・代理ログイン");
+
   // お客様あて：別々の確認を2人が同時に押しても1通
   await stage(3); const c1 = await ready(), c2 = await ready({}, CS); assert.ok(c1.ready && c2.ready);
   two = await Promise.all([post("send", { id: c1.id }), post("send", { id: c2.id }, CS)]); assert.deepEqual(two.map((x) => x.code).sort(), [200, 409]); assert.equal(mails.length, 1); assert.equal(mails[0].to, "yamada@example.jp");
@@ -184,6 +238,17 @@ else {
   assert.equal((await ready()).ready, false); const why = { why: "届いていないと連絡があった" }, d1 = await ready(why), d2 = await ready(why, CS); assert.ok(d1.ready);
   two = await Promise.all([post("send", { id: d1.id }), post("send", { id: d2.id }, CS)]); assert.deepEqual(two.map((x) => x.code).sort(), [200, 409]); assert.equal(mails.length, 2);
   ok("お客様あて：同時に押しても1通・送り直しは理由つき・段階が進む");
+
+  // SF の活動：送れた1通に1件・この会社の人を付ける・書けなくてもメールは送り直さない・記録だけやり直せる・2件にならない
+  assert.equal(tasks.length, 2); assert.deepEqual([tasks[0].WhatId, tasks[0].WhoId, tasks[0].Status], ["o1", "003000000000001AAA", "完了"]); assert.match(tasks[0].Subject, /^\d{4}-\d\d-\d\d_メール_試験/);
+  const last = async () => (await call("GET", M + "log/" + A)).rows[0], old = () => db.query(`UPDATE mc_cs_mails SET sf_try_at = now() - interval '10 minutes' WHERE sf_task_id IS NULL`), again = async () => { const k = await ready({ why: "再送" }); assert.ok(k.ready, k.stops.join()); return post("send", { id: k.id }); };
+  await db.query(`UPDATE mc_cs_mails SET at=now() - interval '2 days'`); assert.equal((await last()).sf, "done");
+  sfRaise = new Error("SF task 400: x"); let s = await again(), m0 = mails.length, id = (await last()).id; assert.deepEqual([s.code, s.sent, /SF の活動には書けません/.test(s.warn), (await last()).sf], [200, true, true, "todo"]); sfRaise = null;
+  two = await Promise.all([post("sf", { id }), post("sf", { id })]); assert.ok(two.some((x) => x.code === 200)); assert.equal((await post("sf", { id })).already, true); assert.deepEqual([tasks.length, mails.length, (await last()).sf], [3, m0, "done"], "記録だけやり直す・活動は1件・メールは増えない");
+  // SF には作られたのに、返事の前に通信が切れた
+  sfRaise = new Error("fetch failed"); sfLate = true; s = await again(); id = (await last()).id; m0 = mails.length; sfRaise = null; sfLate = false; assert.equal(tasks.length, 4); assert.match((await post("sf", { id })).error, /待ってから/); await old(); assert.equal((await post("sf", { id })).code, 200); assert.deepEqual([tasks.length, mails.length], [4, m0], "もうある活動を見つけて、2件目を作らない");
+  await db.query(`UPDATE mc_cs_mails SET at=now() - interval '2 days'`); admin = false; assert.equal((await post("sf", { id }, CS)).code, 403); admin = true;
+  assert.ok(!tasks.some((t) => /\/mq\//.test(t.Description))); ok("SF の活動：1通に1件・やり直しは記録だけ");
 
   // 送れたか分からないときは、人が決めるまで送り直せない
   raise = new Error("fetch failed"); k = await ready(Q(P1)); let x = await post("send", { id: k.id }); assert.deepEqual([x.code, /分かりません/.test(x.error)], [502, true]); raise = null;
