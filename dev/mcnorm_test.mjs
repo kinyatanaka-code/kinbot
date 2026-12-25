@@ -192,6 +192,63 @@ await t("組み立て：同じ社名の別の県の法人へは、社名だけ�
   assert.equal(x.corpOf[4], x.corpOf[5]); assert.equal(x.open.length, 0);
 });
 
+// ---------------- 同じ番号・同じ社名は1社に／まとめすぎない（2026-12-25） ----------------
+const build = (hj, rs, opt = {}) => buildEntities(rs.map((r, i) => ({ id: String(i + 1), url: "", addr: "", neg: false, at: T0, ...r })), { houjin: hj, ...opt });
+await t("同じ番号・同じ社名：同名の法人が全国に複数あって決まらない行も、その番号の法人にまとまる。ほかの番号の行は動かない", async () => {
+  const hj = [H("6000000000001", "株式会社アオラック", "北海道", "札幌市"), H("6000000000002", "株式会社アオラック", "北海道", "旭川市"), H("6000000000003", "株式会社アオラック", "愛知県", "豊田市")];
+  const x = await build(hj, [
+    { co: "株式会社アオラック", tel: "0565-31-1001", addr: "愛知県豊田市1" }, { co: "(株)アオラック", tel: "0565-31-1001" },
+    { co: "株式会社アオラック", tel: "011-201-1001", addr: "北海道札幌市中央区1" }, { co: "(株)アオラック", tel: "011-201-1001" },
+    { co: "(株)アオラック", tel: "011-201-1009" } ]);
+  const no = (i) => x.corps[x.corpOf[i]].no;
+  assert.equal(no(0), "6000000000003"); assert.equal(no(1), "6000000000003"); assert.equal(no(2), "6000000000001"); assert.equal(no(3), "6000000000001");
+  assert.equal(no(4), "", "番号の違う行は、どの法人か決まらないまま"); assert.equal(x.open.length, 0); assert.equal(x.stats.phonesShared.contestedBefore, 0);
+});
+await t("同じ番号に、同じ社名の別の法人番号が2つ：所在地まで合った行が両方にあれば、まとめない", async () => {
+  const hj = [H("6100000000001", "株式会社アオブレイン", "東京都", "港区"), H("6100000000002", "株式会社アオ・ブレイン", "神奈川県", "横浜市")];
+  const both = await build(hj, [{ co: "株式会社アオブレイン", tel: "03-3201-6101", addr: "東京都港区1" }, { co: "株式会社アオ・ブレイン", tel: "03-3201-6101", addr: "神奈川県横浜市1" }]);
+  assert.equal(new Set(both.corpOf).size, 2);
+  const weak = await build(hj, [{ co: "株式会社アオブレイン", tel: "03-3201-6101" }, { co: "株式会社アオ・ブレイン", tel: "03-3201-6101", addr: "神奈川県横浜市1" }]);
+  assert.equal(new Set(weak.corpOf).size, 1); assert.equal(weak.corps[0].no, "6100000000002", "市外局番だけで付いた行は、所在地まで合った法人へ");
+  const yk = await build([hj[0], H("6100000000003", "有限会社アオブレイン", "神奈川県", "横浜市")], [{ co: "株式会社アオブレイン", tel: "03-3201-6101" }, { co: "有限会社アオブレイン", tel: "03-3201-6101", addr: "神奈川県横浜市1" }]);
+  assert.equal(new Set(yk.corpOf).size, 2, "法人格の違う登記はまとめない");
+});
+await t("書き方の違いだけなら1社・支店とグループ会社は別・地名だけの一致で関係を作らない", async () => {
+  const x = await build([], [
+    { co: "日青(株)(旧：日青アルミ工業(株))", tel: "011-201-2001" }, { co: "日青株式会社", tel: "011-201-2001" },
+    { co: "株式会社青葉屋", tel: "011-201-2002" }, { co: "株式会社青葉屋物流", tel: "011-201-2002" },
+    { co: "北海道北海道庁", tel: "011-201-2003" }, { co: "北海道アオゾラ株式会社", tel: "011-201-2003" }, { co: "北海道道路青葉株式会社", tel: "011-201-2003" } ]);
+  assert.equal(x.corpOf[0], x.corpOf[1]); assert.notEqual(x.corpOf[2], x.corpOf[3]); assert.equal(new Set([4, 5, 6].map((i) => x.corpOf[i])).size, 3);
+  assert.equal(x.rels.length, 1); assert.equal(x.rels[0].p, x.corpOf[2]); assert.equal(x.rels[0].kind, "parent");
+});
+await t("まとめすぎない：部署に見える名前の別会社・医療法人と株式会社は、同じ番号でも別の法人のまま", async () => {
+  const x = await build([H("6300000000001", "株式会社青葉", "東京都", "港区")], ["株式会社青葉", "株式会社青葉企画", "青葉人材", "青葉オフィス", "医療法人青葉", "青葉総務部"].map((co, i) => ({ co, tel: "03-3201-6301", addr: i ? "" : "東京都港区1" })));
+  assert.equal(new Set(x.corpOf).size, 5); assert.equal(x.corpOf[5], x.corpOf[0], "部署だけの違いは同じ会社");
+});
+await t("法人格の組：法人番号の無い医療法人と株式会社は、番号が同じでも違っても別／法人格の無い行が間にあってもつながらない／株式と有限は同じ会社", async () => {
+  const x = await build([], [{ co: "株式会社青葉", tel: "03-3201-6401" }, { co: "医療法人青葉", tel: "03-3201-6401" }, { co: "医療法人青葉", tel: "03-3201-6402" }, { co: "青葉", tel: "03-3201-6401" }, { co: "有限会社青葉", tel: "03-3201-6401" }]);
+  assert.notEqual(x.corpOf[0], x.corpOf[1]); assert.equal(x.corpOf[1], x.corpOf[2]); assert.equal(x.corpOf[0], x.corpOf[4]); assert.equal(new Set(x.corpOf).size, 2);
+  const hj = [H("6400000000001", "株式会社青葉", "東京都", "港区"), H("6400000000002", "株式会社青葉", "東京都", "新宿区")];
+  const y = await build(hj, [{ co: "株式会社青葉", tel: "03-3201-6403", addr: "東京都港区1" }, { co: "有限会社青葉", tel: "03-3201-6403" }, { co: "株式会社青葉(元青葉商店)", tel: "03-3201-6403" }]);
+  assert.equal(new Set(y.corpOf).size, 1); assert.equal(y.rels.length, 0);
+});
+await t("地名：法人番号データの市区町村が、組み立てのグループの見分けに使われる", async () => {
+  const x = await build([H("6500000000001", "株式会社白樺", "東京都", "青葉郡白梅町")], ["白梅町水道サービス", "白梅町開発", "白梅町青葉運輸", "白梅町青葉建設"].map((co) => ({ co, tel: "03-3201-6501" })));
+  assert.deepEqual(x.rels.map((e) => [x.corps[e.p].name, x.corps[e.c].name, e.kind]), [["白梅町青葉運輸", "白梅町青葉建設", "group"]]);
+});
+await t("社名が1字の会社：法人格の組・県が違えば別の会社。同じ番号なら書き方が違っても1社", async () => {
+  const x = await build([], [{ co: "株式会社梓", tel: "03-3201-6601" }, { co: "医療法人梓", tel: "03-3201-6601" }, { co: "株式会社梓", tel: "06-6201-6602" }, { co: "(株)梓", tel: "03-3201-6601", addr: "神奈川県横浜市1" }, { co: "有限会社梓", tel: "03-3201-6601" }, { co: "株式会社椿", tel: "03-3201-6601" }]);
+  const c = x.corpOf; assert.notEqual(c[0], c[1]); assert.notEqual(c[0], c[2]); assert.equal(c[0], c[3]); assert.equal(c[0], c[4]); assert.notEqual(c[0], c[5]); assert.equal(x.stats.houjin.shortNames, 6);
+  const y = await build([], [...["株式会社○", "株式会社〇", "株式会社×", "株式会社A", "株式会社1", "株式会社様"].map((co) => ({ co, tel: "03-3201-6603" })), { co: "株式会社白樺", tel: "03-3201-6603" }, { co: "株式会社梓", tel: "03-3201-6604" }, { co: "株式会社梓", tel: "03-3201-6605" }]);
+  assert.equal(y.stats.houjin.shortNames, 2); assert.equal(new Set(y.corpOf.slice(0, 7)).size, 1, "伏せ字は社名なしとして、同じ番号の会社へ"); assert.notEqual(y.corpOf[7], y.corpOf[8], "番号の違う1字の会社はまとめない");
+});
+await t("持株会社：同じ社名の会社が全国に複数あるときは、同じ県にちょうど1つのときだけ結ぶ／役所のドメインが同じだけの会社は結ばない", async () => {
+  const hj = [H("6200000000001", "株式会社アオハラホールディングス", "大阪府", "大阪市"), H("6200000000002", "株式会社アオハラ", "大阪府", "大阪市"), H("6200000000003", "株式会社アオハラ", "東京都", "港区")];
+  const x = await build(hj, [{ co: hj[0].name, tel: "06-6201-1001", addr: "大阪府大阪市1" }, { co: hj[1].name, tel: "06-6201-1002", addr: "大阪府大阪市1" }, { co: hj[2].name, tel: "03-3201-1003", addr: "東京都港区1" },
+    { co: "株式会社赤松", tel: "03-3201-1004", url: "https://www.city.aoba.lg.jp/a" }, { co: "株式会社白梅", tel: "03-3201-1005", url: "https://www.city.aoba.lg.jp/b" }]);
+  assert.deepEqual(x.rels.map((e) => [e.kind, x.corps[e.p].no, x.corps[e.c].no]), [["holding", "6200000000001", "6200000000002"]]);
+});
+
 // ---------------- 国税庁の CSV の1行 ----------------
 await t("国税庁の CSV の1行を読む（法人番号・名前・種別・所在地・閉鎖・承継先・ふりがな）", () => {
   const f = new Array(30).fill("");

@@ -249,6 +249,19 @@ await t("道具：check=normalize（管理者だけ）", async () => {
   assert.ok(def.inputSchema.properties.check.enum.includes("normalize"));
 });
 
+await t("標本（読むだけ・管理者だけ）：同じ種なら同じ標本・電話番号は出さない・id で引き直せる・読み先を変えたときの見込み", async () => {
+  const S = await import("../server/mcshobomcp.js"), call = (a, u = A) => S.shoboMcpCall("mochicall_rebuild_check", { check: "normalize", ...a }, { user: u, isAdmin: u === A });
+  for (const kind of ["rows", "open", "rel"]) {
+    const r = await call({ sample: kind, seed: "s1", n: 5 }); assert.ok(r.total >= 1 && r.items.length >= 1, kind);
+    assert.deepEqual((await call({ sample: kind, seed: "s1", n: 5 })).items, r.items); assert.ok(!/(?<!\d)0\d{9,10}(?!\d)/.test(JSON.stringify(r.items)), "電話番号は出さない");
+    const again = await call({ sample: kind, seed: "s1", ids: [r.items[0].id] }); assert.equal(again.items.length, 1); assert.equal(again.items[0].id, r.items[0].id);
+    const x = r.items[0]; assert.ok(kind === "rel" ? x.now && x.parent.names.length && x.child : kind === "open" ? x.why && x.others.length >= 2 : x.owner.here.length && x.others.length);
+  }
+  await q(`CREATE TABLE IF NOT EXISTS mc_owner (k TEXT PRIMARY KEY, cid BIGINT, lk TEXT, rk TEXT, name TEXT NOT NULL, email TEXT, at TIMESTAMPTZ NOT NULL DEFAULT now(), why TEXT)`);   // 担当の表は起動の少しあとに作られるので、先に同じ形で作っておく
+  const d = await call({ sample: "diff" }); for (const k of ["size", "split", "merge", "owner", "leads", "leadCorps"]) assert.ok(d[k] && !d[k].error, k + JSON.stringify(d[k])); assert.ok(d.size.corps > 0 && d.size.stage2 > 0);
+  const sh = await call({ sample: "short" }); assert.ok(sh.corps >= 0 && Array.isArray(sh.examples), JSON.stringify(sh));
+  await assert.rejects(() => call({ sample: "rows" }, U), /管理者/);
+});
 await t("取り込みのあとに来た社名は「全国で1つ」と読み違えず、次の取り込みで決まる（いま使っている法人は、しぼっても残る）", async () => {
   await q(`INSERT INTO mochica_bales_lists (list_key, name, src, status, run_at, count, total, got) VALUES ('bales:あと','あと','bales','done', now(), 1, 1, 1)`);
   await q(`INSERT INTO mochica_bales_rows (list_key, row_key, data, run_at) VALUES ('bales:あと','n1',$1::jsonb,(SELECT run_at FROM mochica_bales_lists WHERE list_key='bales:あと'))`, [JSON.stringify({ companyName: "有限会社青空商事", companyTel1: "03-3201-7777", companyAddress: "東京都港区" })]);
