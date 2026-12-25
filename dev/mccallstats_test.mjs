@@ -59,9 +59,10 @@ t("④ 個人×週：週の見出しは組織全体の週とそろう", () => {
 t("記録が無いとき：空の表になる", () => {
   const e = summarizeCalls({ rows: [] }); assert.deepEqual(e.tot, { calls: 0, conn: 0, apo: 0 }); assert.equal(e.weeks.length, 0); assert.equal(e.members.length, 0);
 });
-t("画面：リスト分析の右にコール分析のタブがあり、そのタブで mcCallStats を呼ぶ（リスト分析の下には出さない）", () => {
+t("画面：「分析」の中に「人」（前のコール分析）があり、そのタブで mcCallStats を呼ぶ（リスト分析の下には出さない）", () => {
   const b = fs.readFileSync(path.join(ROOT, "public/mcbales.js"), "utf8");
-  assert.ok(/リスト分析<\/button><button type="button" role="tab" data-tab="cana"[^>]*>コール分析<\/button>/.test(b), "リスト分析の右にタブ");
+  // 2026-12-25 福井さん：4つの分析を「分析」タブの中の切り替えにまとめた
+  assert.ok(/const ANA_TABS = \[[^]*?\{ k: "cana", label: "人"[^]*?コール分析[^]*?\];/.test(b), "分析の中の切り替えに入っている");
   assert.ok(b.includes(`homeTab === "cana" ? '<div data-cana>`), "コール分析のタブの中に出す");
   assert.ok(!b.includes('</div><div data-cana>'), "リスト分析の下には出さない");
   assert.ok(b.includes("window.mcCallStats.render(el)"));

@@ -159,7 +159,16 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
   //   mvHome：開いているメンバーの画面（{ kind: "call"|"hot"|"grp", key, name, call }）。retMv：そこから表を開いたときの戻り先
   //   grpF：グループの表（グループの番号）。gwF：グループの表を担当で絞る（__none__＝担当なし）
   let mvHome = null, retMv = null, grpF = "", gwF = "";
-  let homeTab = "tiers"; try { const t = localStorage.getItem("kb_bales_tab"); homeTab = t === "cuts" || t === "ana" || t === "lana" || t === "cana" || t === "meas" ? t : "tiers"; } catch {}   // リスト管理のタブ（全体像／切り口で見る／かけ先分析／リスト分析／コール分析）。このブラウザに覚えるだけ
+  let homeTab = "tiers"; try { const t = localStorage.getItem("kb_bales_tab"); homeTab = t === "cuts" || t === "ana" || t === "lana" || t === "cana" || t === "meas" ? t : "tiers"; } catch {}   // リスト管理のタブ（全体像／リストを選ぶ／分析＝かけ先分析／リスト分析／コール分析）。このブラウザに覚えるだけ
+  //   「分析」の中の4つ。前のタブの名前（k）のまま覚えているので、前に開いていた人もそのまま同じ画面が開く。
+  //   はじめは「今日の進み」：ほかの3つは管理者だけの画面なので、だれが開いても中身が出るものを先頭にする
+  const ANA_TABS = [
+    { k: "ana", label: "今日の進み", q: "配った会社にかけたか", tip: "日ごとに、割り振った会社と、その中でかけた会社・かけ残しを見ます（前の「かけ先分析」。会社の数で数えます）" },
+    { k: "meas", label: "施策", q: "どのリストが効いているか", tip: "リスト・グループごとの成績を、ほかや前の期間と比べます（前の「施策分析」・管理者だけ）" },
+    { k: "cana", label: "人", q: "だれがどうか・週ごとの動き", tip: "組織全体・個人ごとのコール・接続・アポを、月と週で見ます。定性面もここです（前の「コール分析」・管理者だけ）" },
+    { k: "lana", label: "会社の属性", q: "どんな会社が取れるか", tip: "業界・従業員数などの属性ごとの成績と、お断り理由を見ます（前の「リスト分析」・管理者だけ）" },
+  ];
+  let anaTab = "ana"; try { const t = ANA_TABS.some((x) => x.k === homeTab) ? homeTab : localStorage.getItem("kb_bales_ana"); if (ANA_TABS.some((x) => x.k === t)) anaTab = t; } catch {}
   //   全体像で畳んだ欄（取り込み・統合リード・温度）。はじめは閉じる（2026-12-09 福井さん「必須ではないものは隠す」「あついリードはなくてもいいかも」）
   const moreOpen = () => { try { return localStorage.getItem("kb_bales_more") === "1"; } catch { return false; } };
   const selRows = new Set();   // 表で選んだリード（割り振り用。表の条件を変えたら空にする）（2026-11-23）   // 所有者・SF の絞り込み（2026-11-22）
@@ -408,16 +417,16 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
       : `<small>かけるリストへの優先：${p.stop_by === "かけ終わり" ? "かけ終わりました" : "止めました"}（${esc(dt(p.stop_at))}）</small>`;
     const toCuts = (filters) => { if (window.mcCuts && window.mcCuts.use) window.mcCuts.use(filters); homeTab = "cuts"; try { localStorage.setItem("kb_bales_tab", homeTab); } catch {} home(root); window.scrollTo(0, 0); };
     const lastTxt = (x) => !x ? "" : `<small>前回の割り振り：${esc(dt(x.at))}・${Number(x.n || 0).toLocaleString()}件${x.by_user ? `（${esc(String(x.by_user).split("@")[0])}）` : ""}${x.undone_at ? "・取り消した" : ""}</small>`;
-    const card = (g) => `<div class="bl-lc grp" role="button" tabindex="0" data-grp="${g.id}" title="押すと、このグループの条件で「切り口で見る」を開きます"><b>${esc(g.name)}</b>
+    const card = (g) => `<div class="bl-lc grp" role="button" tabindex="0" data-grp="${g.id}" title="押すと、このグループの条件で「リストを選ぶ」を開きます"><b>${esc(g.name)}</b>
       ${g.err ? `<small class="bl-grp-err">${esc(g.err)}</small>` : `<span class="n">${Number(g.n || 0).toLocaleString()}<small>件</small></span>${rate3(g.apo, g.called, g.conn)}
       <small>配れる会社（リスト管理の行あり）${Number(g.bales || 0).toLocaleString()}件：担当なし <b class="bl-grp-free">${Number(g.free || 0).toLocaleString()}</b>件・担当あり ${Number((g.bales || 0) - (g.free || 0)).toLocaleString()}件</small>
       ${(g.owners || []).length ? `<span class="bl-grp-who bl-hov">${g.owners.map((o) => `<span>${esc(o.who)} <em>${Number(o.n).toLocaleString()}</em></span>`).join("")}</span>` : ""}`}
       ${pushTxt(pushOf(g))}${lastTxt(g.last)}<small>${esc(String(g.by_user || "").split("@")[0])} が ${esc(dt(g.created_at))} に作成</small>
-      <span class="bl-grp-acts"><button type="button" class="bl-lc-sub" data-grpgo="${g.id}">切り口で開く</button>${g.err ? "" : `<button type="button" class="bl-lc-sub" data-grpmem="${g.id}" title="このグループの会社を、担当のメンバーごとに分けて見ます">メンバーごとに見る</button>`}${d.admin ? `<button type="button" class="bl-lc-sub give" data-grpgive="${g.id}" ${g.free ? "" : "disabled"} title="${g.free ? "このグループの担当のいない会社を、インサイドに配ります（配る前に下見を出します）" : "担当のいない会社がありません"}">${GIVE_ICO}割り振る</button>` : ""}${d.admin ? (() => {
+      <span class="bl-grp-acts"><button type="button" class="bl-lc-sub" data-grpgo="${g.id}">条件を見る</button>${g.err ? "" : `<button type="button" class="bl-lc-sub" data-grpmem="${g.id}" title="このグループの会社を、担当のメンバーごとに分けて見ます">メンバーごとに見る</button>`}${d.admin ? `<button type="button" class="bl-lc-sub give" data-grpgive="${g.id}" ${g.free ? "" : "disabled"} title="${g.free ? "このグループの担当のいない会社を、インサイドに配ります（配る前に下見を出します）" : "担当のいない会社がありません"}">${GIVE_ICO}割り振る</button>` : ""}${d.admin ? (() => {
         //   いま入れているグループも押せる（2026-12-02 福井さん「上書きする形ですべて配って」：入れ直すと前の分を止めて置きかえる）
         const live = pushes.some((p) => p.group_id === g.id && !p.stop_at), can = !g.err && g.bales;
         return `<button type="button" class="bl-lc-sub today" data-grppush="${g.id}" ${can ? "" : "disabled"} title="${!g.bales ? "リスト管理の行がある会社がありません" : live ? "入れ直します（いまの分を止めて、グループの会社を全部、かけるリストに上書きで入れ直します。入れる前に下見を出します）" : "このグループの会社を全部、選んだ人のかけるリストに上書きで入れます（かけ終わるまで毎朝。入れる前に下見を出します）"}">${TODAY_ICO}${live ? "入れ直す" : "今日に入れる"}</button>`; })() : ""}</span></div>`;
-    const make = `<button type="button" class="bl-lc grp make" data-grpmake><b>${PLUS}グループを作る</b><small>「切り口で見る」で条件を作り、名前を付けて「グループにする」を押すと、ここに並びます${d.admin ? "" : "（作るのは管理者だけ）"}</small></button>`;
+    const make = `<button type="button" class="bl-lc grp make" data-grpmake><b>${PLUS}グループを作る</b><small>「リストを選ぶ」で条件を選び、名前を付けて「グループにする」を押すと、ここに並びます${d.admin ? "" : "（作るのは管理者だけ）"}</small></button>`;
     box.innerHTML = (d.items || []).map(card).join("") + make;
     const byId = (id) => (d.items || []).find((g) => String(g.id) === String(id));
     box.querySelectorAll("[data-grp]").forEach((el) => { const go = () => { const g = byId(el.dataset.grp); if (g) toCuts(g.filters); };
@@ -442,7 +451,11 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     const run = lists.filter((l) => l.status === "running");
     const m0 = mainList(); const oc = ownerCol(m0);
     const hotTxt = (l) => { const h = l.hot_n || {}; return (h.hot || h.warm) ? `<span class="bl-lc-hot"><i class="hot"></i>ホット ${Number(h.hot || 0).toLocaleString()}<i class="warm"></i>ウォーム ${Number(h.warm || 0).toLocaleString()}</span>` : ""; };
-    const tabs = `<div class="bl-tabs" role="tablist"><button type="button" role="tab" data-tab="tiers" class="${homeTab === "tiers" ? "on" : ""}" title="かけるリストを中心に、リードの流れ・グループ・メンバー別をまとめて見ます">全体像</button><button type="button" role="tab" data-tab="cuts" class="${homeTab === "cuts" ? "on" : ""}">切り口で見る</button><button type="button" role="tab" data-tab="ana" class="${homeTab === "ana" ? "on" : ""}" title="日ごとに、かけるリストに割り振った会社と、その中で実際にかけた会社を切り口・メンバーごとに見ます">かけ先分析</button><button type="button" role="tab" data-tab="lana" class="${homeTab === "lana" ? "on" : ""}" title="直近90日の MOCHICALL の記録で、メンバーごとにどんな会社にかけて、接続・アポ・お断りがどうだったかを図で見ます（管理者だけ）">リスト分析</button><button type="button" role="tab" data-tab="cana" class="${homeTab === "cana" ? "on" : ""}" title="月ごとに、組織全体・週ごと・個人ごと・個人×週ごとのコール・接続・アポと3つの率を見ます（2026-12-18 餌取さん）">コール分析</button><button type="button" role="tab" data-tab="meas" class="${homeTab === "meas" ? "on" : ""}" title="取り込んだリストを、今かけさせている（だれかの今日の分に入っている）／かけさせていないに分け、接続率・アポ率などをそのほかのリストと比べます（管理者だけ）">施策分析</button></div>`;
+    // タブは3つ（2026-12-25 福井さん「やりたいことが同じものは統合したい」）：今どうなっているか＝全体像／条件で絞って配る＝リストを選ぶ／かけた結果はどうだったか＝分析。
+    //   前の「かけ先分析・施策分析・コール分析・リスト分析」は、「分析」の中で問いごとに切り替える（中身は前と同じ）
+    const isAna = ANA_TABS.some((x) => x.k === homeTab);
+    const tabs = `<div class="bl-tabs" role="tablist"><button type="button" role="tab" data-tab="tiers" aria-selected="${homeTab === "tiers"}" class="${homeTab === "tiers" ? "on" : ""}" title="かけるリストを中心に、リードの流れ・グループ・メンバー別をまとめて見ます">全体像</button><button type="button" role="tab" data-tab="cuts" aria-selected="${homeTab === "cuts"}" class="${homeTab === "cuts" ? "on" : ""}" title="業界・検討時期などの条件で会社を絞り、インサイドに配ったり、グループとして残したりします">リストを選ぶ</button><button type="button" role="tab" data-tab="${anaTab}" aria-selected="${isAna}" class="${isAna ? "on" : ""}" title="かけた結果を、今日の進み・施策・人・会社の属性ごとに見ます">分析</button></div>
+      ${isAna ? `<div class="bl-subtabs" role="tablist" aria-label="分析で見ること">${ANA_TABS.map((x) => `<button type="button" role="tab" data-tab="${x.k}" aria-selected="${homeTab === x.k}" class="${homeTab === x.k ? "on" : ""}" title="${esc(x.tip)}"><b>${x.label}</b><small>${x.q}</small></button>`).join("")}</div>` : ""}`;
     // 生リードのカード（取り込み1回で1枚）。押すとそのリストの表。鉛筆でリードソース名を変えられる
     const rawCard = (l) => `<div class="bl-lc main raw" role="button" tabindex="0" data-l="${esc(l.list_key)}"><span class="bl-src">${esc(SRC_NAME[l.src] || "BALES")}</span><b>${esc(l.name || l.list_key)}</b><span class="n" data-raw-n="${esc(l.list_key)}">${Number(l.count || 0).toLocaleString()}<small>件</small></span>${l.dup_hidden ? `<small>重複 ${Number(l.dup_hidden).toLocaleString()}件をまとめた</small>` : ""}${l.user_hidden ? `<small title="SF の取引先に、商談名に「新規」が付いた受注処理完了の商談があるリード">MOCHICAユーザー ${Number(l.user_hidden).toLocaleString()}件を省いた</small>` : ""}${l.ng_hidden ? `<small>アプローチ禁止 ${Number(l.ng_hidden).toLocaleString()}件を省いた</small>` : ""}${l.out_hidden ? `<small title="従業員数99名以下">対象外 ${Number(l.out_hidden).toLocaleString()}件を省いた</small>` : ""}<span data-apo-l="${esc(l.list_key)}"></span>${l === m0 ? "" : hotTxt(l)}<span class="bl-lsrc"><span>リードソース：<em>${l.lead_source ? esc(l.lead_source) : "未設定"}</em></span><button type="button" data-lsrc="${esc(l.list_key)}" title="この取り込みのリードソース名を変える（自分のリードソースが無いリードに使います）">${PEN}</button></span><small data-lsrc-n="${esc(l.list_key)}"></small><small>${esc(dt(l.done_at || l.run_at))} に取り込み</small></div>`;
     //   番号・説明は無くてもよい（2026-12-09 福井さん「説明文が多い。文章じゃなく図で」：説明はカードの title と上の流れ図に寄せた）
@@ -462,7 +475,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
       ${run.map((l) => `<div class="bl-run"><b>取り込み中</b><small>${esc(l.name)} ・ ${Number(l.got || 0).toLocaleString()}${l.total ? ` / ${Number(l.total).toLocaleString()}` : ""}件</small><div class="bl-bar"><i style="width:${l.total ? Math.min(100, Math.round(l.got / l.total * 100)) : 30}%"></i></div></div>`).join("")}
       ${fig}
       ${tierH(1, "かけるリスト", "")}
-      <div class="bl-lgrid bl-callg">${m0 ? '<div class="bl-lc uni call" role="button" tabindex="0" data-ucall title="統合リードのうち、架けるリストの条件（かけてはいけない・今は外す・売れる形でない。切り口タブの「条件を直す」で選ぶ）に当たらない会社。流れの段2「架けるリスト」と同じ数"><b>かけるリスト</b><span class="n" data-c="total">…<small>件</small></span><span data-ca="total"></span><small data-c-at></small><button type="button" class="bl-lc-sub" data-mv="call" title="かけるリストを、所有者のメンバーごとに分けて見ます">メンバーごとに見る</button></div>' : ""}
+      <div class="bl-lgrid bl-callg">${m0 ? '<div class="bl-lc uni call" role="button" tabindex="0" data-ucall title="統合リードのうち、架けるリストの条件（かけてはいけない・今は外す・売れる形でない。上の「条件を直す」で選ぶ）に当たらない会社。流れの段2「架けるリスト」と同じ数"><b>かけるリスト</b><span class="n" data-c="total">…<small>件</small></span><span data-ca="total"></span><small data-c-at></small><button type="button" class="bl-lc-sub" data-mv="call" title="かけるリストを、所有者のメンバーごとに分けて見ます">メンバーごとに見る</button></div>' : ""}
         ${m0 ? TIER_STG.map(([k, l, d]) => `<div class="bl-lc stg ${k}" role="button" tabindex="0" data-tstg="${k}" title="${esc(d)}"><b>${l}</b><span class="n" data-t="s_${k}">…<small>件</small></span><span data-ta="s_${k}"></span><small data-tu="s_${k}"></small>${k !== "other" ? `<button type="button" class="bl-lc-sub" data-stg="${k}" title="主のリスト（${esc(m0.name || "")}）の${l}を、メンバーごとに分けて見ます">メンバーごとに見る</button>` : ""}</div>`).join("") : ""}</div>
       <p class="bl-tsum" data-tsum="s" hidden></p>
       ${tierH(2, "グループ", "")}
@@ -494,7 +507,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     if (window.mcFlow && window.mcFlow.rules) window.mcFlow.rules(root.querySelector("[data-arules]"));
     // 「CSV でまとめて直す」「リストの整理」（管理者だけ。2026-12-01 第4段。中身は public/mcfix.js）
     if (window.mcFix) window.mcFix.wireHome(root.querySelector("[data-fix4]"));
-    root.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { homeTab = b.dataset.tab; try { localStorage.setItem("kb_bales_tab", homeTab); } catch {} home(root); }));
+    root.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { homeTab = b.dataset.tab; if (ANA_TABS.some((x) => x.k === homeTab)) anaTab = homeTab; try { localStorage.setItem("kb_bales_tab", homeTab); localStorage.setItem("kb_bales_ana", anaTab); } catch {} home(root); }));
     root.querySelectorAll("[data-l]").forEach((b) => { const go = () => { cur = b.dataset.l; mode = "list"; memberF = ""; q = ""; fcol = ""; fval = ""; crF = ""; sfF = ""; srcF = ""; stgF = ""; uniF = ""; tierF = ""; page = 0; openList(); };
       b.addEventListener("click", (e) => { if (e.target.closest("[data-lsrc]")) return; go(); }); b.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === b) go(); }); });
     // リードソース名を変える（その取り込みのリードで、自分のリードソースが無いものに使う。MQL のリード元の判定にも使う）
@@ -1401,7 +1414,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     const ab = box.querySelector("[data-asg]"); if (ab) ab.addEventListener("click", () => assignSheet(l, r.total, csvQ, ownList));
     //   統合リードの表で選んだ会社をインサイドに配る（2026-11-29 福井さん。中身は public/mcflow.js・server/mcflow.js）
     box.querySelector("[data-flowgive]")?.addEventListener("click", () => {
-      if (!selRows.size) { alert("配る会社を、表の左のチェックで選んでください（ページをまたいで選べます）。段で絞った集合を丸ごと配るときは、切り口で見るタブの「リードの流れ」から配れます。"); return; }
+      if (!selRows.size) { alert("配る会社を、表の左のチェックで選んでください（ページをまたいで選べます）。段で絞った集合を丸ごと配るときは、「リストを選ぶ」タブの「くわしく見る」→「リードの流れ」から配れます。"); return; }
       if (!window.mcFlow) { alert("配る画面を読み込めませんでした。ページを読み直してください。"); return; }
       window.mcFlow.assign({ items: [...selRows].map(pairOf) }, () => { selRows.clear(); detail(); });
     });

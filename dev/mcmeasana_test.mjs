@@ -241,9 +241,10 @@ await t("画面：リスト／グループの切り替え", () => {
   assert.ok(js.includes("window.mcFlow.push(Number(gid), after)"), "今日に入れるは全体像と同じ入れる画面");
   assert.ok(js.includes('"/api/mccall/flow/push/stop"'), "止める");
 });
-await t("画面：コール分析の右に施策分析のタブ・mcMeasAna を呼ぶ・HTML で読み込む・API を登録", () => {
+await t("画面：「分析」の中に「施策」（前の施策分析）・mcMeasAna を呼ぶ・HTML で読み込む・API を登録", () => {
   const b = fs.readFileSync(path.join(ROOT, "public/mcbales.js"), "utf8");
-  assert.ok(/コール分析<\/button><button type="button" role="tab" data-tab="meas"[^>]*>施策分析<\/button>/.test(b));
+  // 2026-12-25 福井さん：4つの分析を「分析」タブの中の切り替えにまとめた
+  assert.ok(/const ANA_TABS = \[[^]*?\{ k: "meas", label: "施策"[^]*?施策分析[^]*?\];/.test(b));
   assert.ok(b.includes(`homeTab === "meas" ? '<div data-meas>`));
   assert.ok(b.includes("window.mcMeasAna.render(el)"));
   assert.ok(b.includes(`t === "meas" ? t`), "選んだタブを覚える");

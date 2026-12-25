@@ -110,12 +110,12 @@
       ${defsOpen ? defsHtml(d) : ""}
       ${cur ? `<div class="fl-det"><div class="fl-det-h">
           ${cur.no > 1 ? `<div class="ct-seg"><button type="button" data-fl-mode="reach" class="${drop ? "" : "on"}">ここまで来た ${nf(cur.n)}件</button><button type="button" data-fl-mode="drop" class="${drop ? "on" : ""}">ここで落ちた ${nf(cur.drop)}件</button></div>` : ""}
-          <b>${drop ? `段${ix(cur)}「${esc(curName)}」で落ちた ${nf(why ? whyN : cur.drop)}件${why ? `（${esc(why)}）` : ""}で、下の切り口を絞っています`
-            : ix(cur) <= 2 ? `${esc(curName)} ${nf(cur.n)}件で、下の切り口を絞っています`
-            : `段${ix(cur)}「${esc(cur.name)}」まで来た ${nf(cur.n)}件（架けるリスト ${nf(base)}件の ${pct(cur.n)}）で、下の切り口を絞っています`}</b><span class="mc-note">${esc(cur.desc)}</span></div>
+          <b>${drop ? `段${ix(cur)}「${esc(curName)}」で落ちた ${nf(why ? whyN : cur.drop)}件${why ? `（${esc(why)}）` : ""}で、会社を絞っています`
+            : ix(cur) <= 2 ? `${esc(curName)} ${nf(cur.n)}件で、会社を絞っています`
+            : `段${ix(cur)}「${esc(cur.name)}」まで来た ${nf(cur.n)}件（架けるリスト ${nf(base)}件の ${pct(cur.n)}）で、会社を絞っています`}</b><span class="mc-note">${esc(cur.desc)}</span></div>
         ${cur.no > 1 ? `<div class="fl-why"><span class="mc-note">前の段から落ちた理由${drop && cur.no <= 6 ? "（押すとその理由だけ）" : ""}</span>${whyChips(cur, drop && cur.no <= 6)}</div>` : ""}
         <div class="fl-acts"><button type="button" class="mt-btn ghost" data-fl-off>絞るのをやめる</button>${d.admin && !drop ? `<button type="button" class="mt-btn" data-fl-give>${I.give}<span style="margin-left:4px">この段の未割り振りをインサイドに配る</span></button>` : ""}</div></div>`
-        : '<div class="mc-note fl-hint">段を押すと、下の切り口をその段まで来た会社で絞ります。段を押したあと「ここで落ちた」に切り替えると、その段で落ちた会社だけを見られます。MOCHICALL に入っていない会社は切り口には出ません（配るのは流れの件数のまま）。</div>'}
+        : '<div class="mc-note fl-hint">段を押すと、その段まで来た会社だけに絞ります。段を押したあと「ここで落ちた」に切り替えると、その段で落ちた会社だけを見られます。MOCHICALL に入っていない会社は切り口には出ません（配るのは流れの件数のまま）。</div>'}
     </div>`;
     const go = (n, x = {}) => o.onStage && o.onStage(n, x);
     el.querySelectorAll("[data-fl-st]").forEach((b) => b.addEventListener("click", () => { const n = Number(b.dataset.flSt), on = n === sel; go(on ? 0 : n, on ? {} : { drop: drop && n > 1 }); }));

@@ -1,6 +1,6 @@
-// リスト管理の「切り口で見る」タブ（2026-11-27 福井さん「18の切り口で全件把握」「今かける理由と保存した絞り込み」）
+// リスト管理の「リストを選ぶ」タブ（前の名前は「切り口で見る」。2026-11-27 福井さん「18の切り口で全件把握」「今かける理由と保存した絞り込み」）
 //   MOCHICALL のリード全件を、18の切り口ごとの件数とアポ率で見る。項目を押すと条件に足し、もう一度押すと外す。
-//   「押したとき」を「除く」にするか、Shift か Alt を押しながら押すと「除く」になる。条件どうしは「すべて満たす」か「どれかを満たす」。
+//   値の右の「除く」を押すか、Shift か Alt を押しながら押すと「除く」になる。条件どうしは「すべて満たす」か「どれかを満たす」。
 //   保存した絞り込みは管理者どうしで共有する（DB に保存）。データがまだ無い切り口は「まだ無い／一部だけ」と出すだけ
 (function () {
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -29,7 +29,7 @@
     fillU: String(v.fillU || ""), fillCall: !!v.fillCall,
     //   リスト管理の行（2026-12-01）：そのリストの、列が値に当たる行と同じ会社だけ（すでに MOCHICALL にあった会社も入る）。グループから開いたときに落とさない
     imp: v.imp && v.imp.l ? { l: String(v.imp.l), name: String(v.imp.name || ""), w: Array.isArray(v.imp.w) ? v.imp.w : [] } : null });
-  let f = fOf({}), click = "inc", last = null, saved = [], admin = false, seq = 0;
+  let f = fOf({}), last = null, saved = [], admin = false, seq = 0;
   try { const v = JSON.parse(localStorage.getItem("kb_cuts_f") || "null"); if (v && typeof v === "object") f = fOf(v); } catch {}
   // リード一覧の列と件数（デモの「列を選ぶ」。このブラウザにだけ覚える）。cut:＝切り口の値、ほかは固定の列
   const COL_FIX = { company: "会社名", person: "担当者", phone: "電話", list: "リスト", flow: "流れの段", icp: "ICP スコア", drop: "落ちた理由" };
@@ -54,10 +54,11 @@
   const flowLab = (n) => (FLOW[n] ? `段${FLOW[n][0]}「${FLOW[n][1]}」` : "");
 
   async function render(root) {
-    root.innerHTML = '<div class="mc-note">数えています…（MOCHICALL のリード全件）</div>';
     const my = ++seq;
+    //   前に数えた結果があれば、薄くして残したまま数え直す（条件を押すたびに画面が真っ白になって、見ていた場所が分からなくなるため）
+    if (last) draw(root, { busy: true }); else root.innerHTML = '<div class="mc-note">会社を数えています…</div>';
     let d; try { [d] = await Promise.all([post("/api/mccall/cuts", { filters: f, limit: lim }), api("/api/mccall/cuts/saved").then((x) => { saved = x.items || []; admin = !!x.admin; }).catch(() => { saved = []; })]); }
-    catch (e) { if (my === seq) root.innerHTML = `<div class="mc-note">数えられませんでした：${esc(e.message)}　少し待ってから、もう一度タブを押してください。</div>`; return; }
+    catch (e) { if (my !== seq || !root.isConnected) return; if (last) draw(root, { err: e.message }); else root.innerHTML = `<div class="mc-note">数えられませんでした：${esc(e.message)}　少し待ってから、もう一度タブを押してください。</div>`; return; }
     if (my !== seq || !root.isConnected) return;
     last = d; admin = admin || !!d.admin; draw(root);
   }
@@ -68,7 +69,7 @@
     const fu = f.fillU ? [`<span class="ct-chip inc">未確認：${esc(lab[f.fillU] || f.fillU)}${f.fillCall ? "（かけるリスト）" : ""}<button type="button" data-unfill aria-label="この条件を外す">×</button></span>`] : [];
     const im = f.imp ? [`<span class="ct-chip inc" title="このリストの行と同じ会社（すでに MOCHICALL にあった会社も）">リスト管理：${esc(f.imp.name || f.imp.l)}${(f.imp.w || []).length ? `（${f.imp.w.map(([c, vs]) => `${esc(IMP_COL[c] || c)}＝${esc((vs || []).join("・"))}`).join("・")}）` : ""}<button type="button" data-unimp aria-label="この条件を外す">×</button></span>`] : [];
     const xs = [...im, ...fu, ...(f.flow ? [`<span class="ct-chip ${f.flowDrop ? "exc" : "inc"}">流れ：${fl}<button type="button" data-unflow aria-label="この条件を外す">×</button></span>`] : []), ...one("inc"), ...one("exc")];
-    return xs.length ? xs.join("") : '<span class="mc-note">条件なし（全件）。下の切り口の項目を押すと条件に足します。</span>';
+    return xs.length ? xs.join("") : '<span class="mc-note">条件なし（全件）</span>';
   }
   // ---- リード一覧（列を選べる） ----
   const colName = (d, k) => (k.startsWith("cut:") ? ((d.cuts || []).find((c) => c.k === k.slice(4)) || {}).label || "" : COL_FIX[k] || "");
@@ -91,88 +92,167 @@
       <div class="ct-sub">切り口の値</div><div class="ct-colw">${(d.cuts || []).filter((c) => c.st !== "none").map((c) => box(`cut:${c.k}`)).join("")}</div>
       <div class="ct-row" style="margin-top:6px"><button type="button" class="mt-btn ghost" data-colreset>はじめの列に戻す</button><span class="mc-note">流れの段・ICP スコア・落ちた理由は、リスト管理から入った会社だけに出ます</span></div></div>`;
   }
-  function draw(root) {
-    const d = last; if (!d) return;
-    const byK = Object.fromEntries((d.cuts || []).map((c) => [c.k, c]));
-    const pills = (k, only) => { const c = byK[k]; if (!c || !c.items.length) return '<span class="mc-note">まだ数えられる値がありません</span>';
-      return c.items.filter((x) => !x.rest && (!only || only.includes(x.v))).map((x) => `<button type="button" class="ct-pill ${has("inc", k, x.v) ? "inc" : has("exc", k, x.v) ? "exc" : ""}" data-k="${esc(k)}" data-v="${esc(x.v)}">${esc(x.v)}<em>${nf(x.n)}</em></button>`).join(""); };
+  // ---- 画面（2026-12-25 福井さん「切り口で見るが見にくい。もっと直感的でごちゃつかないように」）----
+  //   前は、流れ・充足率・理由・グループ・管理・26枚のカードを1ページに全部並べていて、どこから見ればよいか分からなかった。
+  //   いまは「左で切り口を1つ選ぶ → 右にその中身だけ出る」。毎日は使わないもの（流れ・充足率・管理）は「くわしく見る」にたたむ。
+  //   前のように全部のカードを見比べたいときは、左の下の「全部を並べて見る」で切り替えられる
+  const CATS = [
+    { k: "why", label: "今かける理由", cuts: ["intent", "trigger", "when", "followup", "lostNext", "resch", "event"] },
+    { k: "co", label: "どんな会社か", cuts: ["gyokai", "gyoshu", "emp", "pref"] },
+    { k: "hire", label: "採用のしかた", cuts: ["hires", "segments", "newgrad", "newgradMedia", "mynavi", "competitor", "line"] },
+    { k: "call", label: "これまでの架電", cuts: ["lastResult", "last", "stage", "hot", "person", "lost"] },
+    { k: "src", label: "リストの出どころ", cuts: ["source", "list"] },
+  ];
+  //   切り口があとから増えても画面から消えないように、どこにも入れていないものは「そのほか」に出す
+  const catsOf = (d) => { const have = new Set((d.cuts || []).map((c) => c.k)), known = new Set(CATS.flatMap((g) => g.cuts));
+    const etc = (d.cuts || []).filter((c) => !known.has(c.k)).map((c) => c.k);
+    return [...CATS, ...(etc.length ? [{ k: "etc", label: "そのほか", cuts: etc }] : [])].map((g) => ({ ...g, cuts: g.cuts.filter((k) => have.has(k)) })).filter((g) => g.cuts.length); };
+  let pick = "gyokai", board = false, moreOpen = false, naming = false, grpOpen = false, composing = false;
+  try { pick = localStorage.getItem("kb_cuts_pick") || "gyokai"; board = localStorage.getItem("kb_cuts_board") === "1"; } catch {}
+  const setPick = (k) => { pick = k; try { localStorage.setItem("kb_cuts_pick", k); } catch {} };
+  const nOf = (k) => (f.inc[k] || []).length + (f.exc[k] || []).length;
+  const CARET = '<svg class="cx-ca" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
+  const CHECK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const MINUS = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg>';
+  const GIVE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M16 9.5h5M18.5 7v5"/></svg>';
+
+  // 左：切り口の目次。開いている分類だけ中の切り口を出す（26個を一度に並べない）
+  function navHtml(d, byK) {
+    const cats = catsOf(d), cur = cats.find((g) => g.cuts.includes(pick)) || cats[0];
+    return `<nav class="cx-nav" aria-label="切り口を選ぶ">${cats.map((g) => { const on = g === cur, n = g.cuts.reduce((a, k) => a + nOf(k), 0);
+      return `<div class="cx-g ${on ? "on" : ""}"><button type="button" class="cx-gh" data-cat="${g.k}" aria-expanded="${on}">${CARET}<span>${g.label}</span>${n ? `<em>${n}</em>` : ""}</button>
+        ${on ? `<div class="cx-gl">${g.cuts.map((k) => { const c = byK[k]; return `<button type="button" class="${k === pick ? "on" : ""} ${c.st === "none" ? "no" : ""}" data-pick="${esc(k)}" ${k === pick ? 'aria-current="true"' : ""}><span>${esc(c.label)}</span>${nOf(k) ? `<em>${nOf(k)}</em>` : ""}</button>`; }).join("")}</div>` : ""}</div>`; }).join("")}
+      <button type="button" class="cx-all" data-board>全部を並べて見る</button></nav>`;
+  }
+  // 右：選んだ切り口の中身。行を押すと条件に足す（もう一度で外す）・右の「除く」でその値を外す
+  function panelHtml(c) {
+    if (!c) return '<section class="cx-panel"><div class="ct-empty">左から切り口を選んでください。</div></section>';
+    const max = Math.max(1, ...c.items.map((x) => x.n)), none = c.st === "none" && !c.items.some((x) => !x.rest && x.n);
+    const cells = (x) => `<em>${nf(x.n)}</em>${rates(x)}`;
+    const row = (x) => { if (x.rest) return `<div class="cx-r rest"><div class="cx-v" title="件数の多い順で上に出していないもの"><i></i><span class="nm">${esc(x.label)}</span><span class="b"></span>${cells(x)}</div></div>`;
+      const inc = has("inc", c.k, x.v), exc = has("exc", c.k, x.v);
+      return `<div class="cx-r ${inc ? "inc" : exc ? "exc" : ""}"><button type="button" class="cx-v" data-k="${esc(c.k)}" data-v="${esc(x.v)}" aria-pressed="${inc}"><i>${inc ? CHECK : exc ? MINUS : ""}</i><span class="nm" title="${esc(x.v)}">${esc(x.v)}</span><span class="b"><u style="width:${(x.n / max * 100).toFixed(1)}%"></u></span>${cells(x)}</button>
+        <button type="button" class="cx-x" data-exk="${esc(c.k)}" data-exv="${esc(x.v)}" aria-pressed="${exc}" title="${exc ? "除くのをやめる" : `「${esc(x.v)}」の会社を除く`}">除く</button></div>`; };
+    return `<section class="cx-panel" aria-label="${esc(c.label)}"><div class="cx-ph"><h4>${esc(c.label)}</h4>${c.st === "part" ? `<span class="ct-st part">${ST.part}</span>` : ""}${fill.badge(c.k)}<span style="flex:1"></span>
+        <details class="cx-src"><summary>データの出どころ</summary><p>${esc(c.src || "")}</p></details></div>
+      ${none && !c.items.length ? `<div class="ct-empty">まだデータがありません。${esc(c.st2 || "")}</div>` : !c.items.length ? '<div class="ct-empty">当てはまる会社がありません。ほかの条件を外すと出てきます。</div>'
+        : `<div class="cx-hd"><span></span><span>押すと条件に入ります</span><span></span><em>会社</em><small title="担当者と話せた ÷ 架電した会社">接続率</small><small title="アポ獲得 ÷ 担当者と話せた">接続→アポ</small><small title="アポ獲得 ÷ 架電した会社">アポ率</small></div>${c.items.map(row).join("")}`}</section>`;
+  }
+  // 「すぐ選ぶ」：よく使う条件だけを1行に。0件の値は押しても意味が無いので出さない
+  function quickHtml(byK) {
+    const q = (k, v, lab) => { const x = ((byK[k] || {}).items || []).find((y) => y.v === v && !y.rest); const on = has("inc", k, v);
+      return (x && x.n) || on ? `<button type="button" class="ct-pill ${on ? "inc" : has("exc", k, v) ? "exc" : ""}" data-k="${k}" data-v="${esc(v)}">${lab}${x ? `<em>${nf(x.n)}</em>` : ""}</button>` : ""; };
+    return `<div class="cx-quick"><b>すぐ選ぶ</b><button type="button" class="ct-pill ${f.flow === 4 && !f.flowDrop ? "inc" : ""}" data-qflow title="いまかけてよい会社（上の「かけるリストの条件」に合う会社）だけにします">かけるリストの会社</button>
+      ${q("intent", "窓が開いている", "採用の動きあり")}${q("intent", "予兆あり", "動きの予兆あり")}${q("when", "今月", "検討時期が今月")}${q("when", "来月", "検討時期が来月")}${q("when", "時期が過ぎた", "検討時期が過ぎた")}
+      <details class="cx-grp" data-grpbox ${grpOpen ? "open" : ""}><summary>グループから選ぶ<em>${nf(saved.length)}</em></summary><div class="ct-saved">${saved.length ? saved.map((x) => `<div class="ct-sv"><button type="button" class="go" data-sv="${x.id}" title="このグループの条件にする">${esc(x.name)}<small>${esc(String(x.by_user || "").split("@")[0])}</small></button>${admin ? `<button type="button" class="x" data-svx="${x.id}" title="このグループを消す（リードと割り振りは変わりません）" aria-label="${esc(x.name)} を消す">×</button>` : ""}</div>`).join("") : '<div class="mc-note">まだありません。条件を選んでから「グループにする」を押すと、ここに並びます。</div>'}</div></details></div>`;
+  }
+  // 前の見え方（全部の切り口をカードで並べる）。見比べたい人のために残す
+  function boardHtml(d) {
     const card = (c) => {
       const max = Math.max(1, ...c.items.map((x) => x.n));
-      const body = c.st === "none" ? `<div class="ct-empty">${c.st2 ? `${esc(c.st2)}：` : "まだ無い："}${esc(c.src)}</div>`
+      const body = c.st === "none" && !c.items.length ? `<div class="ct-empty">まだデータがありません</div>`
         : c.items.length ? c.items.map((x) => x.rest ? `<div class="ct-v rest" title="件数の多い順で上に出していないもの"><span>${esc(x.label)}</span><em>${nf(x.n)}</em>${rates(x)}</div>`
-          : `<button type="button" class="ct-v ${has("inc", c.k, x.v) ? "inc" : has("exc", c.k, x.v) ? "exc" : ""}" data-k="${esc(c.k)}" data-v="${esc(x.v)}" title="${esc(x.v)}：架電 ${nf(x.called)}・担当者と話せた ${nf(x.conn)}・アポ ${nf(x.apo)}"><span>${esc(x.v)}</span><em>${nf(x.n)}</em>${rates(x)}<i style="width:${Math.round(x.n / max * 100)}%"></i></button>`).join("")
-        : '<div class="ct-empty">当てはまるリードがありません（ほかの条件で絞ったあと）</div>';
-      return `<div class="ct-card"><div class="ct-card-h"><span class="ct-no">${c.no}</span><b>${esc(c.label)}</b><span class="ct-st ${c.st}">${esc(c.st === "none" && c.st2 ? c.st2 : ST[c.st] || "")}</span></div>${fill.badge(c.k) ? `<div class="fz-cl">${fill.badge(c.k)}</div>` : ""}${c.st !== "none" ? `<div class="ct-vh"><span>値</span><em>件数</em><small title="担当接続率：担当者と話せた ÷ 架電">接続率</small><small title="接続からのアポ率：アポ ÷ 担当者と話せた">接続→アポ</small><small title="アポ率：アポ ÷ 架電">アポ率</small></div>` : ""}${body}${c.st !== "none" ? `<div class="ct-src">${esc(c.src)}${c.cov && c.cov.all ? `<b class="ct-cov">値が分かるのは ${nf(c.cov.known)}件（${Math.round(c.cov.known / c.cov.all * 100)}%）</b>` : ""}</div>` : ""}</div>`;
+          : `<button type="button" class="ct-v ${has("inc", c.k, x.v) ? "inc" : has("exc", c.k, x.v) ? "exc" : ""}" data-k="${esc(c.k)}" data-v="${esc(x.v)}" title="${esc(x.v)}：架電 ${nf(x.called)}・担当者と話せた ${nf(x.conn)}・アポ ${nf(x.apo)}（Shift を押しながら押すと除く）"><span>${esc(x.v)}</span><em>${nf(x.n)}</em>${rates(x)}<i style="width:${Math.round(x.n / max * 100)}%"></i></button>`).join("")
+        : '<div class="ct-empty">当てはまる会社がありません</div>';
+      return `<div class="ct-card"><div class="ct-card-h"><b>${esc(c.label)}</b></div>${c.items.length ? '<div class="ct-vh"><span>値</span><em>会社</em><small>接続率</small><small>接続→アポ</small><small>アポ率</small></div>' : ""}${body}</div>`;
     };
-    root.innerHTML = `
-      <div data-flowbar></div>
-      <div class="ct-box fz-box" data-fillbar></div>
-      <div class="ct-bar">
-        <div class="ct-row"><span class="mc-note">いまの絞り込み</span><span class="ct-big">${nf(d.total)}<small>件</small></span><span class="mc-note">全 ${nf(d.all)}件のうち・担当接続率 <b class="ct-cn">${rate(d.conn, d.called)}</b>（${nf(d.conn)}/${nf(d.called)}）・接続からのアポ率 <b class="ct-ca">${rate(d.apo, d.conn)}</b>（${nf(d.apo)}/${nf(d.conn)}）・アポ率 <b class="ct-apo">${rate(d.apo, d.called)}</b>（${nf(d.apo)}/${nf(d.called)}）</span>
-          <span style="flex:1"></span>
-          <span class="mc-note">条件どうし</span><div class="ct-seg"><button type="button" data-mode="all" class="${f.mode !== "any" ? "on" : ""}">すべて満たす（AND）</button><button type="button" data-mode="any" class="${f.mode === "any" ? "on" : ""}">どれかを満たす（OR）</button></div>
-          <span class="mc-note">押したとき</span><div class="ct-seg"><button type="button" data-click="inc" class="${click === "inc" ? "on" : ""}">含む</button><button type="button" data-click="exc" class="${click === "exc" ? "on" : ""}">除く</button></div></div>
-        <div class="ct-row"><div class="ct-chips">${chipsHtml(d)}</div><span style="flex:1"></span>
-          <input class="ct-inp" type="search" data-q placeholder="会社名・担当者・電話で探す" value="${esc(f.q)}" aria-label="会社名・担当者・電話で探す" style="width:180px">
-          <button type="button" class="mt-btn ghost" data-clear ${nConds() || f.q ? "" : "disabled"}>条件をすべて外す</button>
-          ${admin ? `<button type="button" class="mt-btn" data-cutgive ${nConds() || f.q ? "" : "disabled"} title="いまの絞り込みに当てはまる会社（リスト管理の行があるもの）を、インサイドに配ります。配る前に下見を出します">インサイドに配る</button>` : ""}</div>
+    const byK = Object.fromEntries((d.cuts || []).map((c) => [c.k, c]));
+    return `<div class="cx-bh"><button type="button" class="mt-btn ghost" data-board>1つずつ見る</button></div>${catsOf(d).map((g) => `<div class="ct-gh"><h4>${g.label}</h4></div><div class="ct-board rt3">${g.cuts.map((k) => card(byK[k])).join("")}</div>`).join("")}`;
+  }
+
+  //   条件の行は、何も選んでいないときも出す（1つ目を押した瞬間に行が増えると、下の画面がずれて続けて押せない）
+  function draw(root, o = {}) {
+    const d = last; if (!d) return;
+    const byK = Object.fromEntries((d.cuts || []).map((c) => [c.k, c]));
+    if (!byK[pick]) pick = (catsOf(d)[0] || { cuts: [""] }).cuts[0];
+    // 検索欄に入力している途中で描き直しても、続けて打てるように、カーソルの位置を戻す
+    const ae = document.activeElement, typing = ae && root.contains(ae) && ae.matches("[data-q],[data-svname]") ? { q: ae.matches("[data-q]"), v: ae.value, s: ae.selectionStart } : null;
+    const any = nConds() > 0 || !!f.q, kinds = new Set([...Object.keys(f.inc), ...Object.keys(f.exc)]).size + (f.flow ? 1 : 0) + (f.fillU ? 1 : 0) + (f.imp ? 1 : 0);
+    const kpi = (cls, lab, a, b, tip) => `<span class="cx-k ${cls}" title="${tip}"><small>${lab}</small><b>${rate(a, b)}</b></span>`;
+    root.innerHTML = `<div class="cx ${o.busy ? "busy" : ""}" aria-busy="${!!o.busy}">
+      <div class="cx-top">
+        <div class="cx-sum"><span class="cx-n"><small>${any ? "当てはまる会社" : "すべての会社"}</small><b>${nf(d.total)}</b>${any ? `<small>／${nf(d.all)}社</small>` : "<small>社</small>"}</span>
+          ${kpi("cn", "接続率", d.conn, d.called, `担当者と話せた ${nf(d.conn)} ÷ 架電した会社 ${nf(d.called)}`)}${kpi("ca", "接続→アポ", d.apo, d.conn, `アポ ${nf(d.apo)} ÷ 担当者と話せた ${nf(d.conn)}`)}${kpi("ap", "アポ率", d.apo, d.called, `アポ ${nf(d.apo)} ÷ 架電した会社 ${nf(d.called)}`)}
+          <span class="cx-wait" role="status">${o.busy ? "数え直しています…" : ""}</span><span style="flex:1"></span>
+          ${admin ? `<button type="button" class="mt-btn ghost" data-name ${any ? "" : "disabled"} title="${any ? "いまの条件に名前を付けて残します。全体像のグループに並び、あとから配れます" : "先に条件を選んでください"}">${SAVE_ICO}グループにする</button>
+          <button type="button" class="mt-btn" data-cutgive ${any ? "" : "disabled"} title="${any ? "いまの条件に当てはまる会社を、インサイドに配ります。配る前に下見を出します" : "先に条件を選んでください"}">${GIVE}インサイドに配る</button>` : ""}</div>
+        ${naming && any && admin ? `<div class="cx-name"><input class="ct-inp" data-svname maxlength="60" placeholder="グループの名前（例：製造業・検討時期が今月）" aria-label="グループの名前"><button type="button" class="mt-btn" data-svsave>この名前で残す</button><button type="button" class="mt-btn ghost" data-namex>やめる</button></div>` : ""}
+        ${o.err ? `<div class="ct-lerr">数え直せませんでした：${esc(o.err)}　下は前に数えた結果です。少し待ってから、もう一度条件を押してください。</div>` : ""}
+        <div class="cx-conds"><span class="cx-cl">選んだ条件</span><div class="ct-chips">${any ? "" : '<span class="mc-note">まだありません。下から選ぶと、当てはまる会社だけに絞ります</span>'}${nConds() ? chipsHtml(d) : ""}${f.q ? `<span class="ct-chip inc">検索：${esc(f.q)}<button type="button" data-unq aria-label="検索をやめる">×</button></span>` : ""}</div>
+          ${kinds > 1 ? `<div class="ct-seg"><button type="button" data-mode="all" class="${f.mode !== "any" ? "on" : ""}" title="選んだ条件の全部に当てはまる会社">すべて満たす</button><button type="button" data-mode="any" class="${f.mode === "any" ? "on" : ""}" title="選んだ条件のどれか1つにでも当てはまる会社">どれかを満たす</button></div>` : ""}
+          ${any ? '<button type="button" class="cx-clear" data-clear>全部外す</button>' : ""}</div>
       </div>
-      <div class="ct-sec">
-        <div class="ct-box"><h4>今かける理由</h4>
-          <div class="ct-sub">インテント<span class="ct-st ${esc((byK.intent || {}).st || "none")}">${esc(ST[(byK.intent || {}).st] || ST.none)}</span></div>
-          ${(byK.intent || {}).st && byK.intent.st !== "none" ? `<div class="ct-pills">${pills("intent", ["窓が開いている", "予兆あり"])}</div><div class="ct-src">採用ページとマイナビの動き（秋採用・募集人数の増加・新しい卒年の開始・前年の計画未達など）から「今、窓が開いている」会社（押すとインテントの条件に足します）。SHOBO が1社月1回読みます</div>`
-            : `<div class="ct-empty">${esc((byK.intent || {}).src || "")}</div>`}
-          <div class="ct-sub">検討時期の当月アプローチ<span class="ct-st ${esc((byK.when || {}).st || "part")}">${esc(ST[(byK.when || {}).st] || ST.part)}</span></div>
-          <div class="ct-pills">${pills("when", ["今月", "来月", "時期が過ぎた"])}</div>
-          <div class="ct-src">予算検討時期（㉖）・選考開始時期（④）が今月・来月の会社を今月かける／過ぎた会社を拾い直す（押すと予算検討時期の条件に足します）</div>
-        </div>
-        <div class="ct-box"><h4>グループ<small class="mc-note" style="margin-left:6px">切り口の条件に名前を付けたリードのまとまり・リスト管理の「全体像」に出て、グループごとに配れます</small></h4>
-          <div class="ct-saved">${saved.length ? saved.map((x) => `<div class="ct-sv"><button type="button" class="go" data-sv="${x.id}" title="このグループの条件にする">${esc(x.name)}<small>${esc(String(x.by_user || "").split("@")[0])}</small></button>${admin ? `<button type="button" class="x" data-svx="${x.id}" title="このグループを消す（リードと割り振りは変わりません）" aria-label="消す">×</button>` : ""}</div>`).join("") : '<div class="mc-note">まだありません。切り口で条件を作って名前を付けると、グループとしてここと「全体像」に並びます。</div>'}</div>
-          ${admin ? `<div class="ct-row" style="margin-top:8px"><input class="ct-inp" data-svname maxlength="60" placeholder="いまの条件にグループ名を付ける" aria-label="グループ名" style="flex:1;min-width:120px"><button type="button" class="mt-btn" data-svsave ${nConds() || f.q ? "" : "disabled"}>${SAVE_ICO}グループにする</button></div>` : '<div class="mc-note" style="margin-top:6px">グループを作る・消すのは管理者だけができます。</div>'}
-        </div>
-      </div>
-      ${admin ? `<details class="ct-box ct-adm" data-adm ${admOpen ? "open" : ""}><summary><b>管理</b><span class="mc-note">管理者だけ・手で動かす処理（足りない情報の Web 調べ／利用ATSの推定／リードの精度と鮮度／会社の項目と営業時間／SF にリードを作る・SF の紐づけを直す・SF のレポートからリストを作る）</span></summary>
-        <div class="ct-launch" data-cutweb></div><div class="ct-launch" data-atsest></div><div class="ct-launch" data-quality></div><div class="ct-launch" data-factsp></div><div class="ct-launch" data-launch></div><div class="ct-launch" data-linkfix></div><div class="ct-launch" data-sfrep></div></details>` : ""}
-      <div class="ct-gh"><h4>切り口で全件把握</h4><span class="mc-note">件数＝ほかの条件で絞ったあと。どれも前回の結果で数えます：接続率＝担当者と話せた ÷ 架電したリード・接続→アポ＝アポ獲得 ÷ 担当者と話せた・アポ率＝アポ獲得 ÷ 架電したリード（問い合わせ・アプローチ禁止・窓口一本化は受付でも言われるので担当者と話せたに数えません）</span></div>
-      <div class="ct-board rt3">${(d.cuts || []).map(card).join("")}</div>
-      <div class="ct-gh"><h4>当てはまるリード</h4><span class="mc-note">${d.total > (d.limit || 50) ? `ホットな順に先頭${nf(d.limit || 50)}件（全 ${nf(d.total)}件）` : `${nf(d.total)}件`}</span><span style="flex:1"></span>
-        <span class="mc-note">出す件数</span><div class="ct-seg">${[50, 200, 500].map((n) => `<button type="button" data-lim="${n}" class="${lim === n ? "on" : ""}">${n}件</button>`).join("")}</div>
-        <button type="button" class="mt-btn ghost" data-colopen aria-expanded="${colOpen}">列を選ぶ（${nf(colsNow(d).length)}）</button></div>
+      ${quickHtml(byK)}
+      ${board ? boardHtml(d) : `<div class="cx-main">${navHtml(d, byK)}${panelHtml(byK[pick])}</div>`}
+      <div class="cx-lh"><h4>当てはまる会社</h4><span class="mc-note">${d.total > (d.limit || 50) ? `ホットな順に${nf(d.limit || 50)}社を表示（全${nf(d.total)}社）` : `${nf(d.total)}社`}</span><span style="flex:1"></span>
+        <input class="ct-inp" type="search" data-q placeholder="会社名・担当者・電話で探す" value="${esc(typing && typing.q ? typing.v : f.q)}" aria-label="会社名・担当者・電話で探す">
+        <select class="ct-inp" data-lim aria-label="表に出す件数">${[50, 200, 500].map((n) => `<option value="${n}" ${lim === n ? "selected" : ""}>${n}件ずつ</option>`).join("")}</select>
+        <button type="button" class="mt-btn ghost" data-colopen aria-expanded="${colOpen}">${colOpen ? "列を閉じる" : "列を選ぶ"}</button></div>
       ${colOpen ? colPicker(d) : ""}
       ${d.rowsErr ? `<div class="mc-note">一覧を作れませんでした：${esc(d.rowsErr)}　件数と切り口はそのまま使えます。少し待ってから、もう一度タブを押してください。</div>` : listHtml(d)}
-      ${d.filled ? `<p class="mc-note">まだ属性を計算していなかったリード ${nf(d.filled)}件を、いま計算しました。</p>` : ""}`;
-    fill.draw(root.querySelector("[data-fillbar]"), { redraw: () => { if (root.isConnected) draw(root); } });
-    root.querySelectorAll("[data-fillu]").forEach((b) => b.addEventListener("click", () => { f.fillU = b.dataset.fillu; f.fillCall = true; again(); }));
-    root.querySelector("[data-unfill]")?.addEventListener("click", () => { f.fillU = ""; f.fillCall = false; again(); });
-    root.querySelector("[data-unimp]")?.addEventListener("click", () => { f.imp = null; again(); });
-    //   「管理」の中の7つは、開いたときにだけ描く（閉じている間は、中の数え直しの通信もしない）。押したときの動きは前と同じ
-    const adm = root.querySelector("[data-adm]");
+      <details class="cx-more" data-more ${moreOpen ? "open" : ""}><summary>${CARET}くわしく見る<small>リードの流れ・データの充足率${admin ? "・管理" : ""}</small></summary>
+        <div data-flowbar></div>
+        <div class="ct-box fz-box" data-fillbar></div>
+        ${admin ? `<details class="ct-box ct-adm" data-adm ${admOpen ? "open" : ""}><summary><b>管理</b><span class="mc-note">手で動かす処理（足りない情報の Web 調べ・利用ATSの推定・リードの精度と鮮度・会社の項目と営業時間・SF にリードを作る・SF の紐づけを直す・SF のレポートからリストを作る）</span></summary>
+        <div class="ct-launch" data-cutweb></div><div class="ct-launch" data-atsest></div><div class="ct-launch" data-quality></div><div class="ct-launch" data-factsp></div><div class="ct-launch" data-launch></div><div class="ct-launch" data-linkfix></div><div class="ct-launch" data-sfrep></div></details>` : ""}
+      </details></div>`;
+    if (typing) { const el = root.querySelector(typing.q ? "[data-q]" : "[data-svname]"); if (el) { if (!typing.q) el.value = typing.v; el.focus({ preventScroll: true }); try { el.setSelectionRange(typing.s, typing.s); } catch {} } }
+    wire(root);
+  }
+  // 「グループから選ぶ」は、外を押したら閉じる
+  document.addEventListener("click", (e) => { if (!grpOpen || (e.target.closest && e.target.closest("[data-grpbox]")) || !e.target.isConnected) return; const b = document.querySelector("[data-grpbox]"); if (b) b.open = false; });
+  function wire(root) {
+    const $1 = (s) => root.querySelector(s), on = (s, fn, ev = "click") => root.querySelectorAll(s).forEach((b) => b.addEventListener(ev, (e) => fn(b, e)));
+    const again = () => { keep(); render(root); };
+    const redraw = () => { if (root.isConnected) draw(root); };
+    on("[data-cat]", (b) => { const g = catsOf(last).find((x) => x.k === b.dataset.cat); if (g && !g.cuts.includes(pick)) { setPick(g.cuts[0]); redraw(); root.querySelector(`[data-pick="${CSS.escape(pick)}"]`)?.focus({ preventScroll: true }); } });
+    on("[data-pick]", (b) => { setPick(b.dataset.pick); redraw(); root.querySelector(`[data-pick="${CSS.escape(pick)}"]`)?.focus({ preventScroll: true }); });
+    on("[data-board]", () => { board = !board; try { localStorage.setItem("kb_cuts_board", board ? "1" : "0"); } catch {} redraw(); });
+    on("[data-k][data-v]:not([data-unchip])", (b, e) => { const { k, v } = b.dataset; toggle(e.shiftKey || e.altKey ? "exc" : has("exc", k, v) ? "exc" : "inc", k, v); again(); });   // 除いている値を押したら、まず除くのをやめる
+    on("[data-exk]", (b) => { toggle("exc", b.dataset.exk, b.dataset.exv); again(); });
+    on("[data-qflow]", () => { const was = f.flow === 4 && !f.flowDrop; f.flow = was ? 0 : 4; f.flowDrop = false; f.flowWhy = ""; again(); });
+    on("[data-unchip]", (b) => { const side = b.dataset.unchip, k = b.dataset.k; f[side][k] = (f[side][k] || []).filter((x) => x !== b.dataset.v); if (!f[side][k].length) delete f[side][k]; again(); });
+    on("[data-unflow]", () => { f.flow = 0; f.flowDrop = false; f.flowWhy = ""; again(); });
+    on("[data-unfill]", () => { f.fillU = ""; f.fillCall = false; again(); });
+    on("[data-unimp]", () => { f.imp = null; again(); });
+    on("[data-unq]", () => { f.q = ""; again(); });
+    on("[data-mode]", (b) => { if (f.mode === b.dataset.mode) return; f.mode = b.dataset.mode; again(); });
+    on("[data-clear]", () => { f = fOf({}); naming = false; again(); });
+    on("[data-fillu]", (b) => { f.fillU = b.dataset.fillu; f.fillCall = true; again(); });
+    //   検索：変換の途中で描き直すと打ちかけの文字が消えるので、変換が終わってから数える
+    const qi = $1("[data-q]"); let tm = null; const find = () => { clearTimeout(tm); tm = setTimeout(() => { if (composing || !qi.isConnected) return; const v = qi.value.trim(); if (v !== f.q) { f.q = v; again(); } }, 500); };
+    qi.addEventListener("compositionstart", () => { composing = true; }); qi.addEventListener("compositionend", () => { composing = false; find(); }); qi.addEventListener("input", find);
+    on("[data-lim]", (b) => { lim = Number(b.value) || 50; keepCols(); render(root); }, "change");
+    on("[data-colopen]", () => { colOpen = !colOpen; redraw(); });
+    on("[data-col]", (b) => { const k = b.dataset.col; cols = b.checked ? [...cols.filter((x) => x !== k), k] : cols.filter((x) => x !== k); keepCols(); redraw(); }, "change");
+    on("[data-colreset]", () => { cols = COL_DEF; keepCols(); redraw(); });
+    on("[data-cutgive]", () => { if (!window.mcFlow) return;
+      const g = saved.find((x) => JSON.stringify(fOf(x.filters || {})) === JSON.stringify(f)); window.mcFlow.assign(g ? { group: g.id } : { cuts: f }, () => render(root)); });
+    // グループ：選ぶ・残す・消す
+    const gb = $1("[data-grpbox]"); gb.addEventListener("toggle", () => { grpOpen = gb.open; });
+    on("[data-sv]", (b) => { const x = saved.find((y) => String(y.id) === b.dataset.sv); if (!x) return; f = fOf(x.filters || {}); grpOpen = false; again(); });
+    on("[data-svx]", async (b) => { const x = saved.find((y) => String(y.id) === b.dataset.svx); if (!x) return;
+      if (!confirm(`グループ「${x.name}」を消しますか？（ほかの人の画面からも消えます。リードと、もう配った担当は変わりません）`)) return;
+      try { await api(`/api/mccall/cuts/saved/${encodeURIComponent(x.id)}`, { method: "DELETE" }); render(root); } catch (e) { alert("消せませんでした：" + e.message); } });
+    on("[data-name]", () => { naming = true; redraw(); $1("[data-svname]")?.focus(); });
+    on("[data-namex]", () => { naming = false; redraw(); });
+    const save = async () => { const i = $1("[data-svname]"), nm = i.value.trim(); if (!nm) { i.focus(); return; }
+      const btn = $1("[data-svsave]"); btn.disabled = true;
+      try { await post("/api/mccall/cuts/saved", { name: nm, filters: f }); naming = false; grpOpen = true; render(root); } catch (er) { btn.disabled = false; alert("保存できませんでした：" + er.message); } };
+    on("[data-svsave]", save);
+    on("[data-svname]", (i, e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); save(); } }, "keydown");
+    // 「くわしく見る」：開いたときにだけ読む・描く（閉じている間は、流れと充足率の通信もしない）
+    const more = $1("[data-more]"), adm = $1("[data-adm]");
     const drawAdm = () => { cutweb.draw(adm.querySelector("[data-cutweb]")); atsest.draw(adm.querySelector("[data-atsest]")); quality.draw(adm.querySelector("[data-quality]")); factsp.draw(adm.querySelector("[data-factsp]"));
       launch.draw(adm.querySelector("[data-launch]")); linkfix.draw(adm.querySelector("[data-linkfix]")); sfrep.draw(adm.querySelector("[data-sfrep]")); };
-    if (adm) { if (adm.open) drawAdm(); adm.addEventListener("toggle", () => { admOpen = adm.open; if (adm.open) drawAdm(); }); }
-    const again = () => { keep(); render(root); };
-    //   流れの帯（2026-11-29 福井さん）：段を押すと、その段まで来た会社で下の切り口を絞る
-    if (window.mcFlow) window.mcFlow.bar(root.querySelector("[data-flowbar]"), { stage: f.flow || 0, drop: f.flowDrop, why: f.flowWhy,
-      onStage: (n, x = {}) => { f.flow = n; f.flowDrop = !!(n && x.drop); f.flowWhy = f.flowDrop ? String(x.why || "") : ""; again(); } });
-    root.querySelectorAll("[data-lim]").forEach((b) => b.addEventListener("click", () => { const n = Number(b.dataset.lim); if (n === lim) return; lim = n; keepCols(); render(root); }));
-    root.querySelector("[data-colopen]")?.addEventListener("click", () => { colOpen = !colOpen; draw(root); });
-    root.querySelectorAll("[data-col]").forEach((b) => b.addEventListener("change", () => { const k = b.dataset.col; cols = b.checked ? [...cols.filter((x) => x !== k), k] : cols.filter((x) => x !== k); keepCols(); draw(root); }));
-    root.querySelector("[data-colreset]")?.addEventListener("click", () => { cols = COL_DEF; keepCols(); draw(root); });
-    root.querySelector("[data-unflow]")?.addEventListener("click", () => { f.flow = 0; f.flowDrop = false; f.flowWhy = ""; again(); });
-    root.querySelector("[data-cutgive]")?.addEventListener("click", () => { if (!window.mcFlow) return;
-      const g = saved.find((x) => JSON.stringify(fOf(x.filters || {})) === JSON.stringify(f)); window.mcFlow.assign(g ? { group: g.id } : { cuts: f }, () => render(root)); });
-    root.querySelectorAll("[data-k][data-v]:not([data-unchip])").forEach((b) => b.addEventListener("click", (e) => { toggle(e.shiftKey || e.altKey || click === "exc" ? "exc" : "inc", b.dataset.k, b.dataset.v); again(); }));
-    root.querySelectorAll("[data-unchip]").forEach((b) => b.addEventListener("click", () => { const side = b.dataset.unchip, k = b.dataset.k; f[side][k] = (f[side][k] || []).filter((x) => x !== b.dataset.v); if (!f[side][k].length) delete f[side][k]; again(); }));
-    root.querySelectorAll("[data-mode]").forEach((b) => b.addEventListener("click", () => { if (f.mode === b.dataset.mode) return; f.mode = b.dataset.mode; again(); }));
-    root.querySelectorAll("[data-click]").forEach((b) => b.addEventListener("click", () => { click = b.dataset.click; draw(root); }));
-    root.querySelector("[data-clear]")?.addEventListener("click", () => { f = fOf({ mode: f.mode }); again(); });
-    let tm = null; const qi = root.querySelector("[data-q]"); qi?.addEventListener("input", () => { clearTimeout(tm); tm = setTimeout(() => { f.q = qi.value.trim(); again(); }, 500); });
-    root.querySelectorAll("[data-sv]").forEach((b) => b.addEventListener("click", () => { const x = saved.find((y) => String(y.id) === b.dataset.sv); if (!x) return; f = fOf(x.filters || {}); again(); }));
-    root.querySelectorAll("[data-svx]").forEach((b) => b.addEventListener("click", async () => { const x = saved.find((y) => String(y.id) === b.dataset.svx); if (!x) return;
-      if (!confirm(`グループ「${x.name}」を消しますか？（ほかの人の画面からも消えます。リードと、もう配った担当は変わりません）`)) return;
-      try { await api(`/api/mccall/cuts/saved/${encodeURIComponent(x.id)}`, { method: "DELETE" }); render(root); } catch (e) { alert("消せませんでした：" + e.message); } }));
-    root.querySelector("[data-svsave]")?.addEventListener("click", async (e) => { const nm = root.querySelector("[data-svname]").value.trim(); if (!nm) { alert("グループ名を入れてください。"); return; }
-      const btn = e.currentTarget; btn.disabled = true; try { await post("/api/mccall/cuts/saved", { name: nm, filters: f }); render(root); } catch (er) { btn.disabled = false; alert("保存できませんでした：" + er.message); } });
+    //   流れの段を押すと、その段まで来た会社で切り口を絞る（2026-11-29 福井さん）
+    const drawMore = () => { fill.draw($1("[data-fillbar]"), { redraw });
+      if (window.mcFlow) window.mcFlow.bar($1("[data-flowbar]"), { stage: f.flow || 0, drop: f.flowDrop, why: f.flowWhy,
+        onStage: (n, x = {}) => { f.flow = n; f.flowDrop = !!(n && x.drop); f.flowWhy = f.flowDrop ? String(x.why || "") : ""; again(); } });
+      if (adm && adm.open) drawAdm(); };
+    if (more.open) drawMore();
+    more.addEventListener("toggle", () => { if (moreOpen === more.open) return; moreOpen = more.open; if (moreOpen) drawMore(); });
+    if (adm) adm.addEventListener("toggle", () => { if (admOpen === adm.open) return; admOpen = adm.open; if (admOpen) drawAdm(); });
   }
   // ---- データの充足率と「埋める作業」（2026-11-30 福井さん Item 15「すべての切り口で、かけるリストが情報のある状態に」）----
   //   情報がある＝値が分かっている（分かる）か、確かめた結果「無い」と分かっている（確認済みで無し）。未確認を0にしていく。
@@ -200,7 +280,7 @@
       if (!st || !st.total) return "";
       const b = (st.total.by || {})[k]; if (!b) return "";
       const un = b[2] + b[3], r = rateOf(b);
-      return `<button type="button" class="fz-badge ${un ? "" : "full"}" data-fillu="${esc(k)}" title="かけるリストのうち、分かっている ${nf(b[0])}・確認済みで無し ${nf(b[1])}・自動で調べ中 ${nf(b[2])}・自動では分からない ${nf(b[3])}。押すと未確認の会社を下の一覧に出します" ${un ? "" : "disabled"}>充足 ${pct(r)}${un ? `<small>未確認 ${nf(un)}</small>` : ""}</button>`;
+      return `<button type="button" class="fz-badge ${un ? "" : "full"}" data-fillu="${esc(k)}" title="かけるリストのうち、分かっている ${nf(b[0])}・確認済みで無し ${nf(b[1])}・自動で調べ中 ${nf(b[2])}・自動では分からない ${nf(b[3])}。押すと未確認の会社だけにします" ${un ? "" : "disabled"}>充足 ${pct(r)}${un ? `<small>未確認 ${nf(un)}</small>` : ""}</button>`;
     }
     function tableHtml(rows, nameOf) {
       return `<div class="ct-tbl"><table><thead><tr><th>${view === "lists" ? "リスト" : "メンバー"}</th><th>会社</th><th>充足率</th><th>自動で調べ中</th><th>自動では分からない</th><th></th></tr></thead><tbody>
@@ -219,7 +299,7 @@
           ${st.admin ? `<button type="button" class="mt-btn ghost" data-flre ${busy ? "disabled" : ""}>${busy ? "数えています…" : "数え直す"}</button>` : ""}
           <button type="button" class="mt-btn" data-fltask aria-expanded="${tOpen}">${tOpen ? "埋める作業を閉じる" : "埋める作業を始める"}</button></div>
         ${stack(T)}
-        <div class="fz-leg">${KIND.map(([k, l], i) => `<span><i class="${k}"></i>${l} ${nf(T[i])}</span>`).join("")}<span class="mc-note">（会社×切り口の数。${esc(st.at ? new Date(st.at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }) : "")} に数えた値${st.building ? "・いま裏で数え直しています" : "・10分ごとに数え直します"}。切り口の札の「充足」を押すと、その切り口が未確認の会社を下に出します）</span></div>
+        <div class="fz-leg">${KIND.map(([k, l], i) => `<span><i class="${k}"></i>${l} ${nf(T[i])}</span>`).join("")}<span class="mc-note">（会社×切り口の数。${esc(st.at ? new Date(st.at).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" }) : "")} に数えた値${st.building ? "・いま裏で数え直しています" : "・10分ごとに数え直します"}。切り口の「充足」を押すと、その切り口が未確認の会社だけにします）</span></div>
         ${st.partial ? `<div class="mc-note">リスト管理の表が読めなかったので、今日の100件とメンバーごとは数えていません。</div>` : ""}
         ${view === "lists" ? tableHtml(st.lists || [], (x) => x.name) : view === "members" ? tableHtml(st.members || [], (x) => String(x.who || "").split("@")[0]) : ""}
         ${tOpen ? '<div class="fz-task" data-fltaskbox></div>' : ""}`;
