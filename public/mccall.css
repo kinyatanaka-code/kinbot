@@ -729,6 +729,9 @@
 .mca-sf.ok a,.mca-sf.ok span{color:#0d5b47;font-weight:800;}
 .mca-sf.wait span{color:#1d9e75;}
 .mca-sf.ng span{color:#B4441F;font-weight:800;}
+.mca-ml{margin-top:3px;}
+.mca-ml svg{flex:none;color:#1d9e75;}
+.mca-ml.ng svg{color:#B4441F;}
 .mca-sfb{display:inline-flex;align-items:center;gap:3px;font:inherit;font-size:11.5px;font-weight:800;border-radius:99px;border:1px solid #5DCAA5;background:#fff;color:#1d9e75;padding:2px 9px;cursor:pointer;}
 .mca-sfb:hover{background:#E6F6F0;}
 .mca-sfplan{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:13px;margin:8px 0;}
