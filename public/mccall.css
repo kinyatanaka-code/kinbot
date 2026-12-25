@@ -2,7 +2,7 @@
    決まり：ボタンの種類は3つだけ（.mcc-btn／.mcc-choice／.mcc-chip）。余白は 4 の倍数。色はここの変数だけを使う。
    上の知らせ欄は高さを固定して、知らせが増えても下の部品がずれないようにしている（押そうとした瞬間にボタンが動かない）。 */
 /* 色は確認ダイアログ（body 直下に出る .mcc-dlg）にも渡す。渡さないと実行ボタンが白文字・背景なしで見えなかった（2026-11-18） */
-.mcc,.mcc-dlg,.mcc-head,.mca,.mcc-ready,.bk{--c-accent:#0E9AA7;--c-deep:#0B6E78;--c-soft:#E6F6F8;--c-ink:#12292C;--c-muted:#5C7377;--c-line:#D9ECEE;--c-bg:#F2F9FA;
+.mcc,.mcc-dlg,.mcc-head,.mca,.mcc-ready,.bk,.mcc-bm{--c-accent:#0E9AA7;--c-deep:#0B6E78;--c-soft:#E6F6F8;--c-ink:#12292C;--c-muted:#5C7377;--c-line:#D9ECEE;--c-bg:#F2F9FA;
   --c-doc:#1d9e75;--c-doc-soft:#E3F4EC;--c-danger:#B4441F;--c-danger-soft:#FDECE6;--c-warn:#A2480C;--c-warn-soft:#FFF1E6;--c-sf:#2563A8;--c-sf-soft:#E8F0FA;
   /* 動きの長さと止まり方（2026-12-06）：押した瞬間は 100ms、色の変わりは 160ms。はね返らずに、すっと止まる */
   --m-press:100ms;--m-move:160ms;--e-out:cubic-bezier(.2,.8,.2,1);}
@@ -1343,3 +1343,15 @@ button.mcc-sg-cell:hover{outline:2px solid var(--c-deep);outline-offset:-1px;}
 .mcc-hedit{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin-top:12px;}
 .mcc-hedit .mcc-hedit-wide{grid-column:1 / -1;}
 .mcc-hedit select,.mcc-hedit input{width:100%;}
+
+/* 設定の画面の「自分の日程調整URL」（2026-12-25 福井さん。架電画面のボタンから移した） */
+.mcc-bm{margin:0 0 8px;background:#fff;border:1px solid var(--c-line);border-radius:14px;color:var(--c-ink);font-size:13.5px;}
+.mcc-bm *{box-sizing:border-box;}
+.mcc-bm summary{display:flex;align-items:center;gap:8px;padding:12px 16px;font-weight:800;cursor:pointer;list-style:none;}
+.mcc-bm summary::-webkit-details-marker{display:none;}
+.mcc-bm summary:focus-visible{outline:2px solid var(--c-accent);outline-offset:1px;border-radius:14px;}
+.mcc-bm summary .chev{margin-left:auto;transition:transform var(--m-move);} .mcc-bm[open] summary .chev{transform:rotate(180deg);}
+.mcc-bm-in{display:grid;gap:8px;padding:0 16px 16px;max-width:640px;}
+.mcc-bm a.mcc-btn{text-decoration:none;}
+.mcc-bm select{height:36px;border:1px solid var(--c-line);border-radius:10px;padding:0 12px;font:inherit;font-size:13px;background:#fff;color:var(--c-ink);}
+.mcc-bm [hidden]{display:none !important;}
