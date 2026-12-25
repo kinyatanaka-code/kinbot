@@ -20,7 +20,7 @@
 //   3. 最後に決めた操作の人  4. BALES の所有者（切り替えるときだけ）
 //   未割り振りに戻した行（__none__）に残っていた MOCHICALL の担当は、戻したあとに付いたと分かるものと、2. の会社以外は外す。
 //   2. の見方は db.js mcKeepOf の1か所（ここには持たない）。
-//   福井さんが決めた会社（下の DECIDED）は 1〜4 より先。アカウントの無い人（FREE）が持ち主になる会社は、未割り振りに戻す。
+//   福井さんが決めた会社（下の DECIDED・PICKED）は 1〜4 より先。アカウントの無い人（FREE）が持ち主になる会社は、未割り振りに戻す。
 //   守る会社が1社でも外れるか、追っている人から別の人へ移るなら、切り替えは何も書かずに止まる（下見の guard）。
 //   同じ会社を2人が追っているときは片方を選ぶしかないので、だれにするかを pick（会社の鍵 → 名前）で人が決めたものだけ通す。
 //
@@ -37,6 +37,15 @@ import { ensureCompanyTables } from "./mccompany.js";
 //     FREE＝大沢さんは kinbot のアカウントが無く、持ち主にしてもだれの「かける」にも出ないため、未割り振りに戻す
 export const DECIDED = { who: "趙", cos: ["ケンコーマヨネーズ", "日本システム開発", "太平洋工業", "シンフォニアエンジニアリング", "武田メガネ", "サタケ", "オートバックス関西販売", "アビタシオン"] };
 export const FREE = ["大沢 瑛太"];
+//   PICKED＝2人が追っていて残っていた17社を、福井さんが1社ずつ決めたもの（2026-12-25）。別の会社かもしれないもの（愛誠会・ニッポー・DAIWA・トラストライフ）も分けずに1人にする。
+//     同じ社名の別の会社が多い（ネットワーク・ニッポーなど）ので、本番の下見で確かめた会社の番号で当てる。番号の中身が変わっていたら（社名が合わない）、
+//     知らない会社の持ち主を変えないよう切り替えを止める。決めた人がもう追っていなくても、この決めを使う
+export const PICKED = {
+  c20080: ["愛誠会", "重永 浩汰"], c4841: ["千葉県福祉援護会", "足立"], c26142: ["邑楽館林農業協同組合", "小賀坂"], c2656: ["日本工営都市空間", "趙"],
+  c4948: ["ニッポー", "重永 浩汰"], c144262: ["DAIWA", "内藤 賴郁亜"], c10212: ["技研製作所", "小賀坂"], c3046: ["中山組", "内藤 賴郁亜"], c15488: ["東亜工業", "森康晴"],
+  c3897: ["ネットワーク", "足立"], c37229: ["鳥取西部農業協同組合", "足立"], c30141: ["トラストライフ", "小賀坂"], c37020: ["大東建託リーシング", "内藤 賴郁亜"],
+  c7346: ["オティックス", "小賀坂"], c7440: ["ジャノメ", "小賀坂"], c4441: ["児湯食鳥", "小賀坂"], c5631: ["鎌田建設", "重永 浩汰"],
+};
 const coKey = (s) => String(s || "").normalize("NFKC").replace(/株式会社|\(株\)|㈱|[\s　]+/g, "");
 const P = () => dbPool();
 const KEY = "mcOwnerOne", HUMAN = "記録した人が決めた時刻";   // db.js MC_WHY_HUMAN と同じ
@@ -269,7 +278,7 @@ export function planOwners({ rows, leads }, of, prevAt = new Map(), { keep = new
     const p = of("", e); if (why) x.hold.push({ p, why, l: c.l, k: c.k, id: c.id, none: old });
     x.cand.push({ p, pr: c.chase ? PR.chase : why ? PR.keep : PR.op, at: c.chase ? ms(c.next_at) : why ? Math.max(1, said, ms(c.last_at)) : Math.max(1, said, ms(c.created_at)), src: c.chase ? "chase" : why ? "keep" : "lead" });
   }
-  const owners = new Map(), W = { rows: [], prev: [], ho: [], leads: [] }, conflicts = [], per = new Map(), kept = [], split = [], pickBad = [], freed = [], decided = []; let oldOnly = 0;
+  const owners = new Map(), W = { rows: [], prev: [], ho: [], leads: [] }, conflicts = [], per = new Map(), kept = [], split = [], pickBad = [], twins = [], freed = [], decided = []; let oldOnly = 0;
   const dw = first ? of(DECIDED.who) : null, dcos = new Set(DECIDED.cos.map(coKey)), isFree = (p) => first && !!p && !p.email && FREE.some((n) => fold(n) === fold(p.name));
   const cnt = (n) => { let y = per.get(n); if (!y) per.set(n, y = { who: n, after: 0, got: 0, lost: 0 }); return y; };
   for (const [k, x] of G) {
@@ -288,6 +297,17 @@ export function planOwners({ rows, leads }, of, prevAt = new Map(), { keep = new
     if (first && dcos.has(coKey(coOf(x)))) {
       di = pick[k] ? -1 : x.cand.findIndex((c) => c.p.name === dw.name); if (di > 0) x.cand.unshift(...x.cand.splice(di, 1));
       if (was.length) decided.push({ k, co: coOf(x), was, to: x.cand[0] ? x.cand[0].p.name : "", ok: di >= 0 });
+    }
+    //   1社ずつ決めた会社：追っている人の中にいなくてもその人にする。社名が合わない・メールの分からない人なら、当てずに止める
+    if (first && PICKED[k] && !pick[k]) {
+      const p = of(PICKED[k][1]), good = !!(p && p.email) && coKey(coOf(x)).includes(coKey(PICKED[k][0]));
+      if (good) {
+        di = x.cand.findIndex((c) => c.p.name === p.name); const at = Math.max(1, ...x.cand.map((c) => c.at));
+        x.cand.unshift(di >= 0 ? x.cand.splice(di, 1)[0] : { p, pr: PR.op, at, src: "pick" }); di = 0;
+      } else pickBad.push(k);
+      decided.push({ k, co: coOf(x), was, to: x.cand[0] ? x.cand[0].p.name : "", want: PICKED[k][1], ok: good,
+        //   同じ会社のほかの人のリードも寄るかを、下見で1件ずつ見られるように（約束・追いかけの日付は書き換えないので、担当だけが変わる）
+        leads: x.leads.map((c) => ({ id: c.id, from: c.e ? of("", c.e).name : "", next: c.next_at || null, chase: !!c.chase })) });
     }
     //   2人が追っている会社：人が決めた持ち主がいればその人（追っている人の中から選ぶ。書き方が違う・もう追っていない名前なら通さない）
     const hs = [...new Set(x.hold.map((h) => h.p.name))], want = hs.length > 1 && pick[k] ? of(pick[k]) : null, wi = want ? x.cand.findIndex((c) => c.p.name === want.name && hs.includes(want.name)) : -1;
@@ -325,11 +345,16 @@ export function planOwners({ rows, leads }, of, prevAt = new Map(), { keep = new
       if (w && c.cur && !c.stale && !has(c.an) && (c.an === BALES_NONE || !done.has(s))) { done.add(s); W.rows.push({ l: c.l, k: c.k, on: c.an || null, oe: null, n: w.name, e: w.email || null, why: "lead" }); }
     }
   }
+  //   決めた会社と同じ社名なのに、会社の番号が違うもの（1人に決めたつもりでも、別の会社として別の人に残るため、下見で知らせる）
+  if (first) {
+    const nk = (v) => coKey(v).replace(/^(社会福祉法人|医療法人)/, ""), G2 = new Map(decided.filter((d) => PICKED[d.k]).map((d) => [nk(d.co), d.k]));
+    for (const [k, x] of G) { const d = G2.get(nk(coOf(x))); if (d && d !== k) twins.push({ k, co: coOf(x), of: d, owner: (owners.get(k) || {}).name || "", leads: x.leads.map((c) => c.id) }); }
+  }
   const seen = new Set(); W.rows = W.rows.filter((r) => { const s = `${r.l}|${r.k}`; if (seen.has(s)) return false; seen.add(s); return true; });
   //   守る会社が、だれのものでもなくなる・別の人へ移る（人が決めたものを除く）・担当のメールが分からず空になるなら、切り替えを止める材料にする
   const nul = new Map(W.leads.map((x) => [x.id, x.n]));
   const lost = kept.filter((h) => !h.to || (h.id && nul.has(h.id) && !nul.get(h.id))), moved = kept.filter((h) => h.to && h.to !== h.name && !h.picked && !lost.includes(h));
-  return { owners, W, conflicts, kept, split, freed, decided, oldOnly, guard: { ok: !lost.length && !moved.length && !pickBad.length, lost, moved, pickBad }, per: [...per.values()].sort((a, b) => b.after - a.after) };
+  return { owners, W, conflicts, kept, split, freed, decided, twins, oldOnly, guard: { ok: !lost.length && !moved.length && !pickBad.length, lost, moved, pickBad }, per: [...per.values()].sort((a, b) => b.after - a.after) };
 }
 const PR = { chase: 4, keep: 3, op: 2, bales: 1 };
 const coOf = (x) => (x.leads.find((c) => c.company) || {}).company || (x.rows.find((r) => r.cn) || {}).cn || "";
@@ -387,12 +412,32 @@ export async function ownerPreview({ pick = {}, kake = false } = {}) {
     noEmail: tally([...p.owners.values()].filter((o) => !o.email), (o) => o.name), sample: p.conflicts.slice(0, 40),
     guard: { ok: p.guard.ok, lost: p.guard.lost.length, moved: p.guard.moved.length, pickBad: p.guard.pickBad, rows: [...p.guard.lost, ...p.guard.moved].slice(0, 200).map((h) => ({ k: h.k, co: h.co, name: h.name, to: h.to, why: whyOf(h.why) })) },
     kept: keptView(p), balesOnlyMoved: p.oldOnly, split: p.split.map((s) => ({ ...s, who: s.who.map((h) => ({ ...h, why: h.why.map((w) => WHY[w]).join("・") })) })),
-    leadCos: moveView(p), freed: p.freed, decided: p.decided,
+    leadCos: moveView(p), freed: p.freed, decided: p.decided, twins: p.twins, busy: await busyOf(p),
     ...(kv ? { kake: kv.per, kakeMoves: kv.list } : {}),
     runs: (await P().query(`SELECT run_id, count(*)::int AS n, max(at) AS at FROM mc_owner_log GROUP BY 1 ORDER BY 3 DESC LIMIT 5`)).rows,
     note: ownerOne() ? "所有者は1つになっています（changes は次の夜の点検でそろえる数）" : "下見だけです。confirm=true と expect（changes の数）で切り替えます" };
 }
 
+//   いま架電画面で開かれている会社のうち、担当が変わるもの。通話中の人の会社を途中で動かさないよう、1件でもあれば切り替えを始めない。
+//   ほかの画面のロックは10分で切れるが、長い通話はそれを超えるので30分見る（会社を閉じる・記録するとロックは外れる）
+async function busyOf(p) {
+  if (!p.W.leads.length) return [];
+  return (await P().query(`SELECT id, company AS co, lower(locked_by) AS who, locked_at AS at FROM mc_call_leads WHERE id = ANY($1::int[]) AND locked_by IS NOT NULL AND locked_at > now() - interval '30 minutes' ORDER BY locked_at`, [p.W.leads.map((x) => x.id)])).rows
+    .map((r) => ({ ...r, who: (p.pp.of("", r.who) || {}).name || r.who }));
+}
+const busyMsg = (b) => `いま架電画面で開かれている会社が、担当の変わる会社に ${b.length}件あるため始めません。何も書いていません（${b.slice(0, 5).map((x) => `${x.co}：${x.who}さん`).join("・")}）。少し待ってもう一度`;
+//   書く前の控え：これから書き換えるものの、いまの値ぜんぶ（before-…）。書いた記録（owner-…）とは別に残すので、途中で止まっても、どこまで書いたかを照らせる
+async function saveBefore(p, runId, by) {
+  const a = [...p.W.rows.map((x) => ["row", x.l, x.k, null, { n: x.on, e: x.oe }, { n: x.n, e: x.e }]), ...p.W.ho.map((x) => ["ho", x.l, x.k, null, { n: x.on, e: x.oe }, { n: x.n, e: x.e }]),
+    ...p.W.leads.map((x) => ["lead", null, null, x.id, { e: x.o }, { e: x.n }]), ...p.W.prev.map((x) => ["prev", x.l, x.k, null, { n: "" }, { n: x.n }])];
+  const id = runId.replace("owner-", "before-"); let n = 0;
+  for (let i = 0; i < a.length; i += 2000) {
+    const b = a.slice(i, i + 2000), c = (j) => b.map((x) => x[j]), js = (j) => b.map((x) => JSON.stringify(x[j]));
+    n += (await P().query(`INSERT INTO mc_owner_log (run_id, by_email, kind, l, k, lead_id, old, new) SELECT $1, $2, * FROM unnest($3::text[], $4::text[], $5::text[], $6::int[], $7::jsonb[], $8::jsonb[])`, [id, by, c(0), c(1), c(2), c(3), js(4), js(5)])).rowCount;
+  }
+  if (n !== a.length) throw new Error(`書く前の控えが足りません（${n}/${a.length}）`);
+  return n;
+}
 async function ownerWrite(p, runId, by) {
   const n = { rows: 0, ho: 0, leads: 0, prev: 0 };
   const batch = async (kind, arr, sql, cols) => {
@@ -447,20 +492,22 @@ export async function ownerMerge({ expect, by = "", pick = {} } = {}) {
     let p = await makePlan(true, pick); const n = changesOf(p);
     if (!p.guard.ok) throw bad(guardMsg(p.guard), 409);
     if (expect == null || expect === "" || !(Math.abs(Number(expect) - n) <= Math.max(20, n * 0.02))) throw bad(`下見の件数（${n}）を expect に入れてください`, 409);
+    let busy = await busyOf(p); if (busy.length) throw bad(busyMsg(busy), 409);
     const runId = `owner-${Date.now()}`;
     await savePeople(p.pp); await installTriggers(); await P().query(`DELETE FROM mc_owner`);
     // 先にトリガーを動かしてから読み直す（読んだあとの操作を取りこぼさないため）
     const since = await dbNow(); await setLive(true);
-    let wrote;
+    let wrote, before;
     try {
       p = await makePlan(true, pick);
       if (!p.guard.ok) { await setLive(false); throw bad(guardMsg(p.guard), 409); }   // 数え直した間に増えた分も通さない（まだ何も書いていない）
-      wrote = await ownerWrite(p, runId, by); await saveOwners(p.owners, since);
+      busy = await busyOf(p); if (busy.length) { await setLive(false); throw bad(busyMsg(busy), 409); }
+      before = await saveBefore(p, runId, by); wrote = await ownerWrite(p, runId, by); await saveOwners(p.owners, since);
     } catch (e) { if (e.code === 409) throw e; await setLive(false).catch(() => {}); throw new Error(`途中で止まりました（読み方は前のまま。書いた分は undo に runId ${runId} を渡すと戻ります）：${e.message}`); }
     await saveSettings({ [KEY]: { on: true, runId, at: new Date().toISOString(), by } });
     setOwnerOne(true); mcOwnerIndexReset();
     console.log(`[mcowner] 所有者を1つにしました：${p.owners.size}社・食い違い ${p.conflicts.length}社・書き直し ${JSON.stringify(wrote)}（${runId}）by ${by || "?"}`);
-    return { runId, on: true, companies: p.owners.size, conflicts: p.conflicts.length, wrote };
+    return { runId, on: true, companies: p.owners.size, conflicts: p.conflicts.length, wrote, before };
   } finally { _busy = false; }
 }
 /** 戻す：読み方とトリガーを止め、書いた中身を戻す（そのあとで人が変えたものはそのまま） */
