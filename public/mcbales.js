@@ -859,6 +859,7 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     root.innerHTML = `<div class="bl-home"><button type="button" class="bl-back" data-mback>‹ リスト管理に戻る</button>
       <div class="bl-home-h"><h2>${esc(label)}<small style="font-size:12px;font-weight:600;color:#5C7377;margin-left:8px">リードソース別</small></h2>${mh.blank ? "" : `<span class="bl-acts"><button type="button" class="bl-add seize" data-seize hidden title="この人の持ちのうち、アポ済み・お断り・SF の状態の会社（お断り・SF でアーカイブ／リサイクル）の担当を外して未割り振りに戻します。外す前に下見を出します（管理者だけ）">${SEIZE_ICO}没収</button></span>`}</div>
       <div class="bl-lgrid" data-mstg style="margin-bottom:10px"></div>
+      <div data-mtband></div>
       <div class="bl-mstg2" data-mstg2 style="margin-bottom:10px"></div>
       <div class="bl-lgrid" data-mhot style="margin-bottom:10px"></div>
             <div class="bl-lgrid" data-msrc><div class="mc-note">読み込んでいます…</div></div></div>`;   // かける・ナーチャリング・リサイクル・アーカイブは SFリードソースの上（2026-11-23 田中さん「下じゃなくて上に」）
@@ -872,6 +873,9 @@ const STG = [["call", "持ち", "リサイクル・アーカイブ以外（か�
     //   この人の名前の書き方を全部（メンバー別のカードと同じ集まりで数えるため：memAka）。書き方ごとに読んで、件数を足す
     const akaSet = mh.blank ? null : memAka.get(mh.name) || [...memAka.entries()].find(([k]) => k.replace(/\s/g, "") === String(mh.name).replace(/\s/g, ""))?.[1];
     const akas = mh.blank ? [""] : [...new Set([mh.name, ...(akaSet || [])])];
+    // かけるリストの内訳の帯（2026-12-07 福井さん「メンバー別を開いた後の画面でも帯を出して」）。readiness は管理者だけ・2分は覚えているので、管理者以外には出ず、開くたびに数え直さない。
+    //   読めるまで待たずに、ほかのカードを先に出す。色は管理者の「かけるの状態」の表と同じ（public/mccall.js の mcTodaySrcBand）
+    if (!mh.blank) readyData().then((j) => { const h = root.querySelector("[data-mtband]"); if (!j || !h || !h.isConnected || mode !== "member" || memHome !== mh || typeof window.mcTodaySrcBand !== "function") return; h.innerHTML = window.mcTodaySrcBand(j, akas); }).catch(() => {});
     const whoQ = (nm) => (mh.blank ? "blank=1" : `val=${encodeURIComponent(nm)}`);
     const sumNum = (a, b) => { const o = { ...a }; for (const [k, v] of Object.entries(b || {})) if (typeof v === "number") o[k] = (typeof o[k] === "number" ? o[k] : 0) + v; else if (!(k in o)) o[k] = v; return o; };
     let it = []; try {
