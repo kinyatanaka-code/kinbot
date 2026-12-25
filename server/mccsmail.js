@@ -30,10 +30,11 @@ export const canUse = (stage, user) => stage === 3 || low(user) === TRIAL_USER;
 // 段階を上げる・止めたものを再開するときに打ってもらう言葉。押しまちがいでお客様に送れるようにならないため
 export const STAGE_WORDS = { 2: "お客様5社まで送れるようにする", 3: "全員がお客様に送れるようにする" }, RESUME_WORDS = "メールを再開する";
 // 設定の行から、段階と「止まっている理由」を出す。行が無いのは初めの状態（段階1）。行があるのに読み取れないときは、どこまで許したのか分からないので全部止める
+//   MC_CS_MAIL_OFF は、空・0・false・off のほかは何が入っていても止める（yes や「オン」と入れた人は、止めたつもりでいるため）
 export function confOf(rows, env = {}) {
   const g = (k) => (rows || []).find((r) => r.key === k), s = g("mailStage"), x = g("mailStop"), n = s && s.val && typeof s.val === "object" ? s.val.stage : null;
   const bad = !!s && ![1, 2, 3].includes(n);
-  const stop = /^(1|true|on)$/i.test(String(env.MC_CS_MAIL_OFF || "").trim()) ? "サーバーの設定（MC_CS_MAIL_OFF）で、お客様へのメールを全部止めています。"
+  const stop = !/^(|0|false|off)$/i.test(String(env.MC_CS_MAIL_OFF ?? "").trim()) ? "サーバーの設定（MC_CS_MAIL_OFF）で、お客様へのメールを全部止めています。"
     : bad ? "メールの段階の設定が読み取れないので、全部止めています。管理者が「試し送りだけに戻す」を押すと直ります。"
     : x && !(x.val && x.val.stop === false) ? `お客様へのメールを全部止めています${x.updated_by ? `（${x.updated_by} さんが止めました）` : ""}。` : "";
   return { stage: stageOf(s && s.val), stop, bad };
@@ -207,14 +208,27 @@ export function recipientsOf({ sfId = "", people = [], contacts = [], front = nu
 export function textStops({ subject = "", body = "", company = "", person = "", kind, url = "", base = "" }) {
   const out = [], all = `${subject}\n${body}`, to = person ? `${person} 様` : "採用ご担当者 様";
   if (!company) out.push("会社名が空です。");
-  else if (!body.includes(company)) out.push(`本文に、この会社の名前（${company}）がありません。別の会社の文面が入っていないか確かめて、「文面を作り直す」を押してください。`);
+  // 1行目がこの会社の名前そのものか。「含まれているか」で見ると、「株式会社テスト商事」あての文面が「株式会社テスト」に送れてしまう
+  else if (line(body.split("\n").find((x) => x.trim()) || "", 300).replace(/[\s　]*御中$/, "") !== line(company, 300)) out.push(`本文の1行目が、この会社の名前（${company}）だけになっていません。別の会社の文面が入っていないか確かめて、「文面を作り直す」を押してください。`);
   if (!body.includes(to)) out.push(`本文の宛名が「${to}」になっていません。「文面を作り直す」を押してください。`);
   if (/^[\s　]*(様|さま|さん|御中)[\s　]*$/m.test(body)) out.push("本文の宛名が空のまま（「様」だけ）になっています。");
   if (/\b(undefined|null|NaN)\b|Invalid Date|\[object /.test(all)) out.push("件名か本文に、差し込みに失敗した文字（undefined など）が残っています。");
   if (/(^|[^\d,.])[0０]円/.test(all)) out.push("件名か本文に「0円」があります。金額を確かめてください。");
-  if (/\{[^{}\n]{1,20}\}/.test(all)) out.push("件名か本文に、差し込みの印（{ }）が残っています。");
+  if (/[{｛][^{}｛｝]*[}｝]/.test(all)) out.push("件名か本文に、差し込みの印（{ }）が残っています。");
   const links = [...all.matchAll(/https?:\/\/[^\s　「」（）]+/g)].map((x) => x[0]).filter((u) => base && u.startsWith(base));
   if (links.some((u) => (/\/mb\//.test(u) && u !== url) || (kind !== "quote" && /\/mq\//.test(u)))) out.push("本文に、別の日程調整 URL か別の見積書の URL が入っています。「文面を作り直す」を押してください。");
+  return out;
+}
+// 止めるほどではないが、人に見てもらう文面。本文を手で直したときに起きる。赤い注意（読んだ印を付けないと送れない）にする
+//   金額は、見積もりに出てくる数のほかは全部知らせる（正しい見積もりの下に「特別価格 100,000円」と足された、など）
+const UNIT = { 億: 1e8, 万: 1e4, 千: 1e3 };
+export function textAlerts({ subject = "", body = "", quote = null } = {}) {
+  const out = [], all = `${subject}\n${body}`.normalize("NFKC"), known = new Set(quote ? [quote.sum, quote.tax, quote.total, ...quote.items.map((x) => x.price)] : []);
+  const marks = [...new Set([...(all.match(/【[^【】\n]*名[^【】\n]*】/g) || []), ...(all.match(/[○〇◯●]{2,}/g) || [])])];
+  if (marks.length) out.push(`件名か本文に、書きかえ忘れに見える所があります（${marks.slice(0, 3).map((x) => line(x, 30)).join("・")}）。`);
+  const money = [...all.matchAll(/([\d,.]*\d)[ \t]*([億万千]?)[ \t]*円/g), ...all.matchAll(/[¥\\][ \t]*([\d,.]*\d)([億万千]?)/g)].filter((x) => !known.has(Number(x[1].replace(/,/g, "")) * (UNIT[x[2]] || 1))).map((x) => x[0].trim());
+  if (/(?<![\d,.])[一二三四五六七八九十百千]+[百千万億]*円/.test(all)) money.push("漢字で書いた金額");
+  if (money.length) out.push(`件名か本文に、${quote ? "見積もりに無い" : ""}金額が書かれています（${[...new Set(money)].slice(0, 3).map((x) => line(x, 30)).join("・")}）。お客様に伝えてよい金額か確かめてください。`);
   return out;
 }
 // 確認画面に出した中身の印。送るときに同じ印が返ってこなければ、見せたものと違うので送らない
@@ -291,10 +305,12 @@ const DDL = [
   `ALTER TABLE mc_cs_mails ADD COLUMN IF NOT EXISTS what_id TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS contact_id TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS who_id TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS sf_task_id TEXT,
      ADD COLUMN IF NOT EXISTS sf_err TEXT NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS sf_try_at TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS seen JSONB`,
 ];
-const SF_WAIT_MIN = 3;   // 書けたか分からないまま切れたとき、SF 側の処理が終わるのを待ってから探し直す
+// 書けたか分からないまま切れたとき、SF 側の処理が終わるのを待ってから探し直す。
+//   サーバーの通信は、返事が無くても5分ほどつながったままになる（こちらからは切れない）。その間に書き直すと活動が2件になるので、それより長く待つ
+const SF_WAIT_MIN = 10, SF_TIMEOUT_MS = 60e3;   // 画面を待たせるのは1分まで
 // SF に「作られていない」と言い切れるエラーか。言い切れないときは、少し待って、もう作られていないかを探してから書く
 export const surelyNoTask = (e) => /未連携|^SF task 4(?!08)\d\d|^SF task: 項目を調整/.test(String((e && e.message) || ""));
-const DRAFT_MIN = 30, STUCK_MIN = 10;
+const DRAFT_MIN = 30, STUCK_MIN = 10, SAME_MAX = 200;   // SAME_MAX：同じアドレスの人を SF から読む数
 // 送れなかったと言い切れるエラーか。言い切れないもの（途中で切れた・Gmail 側の 5xx）は、届いているかもしれないので「分からない」にする
 export const surelyFailed = (e) => !!(e && (e.needScope || /未連携|^Google refresh \d|^Gmail送信 4(?!08)\d\d/.test(String(e.message || ""))));
 
@@ -307,6 +323,7 @@ export function registerMcCsMail(app, deps) {
   const owner = async (req) => (await sfOperator().catch(() => "")) || (await sfActor(req));
   let _ready = null;
   const ready = () => (_ready ||= (async () => { for (const q of DDL) await P().query(q); })().catch((e) => { _ready = null; throw e; }));
+  const sfTimeout = deps.sfTimeoutMs || SF_TIMEOUT_MS;
   const createTask = deps.createTask || sfCreateTask, userIdByEmail = deps.sfUserIdByEmail || sfUserIdByEmail;
   // 設定はおぼえずに毎回読む（止めた・下げた直後の1通も止めるため）。読めなければここで失敗し、送らない
   const confNow = async () => confOf((await P().query(`SELECT key, val, updated_by FROM mc_cs_conf WHERE key IN ('mailStage','mailStop')`)).rows, process.env);
@@ -328,9 +345,10 @@ export function registerMcCsMail(app, deps) {
   const pageUrl = (t) => `${base()}/mq/${t}`;
   const bad = (status, m) => Object.assign(new Error(m), { status });
   // 代理ログイン中は、本人になりすまして本人の Gmail から送れてしまう。段階1の「福井さんだけ」もすり抜けるので止める
-  const notProxy = (req) => { if (req.impersonatorFrom) throw bad(403, "代理ログイン中は、お客様へのメールの送信と設定の変更はできません。自分のアカウントに戻ってください。");
+  const byKey = (req) => !!req.viaToken || !/@/.test(String(req.user));   // API の鍵か、サーバーの中からの呼び出し
+  const notProxy = (req) => { if (req.impersonatorFrom) throw bad(403, "代理ログイン中は、お客様へのメールの送信・取り消し・設定の変更はできません。自分のアカウントに戻ってください。");
     // API の鍵（AI や外の道具が使うもの）とサーバーの中からの呼び出しも通さない。送るのは、画面で確認した人だけ
-    if (req.viaToken || !/@/.test(String(req.user))) throw bad(403, "お客様へのメールの送信と設定の変更は、SHOBO の画面にログインした本人だけができます。"); };
+    if (byKey(req)) throw bad(403, "お客様へのメールの送信・取り消し・設定の変更は、SHOBO の画面にログインした本人だけができます。"); };
 
   // 価格表はめったに変わらないので1時間おぼえる。読めなかったときは、古い金額で出さずに止める
   let price = { at: 0, v: null };
@@ -394,11 +412,18 @@ export function registerMcCsMail(app, deps) {
       const t = checkTo(to, { people, contacts, person }), status = (acs[0] || {}).acount_status__c || "";
       if (t.stop) stops.push(t.stop); alerts.push(...(t.alerts || []));
       if (!t.stop && front && front.email && low(front.email) !== low(to)) warns.push(`SF の窓口（${front.name} ${front.email}）とは別の宛先です。`);
-      // 控えにだけいる人（SF の番号なし）は、同じアドレスが SF で別の取引先に付いていないかを見る。取引先が合わない人には送らない
-      if (one && !one.contactId) {
-        const rows = await sfQueryAll(await owner(req), `SELECT Id, Name, AccountId, Account.Name FROM Contact WHERE Email = '${low(to).replace(/[\\']/g, "\\$&")}' LIMIT 20`, 20).catch(() => { stops.push("SF で宛先の会社を確かめられませんでした。少し待ってから、もう一度開いてください。"); return []; });
-        const o = (rows || []).find((x) => p15(x.AccountId) !== p15(sfId));
-        if (o && !rows.some((x) => sfId && p15(x.AccountId) === p15(sfId))) stops.push(`この宛先は、SF では別の取引先「${(o.Account || {}).Name || "名前の分からない取引先"}」の ${o.Name} さんのものなので送れません。この会社の担当なら、SF でその人の取引先を直してください。`);
+      // 同じアドレスの人を SF 全体から探す。会社に付いた人だけを見ると、重複や旧名の取引先のほうにだけ付いた配信停止・退職の印を見落とす
+      if (to) {
+        let read = true;
+        const rows = (await sfQueryAll(await owner(req), `SELECT Id, Name, Title, AccountId, Account.Name, HasOptedOutOfEmail, IsEmailBounced FROM Contact WHERE Email = '${low(to).replace(/[\\']/g, "\\$&")}' LIMIT ${SAME_MAX}`, SAME_MAX).catch(() => { stops.push("SF で宛先の会社を確かめられませんでした。少し待ってから、もう一度開いてください。"); read = false; return []; })) || [];
+        const mine = (x) => !!sfId && p15(x.AccountId) === p15(sfId), far = rows.filter((x) => !mine(x)), o = far[0], at = (x) => `別の取引先「${(x.Account || {}).Name || "名前の分からない取引先"}」`;
+        if (rows.length >= SAME_MAX) stops.push("この宛先のアドレスは SF に多すぎて、配信停止の人がいるかを確かめきれません。別の宛先を選んでください。");
+        if (far.some((x) => x.HasOptedOutOfEmail === true)) stops.push(`この宛先は、SF の${at(far.find((x) => x.HasOptedOutOfEmail === true))}のほうで「メール送信の除外（配信停止）」になっています。送ってよいか電話などで確かめて、SF の印を直してから送ってください。`);
+        const gone = far.find(goneName), back = far.find((x) => x.IsEmailBounced === true);
+        if (gone) alerts.push(`同じアドレスの人が、SF の${at(gone)}のほうでは「${line([gone.Name, gone.Title].filter(Boolean).join("・"), 60)}」となっていて、退職か異動をしたようです。今もこの会社の担当か確かめてください。`);
+        if (back) alerts.push(`この宛先は、SF の${at(back)}のほうに「前に送ったメールが届かなかった」と記録されています。アドレスが今も使われているか確かめてください。`);
+        if (read && !rows.length) alerts.push("SF に無い手入力のアドレスです。打ちまちがいがないか、この会社の人のものか確かめてください。");
+        if (o && !rows.some(mine)) stops.push(`この宛先は、SF では${at(o)}の ${o.Name} さんのものなので送れません。この会社の担当なら、SF でその人の取引先を直してください。`);
       }
       if (await optedOut(low(to)).catch(() => { stops.push("配信停止の台帳を読めませんでした。少し待ってから、もう一度開いてください。"); return false; })) stops.push("この宛先は、当社からのメールの配信停止を申し出ています。送る必要があるときは、電話などで本人に確かめてください。");
       else if (!t.stop && contacts.some((c) => c.HasOptedOutOfEmail === true)) warns.push("この会社には、SF でメールの配信停止になっている人がほかにいます。");
@@ -417,9 +442,9 @@ export function registerMcCsMail(app, deps) {
     const prev = mails.rows.find((x) => x.cycle === cycle) || null, near = mails.rows.find((x) => x.cycle !== cycle && now() - new Date(x.at).getTime() < 90 * 864e5), why = line(b.why, 200);
     if (prev && !g.trial) {
       if (prev.status !== "sent") stops.push(`${jaAt(prev.at)} に送った前の1通が、届いたか分からないままです。先に「お客様へのメール」の控えで、届いたかどうかを選んでください。`);
-      else { warns.push(`もう ${jaAt(prev.sent_at || prev.at)} に ${prev.sender_name} さんが ${prev.to_addr} へ送っています。`); if (!why) stops.push("送り直しになります。送り直す理由を入れてください。"); }
+      else { warns.push(`もう ${jaAt(prev.sent_at || prev.at)} に ${prev.sender_name} さんが ${prev.to_addr} へ送っています。`); if (!why) stops.push("送り直しになります。送り直す理由を入れてください。"); if (kind === "quote") warns.push("送れたら、前に送った見積書ページは自動で見られなくなります。"); }
     }
-    if (near && !g.trial) alerts.push(`この会社には、${jaAt(near.at)} にも別の更新月（${near.cycle}）の同じ種類のメールを送っています。`);
+    if (near && !g.trial) alerts.push(`この会社には、${jaAt(near.at)} にも別の更新月（${near.cycle}）の同じ種類のメールを送っています。${kind === "quote" ? "そのときの見積書ページは自動では取り消しません。まちがいなら、控えの「見積書を取り消す」を押してください。" : ""}`);
     if ((picStates(people).get(acct.aid) || {}).k === "vacant") warns.push("前の採用担当が外れて、後任が分かっていない会社です。宛先を確かめてください。");
     if (!conn) stops.push("あなたの Google 連携がまだです。設定 → 外部連携 → Google でつないでください。");
     if (["churn", "cancel"].includes(acct.row.state)) stops.push("解約・キャンセルになっている会社です。");
@@ -468,6 +493,7 @@ export function registerMcCsMail(app, deps) {
     }
     if (!subject || !body) r.stops.push("件名と本文を入れてください。");
     r.stops.push(...textStops({ subject, body, company: r.company, person: r.person, kind: r.kind, url: r.url, base: base() }));
+    r.alerts.push(...textAlerts({ subject, body, quote: r.quote }));
     if (r.quote && !(r.quote.total > 0 && r.quote.items.every((x) => x.price > 0))) r.stops.push("見積もりの金額が0円です。");
     if (r.url && !body.includes(r.url)) r.stops.push("本文に、日程調整の URL がありません。");
     // 本文を手で直して、見積もりの中身と食い違ったまま送らないように
@@ -490,30 +516,47 @@ export function registerMcCsMail(app, deps) {
   }));
   // 送れたあとの控え：活動記録に残し、更新管理の段階を前へだけ進める。ここで失敗してもメールは送り直さない
   async function afterSent(req, m) {
-    const note = await afterLocal(req, m), sf = await writeSf(req, m.id);
-    return [note, sf.ok ? "" : sf.err].filter(Boolean).join("\n");
+    const old = await retirePrev(m), note = await afterLocal(req, m), sf = await writeSf(req, m.id);
+    return [old, note, sf.ok ? "" : sf.err].filter(Boolean).join("\n");
+  }
+  // 見積もりを送り直せたら、前の見積書ページを見られなくする。古い金額のページが残ると、お客様がそちらで申し込めてしまうため。
+  //   届いたか分からない間は取り消さない（お客様の手元に、見られる見積書が1つも無くなるため）。「届いていた」と決めたときに取り消す
+  async function retirePrev(m) {
+    if (m.trial || m.kind !== "quote") return "";
+    try {
+      const u = await P().query(`UPDATE mc_cs_mails SET revoked_at=now(), revoked_by=$4 WHERE aid=$1 AND cycle=$2 AND kind='quote' AND NOT trial AND id<$3 AND token IS NOT NULL AND revoked_at IS NULL AND ${SENT} AND EXISTS (SELECT 1 FROM mc_cs_mails n WHERE n.id=$3 AND n.status='sent') RETURNING id`, [m.aid, m.cycle, m.id, `${m.sender_name}（送り直し）`]);
+      if (u.rows.length) await hist(m.aid, m.sender_name, "mail", "見積もりを送り直したので、前の見積書ページを見られなくした").catch(() => {});
+      return "";
+    } catch (e) { console.error("[mccsmail] 前の見積書ページ", m.id, e.message); return "メールは送れましたが、前の見積書ページを取り消せませんでした。控えの、前の1通の「見積書を取り消す」を押してください（送り直さないでください）。"; }
   }
   // SF に活動を1件残す。メールを送ることとは切り離してあり、何度呼んでもメールは送られない。
   //   同じ1通で2件作らないための順番：①書く番を1人だけが取る ②控え番号の付いた活動がもう無いかを SF で探す ③無ければ作る。
   //   作れたか分からないまま切れたときは、番を持ったままにして SF_WAIT_MIN 分は書き直させない（SF 側が遅れて作り終えるのを待つ）
   async function writeSf(req, id) {
-    const m = (await P().query(`UPDATE mc_cs_mails SET sf_try_at=now() WHERE id=$1 AND NOT trial AND status='sent' AND sf_task_id IS NULL AND what_id<>'' AND (sf_try_at IS NULL OR sf_try_at < now() - make_interval(mins => ${SF_WAIT_MIN})) RETURNING *`, [id])).rows[0];
+    const m = (await P().query(`UPDATE mc_cs_mails SET sf_try_at=now() WHERE id=$1 AND NOT trial AND status='sent' AND sf_task_id IS NULL AND what_id<>'' AND (sf_try_at IS NULL OR sf_try_at < now() - make_interval(mins => ${SF_WAIT_MIN})) RETURNING *, sf_try_at::text AS turn`, [id])).rows[0];
     if (!m) {
       const c = (await P().query(`SELECT trial, status, sf_task_id, what_id FROM mc_cs_mails WHERE id=$1`, [id])).rows[0] || {};
       if (c.sf_task_id) return { ok: true, already: true };
       return { ok: false, err: c.trial || c.status !== "sent" ? "SF に残すのは、お客様に送れたメールだけです。" : !c.what_id ? "SF の取引先が無い会社なので、SF には残していません（CS管理にだけ残しました）。" : `SF に書いている途中か、書けたか確かめている途中です。${SF_WAIT_MIN}分ほど待ってから「SF に記録する」を押してください。` };
     }
-    let made = false;
+    let made = false, timer = null;
+    const inTime = (p) => Promise.race([p, new Promise((_, no) => { clearTimeout(timer); timer = setTimeout(() => no(new Error("SF の返事が遅いので待つのをやめました")), sfTimeout); })]);
     try {
       const actor = await sfActor(req), day = new Date(new Date(m.sent_at || m.at).getTime() + 9 * 3600e3).toISOString().slice(0, 10), mark = new RegExp(sfMark(id) + "(?!\\d)");
-      const old = ((await sfQueryAll(actor, `SELECT Id, Description FROM Task WHERE WhatId = ${esc(m.what_id)} AND ActivityDate = ${day} LIMIT 500`, 500)) || []).find((t) => mark.test(String(t.Description || "")));
+      const old = ((await inTime(sfQueryAll(actor, `SELECT Id, Description FROM Task WHERE WhatId = ${esc(m.what_id)} AND ActivityDate = ${day} LIMIT 500`, 500))) || []).find((t) => mark.test(String(t.Description || "")));
       let tid = old ? String(old.Id) : "";
       if (!tid) {
         const task = sfMailTask(m, day);
         // 別の人の鍵で書くときは、活動の持ち主を送った本人にする（架電の記録と同じ）
         if (actor && low(actor) !== m.sender) { const uid = await userIdByEmail(actor, m.sender).catch(() => ""); if (uid) task.OwnerId = uid; }
+        // ここまでに時間がかかって、ほかの人が書く番を取り直していたら作らない。取られていなければ、待つ時間をここから数え直す
+        const mine = await P().query(`UPDATE mc_cs_mails SET sf_try_at=now() WHERE id=$1 AND sf_task_id IS NULL AND sf_try_at=$2::timestamptz RETURNING id`, [id, m.turn]);
+        if (!mine.rows[0]) return { ok: false, err: "SF への記録は、ほかの画面で進めています。画面を読み直してください。" };
         made = true;
-        const t = await createTask(actor, task); tid = String((t && (t.id || t.Id)) || "");
+        const job = createTask(actor, task);
+        // 待つのをやめたあとに返事が来たら、その番号を残す（次に「SF に記録する」を押したとき、2件目を作らないため）
+        job.then((t) => { const late = String((t && (t.id || t.Id)) || ""); return late && P().query(`UPDATE mc_cs_mails SET sf_task_id=$2, sf_err='' WHERE id=$1 AND sf_task_id IS NULL`, [id, late]); }).catch(() => {});
+        const t = await inTime(job); tid = String((t && (t.id || t.Id)) || "");
         if (!tid) throw new Error("SF から活動の番号が返ってきませんでした");
       }
       await P().query(`UPDATE mc_cs_mails SET sf_task_id=$2, sf_err='' WHERE id=$1`, [id, tid]);
@@ -523,7 +566,7 @@ export function registerMcCsMail(app, deps) {
       await P().query(`UPDATE mc_cs_mails SET sf_err=$2, sf_try_at=CASE WHEN $3::boolean THEN NULL ELSE sf_try_at END WHERE id=$1`, [id, err, retry]).catch(() => {});
       console.error("[mccsmail] SF に活動を書けませんでした", id, err);
       return { ok: false, err: `メールは送れています。SF の活動には書けませんでした（${err.slice(0, 100)}）。${retry ? "" : `${SF_WAIT_MIN}分ほど待ってから、`}控えの「SF に記録する」を押してください（メールは送り直しません）。` };
-    }
+    } finally { clearTimeout(timer); }
   }
   async function afterLocal(req, m) {
     try {
@@ -589,8 +632,10 @@ export function registerMcCsMail(app, deps) {
   app.get("/api/mochica/cs/mail/log/:aid", run(async (req, res) => {
     const acct = await acctOf(req, String(req.params.aid || "")); if (!acct) throw bad(404, "その会社は顧客リストに見つかりませんでした。");
     const rows = (await P().query(`SELECT id, cycle, kind, trial, status, to_addr, subject, sender, sender_name, err, token, to_char(valid,'YYYY-MM-DD') AS valid, revoked_at, at, sent_at, sf_task_id, sf_err, what_id FROM mc_cs_mails WHERE aid=$1 AND status NOT IN ('draft','void') ORDER BY id DESC LIMIT 20`, [acct.aid])).rows;
+    // API の鍵で読むときは、見積書の URL を返さない（知っていればだれでも開けるので、外の道具や AI に渡さない）
+    const key = byKey(req);
     // sf：SF の活動の様子（done＝残した／none＝SF に取引先が無い／todo＝まだ残せていない）。お客様に送れた1通だけに付ける
-    res.json({ ok: true, rows: rows.map(({ token, sender, sf_task_id, what_id, ...x }) => ({ ...x, sf: x.trial || x.status !== "sent" ? "" : sf_task_id ? "done" : what_id ? "todo" : "none", status: stuck(x) ? "unknown" : x.status, mine: sender === low(req.user) || !!isAdmin(req), page: token && live({ ...x, token }, today()) ? pageUrl(token) : "", ended: !!token && !live({ ...x, token }, today()) })) });
+    res.json({ ok: true, rows: rows.map(({ token, sender, sf_task_id, what_id, ...x }) => ({ ...x, sf: x.trial || x.status !== "sent" ? "" : sf_task_id ? "done" : what_id ? "todo" : "none", status: stuck(x) ? "unknown" : x.status, mine: sender === low(req.user) || !!isAdmin(req), page: !key && token && live({ ...x, token }, today()) ? pageUrl(token) : "", ended: !!token && !live({ ...x, token }, today()) })) });
   }, true));
   const stuck = (m) => m.status === "sending" && now() - new Date(m.at).getTime() > STUCK_MIN * 60e3;   // 送っている途中でサーバーが入れ替わったもの
   const own = async (req) => {
@@ -601,6 +646,7 @@ export function registerMcCsMail(app, deps) {
   };
   // 見積書ページを見られなくする（まちがえて送ったとき）
   app.post("/api/mochica/cs/mail/revoke", run(async (req, res) => {
+    notProxy(req);
     const m = await own(req); if (!m.token) throw bad(400, "見積書ページの無いメールです。");
     const by = await who(req), u = await P().query(`UPDATE mc_cs_mails SET revoked_at=now(), revoked_by=$2 WHERE id=$1 AND revoked_at IS NULL RETURNING id`, [m.id, by]);
     if (u.rows[0] && !m.trial) await hist(m.aid, by, "mail", `見積書ページを見られなくした（${m.to_addr} に送った分）`).catch(() => {});
