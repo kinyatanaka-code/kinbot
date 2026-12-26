@@ -299,7 +299,7 @@ document.querySelectorAll("[data-top-act]").forEach((b) => { b.hidden = !["renew
 if ($("kxSyncTop")) $("kxSyncTop").hidden = !["renew", "list"].includes(VIEW);
 if ($("kxSyncTop")) $("kxSyncTop").addEventListener("click", () => $("kxSync").click());
 api("/api/me").then((me) => {
-  // Editor は kinbot のアカウント全員が使える（2026-12-17 田中さん）。ボタンの「準備中」の印は残す
+  // Editor は kinbot のアカウント全員が使える（2026-12-17 田中さん）。ボタンの「準備中」の印は外した（2026-12-26 田中さん）
   const n = (me && (me.name || me.email)) || "";
   $("kxMeName").textContent = n; $("kxMeAv").textContent = n ? n.slice(0, 1) : "・"; $("kxMe").title = (me && me.email) || "";
   if ($("kxSideName")) { $("kxSideName").textContent = n; $("kxSideAv").textContent = n ? n.slice(0, 1) : "・"; }
