@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261227f" />
+    <link rel="stylesheet" href="style.css?v=20261228a" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1406,10 +1406,10 @@
 #vMine .kx-head{margin-bottom:0;}
 #vMineBody{padding-top:0;}
 #vMineBody .mi-tools{margin:-10px 0 8px;}
-#vMineBody .mi-kpis{gap:8px;margin-bottom:8px;}
-#vMineBody .mi-kpi{padding:8px 12px;gap:2px;}
-#vMineBody .mi-kpi .v{font-size:24px;}
-#vMineBody .mi-flow{margin:0 0 10px;}
+:is(#vMineBody,#kh2Mine) .mi-kpis{gap:8px;margin-bottom:8px;}
+:is(#vMineBody,#kh2Mine) .mi-kpi{padding:8px 12px;gap:2px;}
+:is(#vMineBody,#kh2Mine) .mi-kpi .v{font-size:24px;}
+:is(#vMineBody,#kh2Mine) .mi-flow{margin:0 0 10px;}
 #vMineBody .mi-h{margin:0 0 6px;}
 .mi-fixed{display:flex;flex-direction:column;min-height:0;}
 .mi-fixed > *{flex:none;}
@@ -1432,7 +1432,7 @@
 .mi-box .mi-alert.fy{color:#2F6FD6;background:#eaf1fc}
 .mi-box .mi-next{display:inline-block;margin-top:auto;font-size:10.5px;font-weight:700;color:#3d544b;background:#f2f5f3;border-radius:6px;padding:3px 7px;line-height:1.4}
 .mi-box.goal{background:#eaf7f1}
-.kx-mine-big .mi-box .mi-cond,.kx-mine-big .mi-box .mi-next,#kh2 .mi-box .mi-cond,#kh2 .mi-box .mi-next,#kh2 .mi-box .mi-tag{display:none}   /* 利用スケジュール確定・掲載スケジュール確定で9枚 */   /* 利用スケジュール確定を足して8枚（2026-11-26） */
+.kx-mine-big .mi-box .mi-cond,.kx-mine-big .mi-box .mi-next{display:none}   /* 利用スケジュール確定・掲載スケジュール確定で9枚 */   /* 利用スケジュール確定を足して8枚（2026-11-26） */
 .mi-flow .mi-kpi{min-width:0;}
 .mi-flow .mi-kpi .l{flex-wrap:wrap;}
 .mi-flow .mi-def{display:block;font-size:10.5px;line-height:1.4;font-weight:600;}
@@ -1741,23 +1741,18 @@
 
 /* ===== ホームの並び（2026-12-03 田中さん：ホワイトボードの絵・エジプトの石版のようなボタン） ===== */
 #kh2.h4on{display:flex;flex-direction:column;gap:12px;min-height:0}
-#kh2.h4on .h4{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:14px}   /* 担当企業を広く（2026-12-06 田中さん） */   /* 担当企業を少し広く（2026-12-03 田中さん） */
-#kh2.h4on .h4-main{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:12px;min-height:0}
-#kh2.h4on .h4-cards{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-#kh2.h4on .h4-panels{display:grid;grid-template-columns:1fr 1fr;gap:14px;min-height:0}
-#kh2.h4on .h4-panels .h2-box{min-height:0;overflow:auto}
-#kh2.h4on .h4-side{display:grid;grid-template-rows:minmax(0,1fr);gap:12px;min-height:0}
-#kh2.h4on .h4-sub .h2-miss .h2-bars{max-height:none;flex:1 1 auto;grid-auto-rows:minmax(22px,1fr);align-content:stretch;align-items:center}   /* 枠の下まで項目を出す（84px で切れて余白が残っていた・2026-12-06） */
-#kh2.h4on .h4-sub{align-items:stretch}#kh2.h4on .h4-sub > .h2-box{align-self:stretch !important;height:auto !important;max-height:34vh !important;overflow:auto;box-sizing:border-box}   /* 2つの枠の高さをそろえる（2026-12-06 田中さん「ここも揃えて」） */
-#kh2.h4on .h4 > .h4-side{grid-template-rows:minmax(0,1fr) !important}
-#kh2.h4on .h4-side .h2-mine{display:flex;flex-direction:column;height:100%;box-sizing:border-box;overflow:hidden}   /* 担当企業は画面いっぱいに（2026-12-06 田中さん） */
-#kh2.h4on .h4-side .h2-mine .mi-flow{flex:1 1 auto;min-height:0;margin-bottom:0}
-#kh2.h4on .h4-side .h2-mine .mi-flow > .mi-box{flex:1 1 0;min-height:40px;align-items:center}
-#kh2.h4on .h4-sub .h2-ren{display:block}#kh2.h4on .h4-sub .h2-rm{display:grid !important;width:100%}   /* 左の下では、更新の月を縦に並べる（横だと枠からはみ出した） */
-#kh2.h4on .h4-side .h2-mine{min-height:0;overflow:auto}
-#kh2.h4on .h4-side > *,#kh2.h4on .h4-main > *,#kh2.h4on .h4-panels > *{grid-area:auto !important}   /* 前の並び（grid-area: mine など）が残って重ならないように */
-#kh2.h4on .h4-side .h2-ren,#kh2.h4on .h4-side .h2-miss{max-height:26vh;overflow:auto}
-@media (max-width:1100px){#kh2.h4on .h4{grid-template-columns:1fr}#kh2.h4on .h4-side{grid-template-rows:none}}
+#kh2.h4on .h4{flex:1 0 auto;display:flex;flex-direction:column;gap:12px}
+/* 上＝担当企業の流れ（担当企業の画面と同じ形）、下＝5つの枠を横1列・同じ高さ（2026-12-28 田中さん「この画像をそのままホームに」） */
+#kh2.h4on .h5-mine{display:block}#kh2.h4on .h5-mine .mi-kpis{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}#kh2.h4on .h5-mine .mi-flow{margin:0}#kh2.h4on .h5-mine .mi-arr{width:26px}#kh2.h4on .h5-mine .mi-arr i{width:20px;height:20px}#kh2.h4on .h5-mine .mi-box{padding:8px 9px 8px 10px}
+#kh2.h4on .h5-row{display:grid;grid-template-columns:minmax(0,.85fr) repeat(4,minmax(0,1fr));gap:12px;align-items:stretch;flex:1 1 auto;max-height:330px}   /* 余った高さは下の枠で使う（上限つき） */
+#kh2.h4on .h5-row > *{grid-area:auto !important;min-width:0;margin:0 !important;height:auto !important;max-height:none !important;align-self:stretch !important;box-sizing:border-box}
+#kh2.h4on .h5-row > .h2-box{padding:12px 14px;overflow:visible;display:flex !important;flex-direction:column}
+#kh2.h4on .h5-row .h2-h{flex-wrap:wrap;gap:4px 8px;margin-bottom:8px}#kh2.h4on .h5-row .h2-h .h2-big{font-size:24px}
+#kh2.h4on .h5-two{display:grid;grid-template-rows:1fr 1fr;gap:12px}#kh2.h4on .h5-two .h4-stone{height:100%;box-sizing:border-box;justify-content:center;padding:10px 14px}#kh2.h4on .h5-two .h4-stone .v b{font-size:32px}
+#kh2.h4on .h5-row .h2-rm{display:grid !important;width:100%}#kh2.h4on .h5-row .h2-miss .h2-bars{max-height:none;flex:1 1 auto;align-content:space-evenly}
+#kh2.h4on .h5-row .h4-rows{flex:1;gap:5px}#kh2.h4on .h5-row .h4-tab{flex:1 1 0;max-height:46px;min-height:0;box-sizing:border-box}#kh2.h4on .h5-row .h4-tab{gap:6px}#kh2.h4on .h5-row .h4-tab .t{font-size:12px;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}#kh2.h4on .h5-row .h4-tab{padding:6px 10px}#kh2.h4on .h5-row .h2-rm{flex:1;align-content:space-evenly}#kh2.h4on .h5-row .h4-tab b{font-size:17px}
+@media (max-width:1100px){#kh2.h4on .h5-row{grid-template-columns:repeat(2,minmax(0,1fr));max-height:none}}
+@media (max-width:760px){#kh2.h4on .h5-row{grid-template-columns:1fr}#kh2.h4on .h5-mine .mi-kpis{grid-template-columns:1fr 1fr}#kh2.h4on .h5-mine .mi-cond,#kh2.h4on .h5-mine .mi-next,#kh2.h4on .h5-mine .mi-arr{display:none}#kh2.h4on .h5-mine .mi-flow{grid-template-columns:1fr 1fr;gap:8px}#kh2 .h2-kpi{grid-template-columns:minmax(0,1fr) minmax(0,1fr) !important}#kh2 .h2-kpi > *{min-width:0}}
 /* 要アクション・タスク・未掲載・PS（2026-12-03 田中さん「石板にする前に戻して」：石版はやめて、kinXs のいつもの白いカードと緑に） */
 .h4-stone{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:16px 18px 14px;font:inherit;text-align:left;width:100%;background:#fff;border:1px solid #e3ece7;border-radius:16px;cursor:pointer;color:#33443d;transition:border-color .15s,box-shadow .15s}
 .h4-stone:hover{border-color:#5DCAA5;box-shadow:0 0 0 3px #E1F5EE}
@@ -1779,30 +1774,18 @@
 .h4-tdr{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,2fr) auto;gap:8px;align-items:center;padding:5px 8px;border-radius:9px;background:#f7faf8;border:1px solid #edf3f0;font-size:12.5px;cursor:pointer}
 .h4-tdr:hover{border-color:#5DCAA5;background:#fff}.h4-tdr b{color:#0d5b47;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.h4-tdr span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#33443d}.h4-tdr small{color:#6b857b;font-size:11px}
 /* 余白をなくす：枠は中身の高さで、下に詰める（2026-12-03 田中さん「余白は無くして」） */
-#kh2.h4on .h4-main{grid-template-rows:auto auto;align-content:start}
-#kh2.h4on .h4-cards{align-items:stretch}   /* 要アクションとタスクの高さをそろえて、下にすきまを作らない */
-#kh2.h4on .h4-panels{align-items:start}
-#kh2.h4on .h4-panels .h2-box{overflow:visible}
-#kh2.h4on .h4-side{grid-template-rows:auto auto auto;align-content:start}
-#kh2.h4on .h4-side .h2-mine{overflow:visible}
-#kh2.h4on .h4-side .h2-ren,#kh2.h4on .h4-side .h2-miss{max-height:none}
 #kh2.h4on{overflow:auto}
 /* 画面の高さが足りないとき、未掲載・PS の枠が下の「これからの更新・情報不足」と重なっていた（2026-12-07 田中さん「これかぶっちゃってるよ」）。
    枠を中身の高さより縮めず、足りない分はホーム全体を下へスクロールできるようにする（右の担当企業も同じ高さまで伸びる） */
-#kh2.h4on .h4,#kh2.h4on .h4-main,#kh2.h4on .h4-main > *{min-height:auto}
 /* ホームはスクロールせずに画面に収める（2026-12-07 田中さん「ホームはスクロールしなくても画面内で納めて」）。
    入りきらないときだけ、段階的に詰める：tight＝カード・行の余白と数字を小さく／tight2＝さらに詰め、下の「これからの更新・情報不足」は枠の中で動かす */
 #kh2.h4on.tight .h4-stone{padding:10px 14px 9px}#kh2.h4on.tight .h4-stone .v b{font-size:30px}
+#kh2.h4on.tight .h4{gap:10px}#kh2.h4on.tight .h5-mine .mi-box{padding:6px 10px}#kh2.h4on.tight .h5-mine .mi-cond,#kh2.h4on.tight .h5-mine .mi-alert,#kh2.h4on.tight .h5-mine .mi-next{font-size:10px;line-height:1.35}#kh2.h4on.tight .h5-row .h4-rows{gap:3px}#kh2.h4on.tight .h5-row .h4-tab{padding:3px 10px}#kh2.h4on.tight .h5-two .h4-stone{padding:6px 12px}#kh2.h4on.tight .h5-two .h4-stone .v b{font-size:26px}
+#kh2.h4on.tight2 .h4{gap:8px}#kh2.h4on.tight2 .h5-mine .mi-kpis{grid-template-columns:repeat(4,max-content)}#kh2.h4on.tight2 .h5-mine .mi-kpis .mi-kpi{flex-direction:row;align-items:center;gap:10px;padding:4px 14px;white-space:nowrap}#kh2.h4on.tight2 .h5-mine .mi-kpis .v{font-size:19px}#kh2.h4on.tight2 .h5-mine .mi-flow-h{margin:0 0 5px}#kh2.h4on.tight2 .h5-row .h4-tab{padding:1px 10px}#kh2.h4on.tight3 .h5-mine .mi-cond{display:none}#kh2.h4on.tight3 .h5-row{gap:8px}#kh2.h4on.tight3 .h5-row > .h2-box{padding:5px 10px}#kh2.h4on.tight3 .h5-row .h2-h{flex-wrap:nowrap;white-space:nowrap}#kh2.h4on.tight3 .h5-row .h2-h h2{font-size:13px}#kh2.h4on.tight3 .h5-row .h2-h .h2-big{font-size:18px}#kh2.h4on.tight3 .h5-row .h2-link{font-size:11px}#kh2.h4on.tight3 .h5-row .h4-tab .t{font-size:12px}#kh2.h4on.tight3 .h5-two{gap:8px}#kh2.h4on.tight3 .h5-two .s{display:none}#kh2.h4on.tight3 .h5-row .h2-bars{grid-auto-rows:minmax(16px,1fr);gap:2px}#kh2.h4on.tight2 .h5-row > .h2-box{padding:7px 12px}#kh2.h4on.tight2 .h5-row .h2-h{margin-bottom:3px}   /* とても低い画面では「入る条件」だけ隠す（カーソルを合わせると出る） */
 #kh2.h4on.tight .h2-box{padding:10px 14px}#kh2.h4on.tight .h2-h{margin-bottom:5px}
 #kh2.h4on.tight .h4-rows{gap:4px}#kh2.h4on.tight .h4-tab{padding:5px 10px}#kh2.h4on.tight .h4-tab b{font-size:17px}
-#kh2.h4on.tight .h4-main,#kh2.h4on.tight .h4-cards,#kh2.h4on.tight .h4-panels{gap:10px}
 #kh2.h4on.tight2 .h4-stone{padding:7px 12px 6px}#kh2.h4on.tight2 .h4-stone .v b{font-size:24px}
 #kh2.h4on.tight2 .h4-tab{padding:3px 10px}#kh2.h4on.tight2 .h4-tab b{font-size:15px}#kh2.h4on.tight2 .h4-tab .t{font-size:12px}
-#kh2.h4on.tight2 .h4,#kh2.h4on.tight2 .h4-main{min-height:0}
-#kh2.h4on.tight2 .h4-main{grid-template-rows:auto minmax(0,max-content) minmax(96px,1fr)}
-#kh2.h4on.tight2 .h4-main > .h4-panels{min-height:0}#kh2.h4on.tight2 .h4-panels:not(.h4-sub){align-items:stretch}
-#kh2.h4on.tight2 .h4-panels:not(.h4-sub) > .h2-box{min-height:0;overflow:auto}   /* とても低い画面では、未掲載・PS も枠の中で動かす（下の2つの枠が隠れないように） */
-#kh2.h4on.tight2 .h4-sub > .h2-box{max-height:100% !important;min-height:0;overflow:auto}
 .h4-rows{display:flex;flex-direction:column;gap:6px}
 .h4-tab{display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:12px;border:1px solid #e3ece7;background:#f7faf8;color:#33443d;font:inherit;text-decoration:none;cursor:pointer;text-align:left}
 .h4-tab:hover{border-color:#5DCAA5;background:#fff}.h4-tab .t{flex:1;font-size:13px;font-weight:600}.h4-tab b{font-size:20px;color:#0d5b47}.h4-tab small{font-size:11px;color:#6b857b}
@@ -2176,8 +2159,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261227f" defer></script>
-    <script src="kinxs.js?v=20261227f"></script>
+    <script src="kbchat.js?v=20261228a" defer></script>
+    <script src="kinxs.js?v=20261228a"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {

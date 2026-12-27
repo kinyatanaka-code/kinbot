@@ -1764,10 +1764,11 @@ function kxFitHome2() {
 //   入りきらなければ段階的に詰める（ふつう→tight→tight2）。毎回ふつうに戻してから測るので、広げたときも元に戻る（2026-12-07 田中さん「ホームはスクロールしなくても画面内で納めて」）
 function kh4Fit() {
   const box = $("kh2"); if (!box || !box.classList.contains("h4on") || kxPhone()) return;
-  box.classList.remove("tight", "tight2");
+  box.classList.remove("tight", "tight2", "tight3");
   const over = () => box.scrollHeight > box.clientHeight + 2;
   if (over()) box.classList.add("tight");
   if (over()) box.classList.add("tight2");
+  if (over()) box.classList.add("tight3");   // とても低い画面だけ、箱の「入る条件」を隠す（2026-12-28）
 }
 let _kh4FitT = 0;
 const kh4FitSoon = () => { clearTimeout(_kh4FitT); _kh4FitT = setTimeout(kh4Fit, 60); };
@@ -1836,24 +1837,23 @@ function kh4Layout(box, o) {
   const v = (n) => (n == null ? "…" : n);
   const X = '<button type="button" class="h4-x" data-h4x>閉じる</button>';
   const g = document.createElement("div"); g.className = "h4";
-  g.innerHTML = `<div class="h4-main">
-      <div class="h4-cards">
+  //   上＝担当企業の流れ（担当企業の画面と同じ形・横いっぱい）、下＝要アクション／今日のタスク・未掲載・PS・これからの更新・情報不足を横1列（2026-12-28 田中さん）
+  g.innerHTML = `<div class="h5-flow"></div>
+    <div class="h5-row">
+      <div class="h5-two">
         <button type="button" class="h4-stone h4-act${o.actCos ? " hot" : ""}" data-h4="act">${kh4Emb("sun", "top")}${kh4Emb("ankh", "side l")}${kh4Emb("eye", "side r")}${kh4Emb("band", "band")}<span class="l">要アクション</span><span class="v"><b>${o.actCos}</b><small>社</small></span><span class="s">${esc(o.ksTxt || "キックオフ未設定・検収書の未回収")}</span></button>
         <button type="button" class="h4-stone h4-task" data-h4="task"><span class="l">今日のタスク</span><span class="v"><b data-tk-today>${v(kh2.tkToday)}</b><small>件</small></span><span class="s">すべて <b data-tk-n>${v(kh2.tkN)}</b>件・期限切れ <b data-tk-over2>${v(kh2.tkOver)}</b>件</span></button>
       </div>
-      <div class="h4-panels"><section class="h2-box h4-pub" id="kh4Pub"></section><section class="h2-box h4-ps" id="kh4Ps"></section></div>
-      <div class="h4-panels h4-sub"></div>
+      <section class="h2-box h4-pub" id="kh4Pub"></section><section class="h2-box h4-ps" id="kh4Ps"></section>
     </div>
-    <div class="h4-side"></div>
     <div class="h4-modal" data-h4m="act" hidden><div class="h4-mbox"><div class="h4-mh"><b>要アクション</b><span class="kx-note">${esc(o.ksTxt || "")}</span>${X}</div><div class="h4-mlist" data-h4act></div></div></div>
     <div class="h4-modal" data-h4m="list" hidden><div class="h4-mbox"><div class="h4-mh"><b data-h4lt></b><span class="kx-note" data-h4ln></span><a class="h2-link h4-lgo" data-h4lgo></a>${X}</div><div class="h4-mlist" data-h4l></div></div></div>
     <div class="h4-modal" data-h4m="task" hidden><div class="h4-mbox"><div class="h4-mh"><b>タスク</b><a class="h2-link h4-lgo" href="/kinxs?p=task&t=mine">タスクのページで開く ›</a>${X}</div><div class="h4-tdbox"><div class="h4-tdh">今日のタスク</div><div class="h4-today" id="kh4Today"></div></div><div class="h2-tk h4-mlist" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div></div></div>`;
   //   自分／全員は、画面の上のヘッダーの右端へ（2026-12-27 田中さん「ホームのヘッダーの右上につけて、空いたスペースは詰めて」）
   { const slot = $("kxHomeScope"); if (slot && scope) { slot.replaceChildren(scope); slot.hidden = false; } }
   if (list) { list.hidden = false; g.querySelector("[data-h4act]").appendChild(list); }
-  //   右は担当企業だけを広く、これからの更新と情報不足は左の下へ（2026-12-06 田中さん）
-  const side = g.querySelector(".h4-side"); if (mine) side.appendChild(mine);
-  const sub = g.querySelector(".h4-sub"); [ren, miss].forEach((el) => { if (el) sub.appendChild(el); });
+  if (mine) { mine.className = "h5-mine"; g.querySelector(".h5-flow").appendChild(mine); }   // h2-mine のままだと、前の縦の並びの見た目が当たるため
+  const rowEl = g.querySelector(".h5-row"); [ren, miss].forEach((el) => { if (el) rowEl.appendChild(el); });
   row.replaceWith(g); box.classList.add("h4on");
   //   上の4つの石版にも、それぞれ紋章を1つずつ刻む（太陽・アンク・蓮・目）
 
@@ -1864,7 +1864,7 @@ function kh4Layout(box, o) {
   if (!window.__h4Esc) { window.__h4Esc = true; document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".h4-modal").forEach((m) => { m.hidden = true; }); }); }
   kh4Pub(); kh4Ps();
   //   中身があとから入って高さが変わったら、収まるか測り直す
-  try { const ro = new ResizeObserver(kh4FitSoon); ro.observe(g.querySelector(".h4-panels")); g.querySelectorAll(".h4-panels .h2-box, .h4-sub").forEach((el) => ro.observe(el)); } catch {}
+  try { const ro = new ResizeObserver(kh4FitSoon); ro.observe(g.querySelector(".h5-flow")); g.querySelectorAll(".h5-row > *").forEach((el) => ro.observe(el)); } catch {}
   kh4FitSoon();
 }
 //   今日のタスクだけを、タスクの一覧（今日のタスクのボタンで開く）のいちばん上に並べる（2026-12-03 田中さん「タスクは今日のタスクの件数のボタンで」）。押すとその会社を開く
@@ -1943,6 +1943,7 @@ async function kh4Ps() {
 //   タスク・次回アクションを移す先は DOC の CS 担当だけ（2026-12-03 田中さん）。いまの担当が CS でなくても、選ばれた形で残すため一緒に出す
 function kxCsPeople(pp, cur) { const cs = (pp || []).filter((p0) => p0.cs || (cur && p0.email === cur)); return cs.length ? cs : (pp || []); }
 function kh3PaintTiles() {
+  { const n = document.querySelector("#kh2Mine [data-mtk-n]"); if (n && kh2.tkN != null) n.innerHTML = `${kh2.tkN}<small>件</small>`; }
   const a = document.querySelector("[data-tk-over2]"); if (a && kh2.tkOver != null) a.textContent = kh2.tkOver;
   const b = document.querySelector("[data-tk-today]"); if (b && kh2.tkToday != null) b.textContent = kh2.tkToday;
 }
@@ -3598,17 +3599,18 @@ async function renderMine(boxArg, opts = {}) {
     const cur = KS.find((k) => k[0] === st.k);
     const list = cur ? mine.filter(cur[3]).sort(cur[5] || ((a, b) => String(b.booked || "").localeCompare(String(a.booked || "")))) : [];
     const whoSel = `<label class="kx-note" style="display:flex;align-items:center;gap:6px">CS 担当<select class="kx-in" data-mwho style="width:auto"><option value="">全員</option>${names.map((n) => `<option ${n === st.who ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>`;
-    box.innerHTML = `${home ? `<div class="h2-h"><h2>担当企業</h2><span class="h2-big">${mine.length}<small>社</small></span>${/* 今月・来月の納品待ちは見出しのとなりに小さく（押すとその会社を下に出す。もう一度押すと戻る）（2026-11-25 田中さん「ここいらない。今月納品待ちとかは担当企業のとなりに」） */ ""}${KS.filter((x) => x[0] === "dw" || x[0] === "dn").map(([k, l, c, f]) => `<button type="button" class="mi-chip ${st.k === k ? "on" : ""}" style="--c:${c}" data-mk="${k}">${esc(l)} <b>${mine.filter(f).length}</b><small>社</small></button>`).join("")}${/* 「担当企業へ ›」は、余白を押すと大きなモーダルで出るようになったのでやめた（2026-11-25 田中さん「担当企業へ いらないかもな」） */ ""}</div>` : `<div class="mi-tools">${whoSel}</div>`}
+    //   ホームも、担当企業の画面と同じ見た目のまま出す（2026-12-28 田中さん「この画像をそのままホームに持って行きたい」）。
+    //   ちがうのは、CS担当のプルダウン（自分／全員で選ぶので）と下の会社の一覧（箱を押すとモーダルで出る）が無いことだけ
+    box.innerHTML = `${home ? "" : `<div class="mi-tools">${whoSel}</div>`}
       ${(() => {
         // 並び（2026-11-24 田中さん）：上の段＝担当ユーザー数・今月納品待ち・来月納品待ち（・タスク）、
         //   下の段＝キックオフ未実施 → 検収書 → 納品メール → 納品済み・未掲載 → 納品済み・掲載中（進む順なので矢印でつなぐ）
         const tl = ([k, l, c, f]) => `<button type="button" class="mi-kpi ${st.k === k ? "on" : ""}" style="--c:${c}" data-mk="${k}"><span class="l"><i></i>${esc(l)}</span><span class="v">${mine.filter(f).length}<small>社</small></span></button>`;
         const TOP = ["all", "dw", "dn"];
-        // ホームでは上の3つの数字の段は出さない（納品待ちは見出しのとなりへ）（2026-11-25 田中さん）
-        return `<div class="mi-kpis"${home ? " hidden" : ""}>${KS.filter((x) => TOP.includes(x[0])).map(tl).join("")}`;
+        return `<div class="mi-kpis">${KS.filter((x) => TOP.includes(x[0])).map(tl).join("")}`;
       })()}
-        ${home ? "" : `<button type="button" class="mi-kpi ${st.k === "tk" ? "on" : ""}" style="--c:#6B4FB8" data-mk="tk"><span class="l"><i></i>タスク</span><span class="v" data-mtk-n>…<small>件</small></span></button>`}</div>
-      ${home ? "" : '<div class="mi-flow-h"><b>対応ステータス</b><span>箱の数字＝「まだ終わっていないこと」がある会社数（＝今やるべき対応の量）</span></div>'}
+        <button type="button" class="mi-kpi ${st.k === "tk" ? "on" : ""}" style="--c:#6B4FB8" data-mk="tk"><span class="l"><i></i>タスク</span><span class="v" data-mtk-n>${home && kh2.tkN != null ? kh2.tkN : "…"}<small>件</small></span></button></div>
+      ${'<div class="mi-flow-h"><b>対応ステータス</b><span>箱の数字＝「まだ終わっていないこと」がある会社数（＝今やるべき対応の量）</span></div>'}
       <div class="mi-flow">${KX_STAGES_SHOW.map((g) => KS.find((x) => x[0] === g.k)).filter(Boolean).map(([k, l, c, f]) => {
         // 箱（2026-11-27 久野さん）：小さな見出し・名前・数・入る条件・次のアクション。要確認は「うち〇社」を赤で、掲載・利用中はゴールなので緑の背景
         //   キックオフの小さな内訳（未設定／設定済み・未実施）は出さない
@@ -3618,12 +3620,12 @@ async function renderMine(boxArg, opts = {}) {
         const fyN = k === "s3" ? mine.filter((x) => f(x) && kxStageInfo(x).nextFy).length : 0;   // 利用スケジュール未確定のうち来期予定（2026-12-07 田中さん）
         const warn = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></svg>';
         return `<button type="button" class="mi-kpi mi-box ${st.k === k ? "on" : ""}${hot ? " hot" : ""}${g.goal ? " goal" : ""}" style="--c:${c}" data-mk="${k}" title="入る条件：${esc(g.cond || "")}"><span class="mi-tag">${esc(g.tag || "")}</span><span class="l"><span class="mi-nm">${esc(l)}</span></span><span class="v">${n0}<small>社</small></span><span class="mi-cond"><b>入る条件：</b>${esc(g.cond || "")}</span>${k === "s7" && alertN ? `<span class="mi-alert">${warn}うち納品メールから2か月超過・接点なし ${alertN}社</span>` : ""}${k === "s3" && fyN ? `<span class="mi-alert fy">うち来期予定 ${fyN}社</span>` : ""}<span class="mi-next">▶ ${esc(g.next || "")}</span></button>`; }).join('<span class="mi-arr" aria-hidden="true"><i><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg></i></span>')}</div>
-      ${st.k === "tk" ? `<div class="mi-h">タスク（ホームと同じもの・期日の近い順）</div><div data-mtk><div class="kx-note">読み込み中…</div></div>`
+      ${home ? "" : st.k === "tk" ? `<div class="mi-h">タスク（ホームと同じもの・期日の近い順）</div><div data-mtk><div class="kx-note">読み込み中…</div></div>`
         : `<div class="mi-h">${esc(cur ? cur[1] : "")}<span class="kx-note">${list.length}社</span></div><div class="mi-list">${list.length ? list.map((x) => `<div class="mi-co" role="button" tabindex="0" data-mopen="${esc(x.id)}">${kxLogoMini(x)}<span class="t"><b>${esc(x.name)}</b><small>${esc(cur[4](x) || "")}</small></span>${kxStageSel(x)}</div>`).join("") : '<div class="kx-empty" style="grid-column:1/-1">ありません</div>'}</div>`}`;
     const wsel = box.querySelector("[data-mwho]"); if (wsel) wsel.addEventListener("change", (e) => { st.who = e.target.value; draw(); });
     // ホームでは、段や納品待ちを押すと、その会社の一覧をモーダルで出す（2026-11-25 田中さん「それぞれクリックしたらモーダルで企業一覧が出てくるように」）
     box.querySelectorAll("[data-mk]").forEach((b) => b.addEventListener("click", (e) => {
-      if (home) { e.stopPropagation(); const k0 = KS.find((x) => x[0] === b.dataset.mk); if (k0) kxCoListPopup(`${k0[1]}${st.who ? `（${st.who}）` : ""}`, mine.filter(k0[3]).sort(k0[5] || ((a, c) => String(c.booked || "").localeCompare(String(a.booked || ""))))); return; }
+      if (home) { e.stopPropagation(); if (b.dataset.mk === "tk") { const t0 = document.querySelector('#kh2 [data-h4="task"]'); if (t0) t0.click(); return; } const k0 = KS.find((x) => x[0] === b.dataset.mk); if (k0) kxCoListPopup(`${k0[1]}${st.who ? `（${st.who}）` : ""}`, mine.filter(k0[3]).sort(k0[5] || ((a, c) => String(c.booked || "").localeCompare(String(a.booked || ""))))); return; }
       st.k = b.dataset.mk; draw(); }));
     kxStageSelWire(box);
     box.querySelectorAll("[data-mopen]").forEach((el) => { const go = (e) => { if (e && e.target && e.target.closest && e.target.closest("[data-stsel]")) return; openDetail(el.dataset.mopen); }; el.addEventListener("click", go); el.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); }); });
