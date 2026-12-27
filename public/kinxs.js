@@ -345,6 +345,7 @@ if (VIEW === "docs") {
   document.querySelector(".kx-main").style.padding = "14px 16px 0";
 }
 if (VIEW === "task") setTimeout(() => { tbModeInit(); tbInit(); }, 0);
+else if ($("tbMode")) $("tbMode").remove();   // 件数の印（data-tk-n）がホームのカードと2つになり、ホームの「すべて ○件」が「…」のまま残ることがあったため
 if (VIEW === "space") {
   // 空間エディタも kinXs の中に埋め込んで開く（2026-12-17 田中さん「kinXsにエディタを設置して欲しい」）
   $("kxSpaceFrame").src = "/spaceedit.html?embed=1";
@@ -1836,7 +1837,6 @@ function kh4Layout(box, o) {
   const X = '<button type="button" class="h4-x" data-h4x>閉じる</button>';
   const g = document.createElement("div"); g.className = "h4";
   g.innerHTML = `<div class="h4-main">
-      <div class="h4-bar"><span class="h4-who"></span></div>
       <div class="h4-cards">
         <button type="button" class="h4-stone h4-act${o.actCos ? " hot" : ""}" data-h4="act">${kh4Emb("sun", "top")}${kh4Emb("ankh", "side l")}${kh4Emb("eye", "side r")}${kh4Emb("band", "band")}<span class="l">要アクション</span><span class="v"><b>${o.actCos}</b><small>社</small></span><span class="s">${esc(o.ksTxt || "キックオフ未設定・検収書の未回収")}</span></button>
         <button type="button" class="h4-stone h4-task" data-h4="task"><span class="l">今日のタスク</span><span class="v"><b data-tk-today>${v(kh2.tkToday)}</b><small>件</small></span><span class="s">すべて <b data-tk-n>${v(kh2.tkN)}</b>件・期限切れ <b data-tk-over2>${v(kh2.tkOver)}</b>件</span></button>
@@ -1848,7 +1848,8 @@ function kh4Layout(box, o) {
     <div class="h4-modal" data-h4m="act" hidden><div class="h4-mbox"><div class="h4-mh"><b>要アクション</b><span class="kx-note">${esc(o.ksTxt || "")}</span>${X}</div><div class="h4-mlist" data-h4act></div></div></div>
     <div class="h4-modal" data-h4m="list" hidden><div class="h4-mbox"><div class="h4-mh"><b data-h4lt></b><span class="kx-note" data-h4ln></span><a class="h2-link h4-lgo" data-h4lgo></a>${X}</div><div class="h4-mlist" data-h4l></div></div></div>
     <div class="h4-modal" data-h4m="task" hidden><div class="h4-mbox"><div class="h4-mh"><b>タスク</b><a class="h2-link h4-lgo" href="/kinxs?p=task&t=mine">タスクのページで開く ›</a>${X}</div><div class="h4-tdbox"><div class="h4-tdh">今日のタスク</div><div class="h4-today" id="kh4Today"></div></div><div class="h2-tk h4-mlist" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div></div></div>`;
-  if (scope) g.querySelector(".h4-who").appendChild(scope);
+  //   自分／全員は、画面の上のヘッダーの右端へ（2026-12-27 田中さん「ホームのヘッダーの右上につけて、空いたスペースは詰めて」）
+  { const slot = $("kxHomeScope"); if (slot && scope) { slot.replaceChildren(scope); slot.hidden = false; } }
   if (list) { list.hidden = false; g.querySelector("[data-h4act]").appendChild(list); }
   //   右は担当企業だけを広く、これからの更新と情報不足は左の下へ（2026-12-06 田中さん）
   const side = g.querySelector(".h4-side"); if (mine) side.appendChild(mine);
@@ -2230,7 +2231,7 @@ function renderHomeV2() {
   box.querySelectorAll("[data-kf]").forEach((b) => b.addEventListener("click", () => { kh2.kf = kh2.kf === b.dataset.kf ? "" : b.dataset.kf; renderHomeV2(); }));
   box.querySelectorAll("[data-open-sec]").forEach((b) => b.addEventListener("click", () => { kh2.open[b.dataset.openSec] = !kh2.open[b.dataset.openSec]; renderHomeV2(); }));
   box.querySelectorAll("[data-open]").forEach((el) => el.addEventListener("click", (e) => { if (e.target.closest("[data-noopen]")) return; openDetail(el.dataset.open); }));
-  box.querySelectorAll("[data-home-scope]").forEach((b) => b.addEventListener("click", () => { try { localStorage.setItem("kxHomeScope", b.dataset.homeScope); } catch {} renderHomeV2(); }));
+  document.querySelectorAll("#kh2 [data-home-scope], #kxHomeScope [data-home-scope]").forEach((b) => b.addEventListener("click", () => { try { localStorage.setItem("kxHomeScope", b.dataset.homeScope); } catch {} renderHomeV2(); }));
   // 要アクションを大きく表示（モーダル）（2026-11-11 田中さん）
   box.querySelectorAll("[data-act-big]").forEach((el) => el.addEventListener("click", () => { window.__kxActBig = true; renderHomeV2(); }));
   // 要アクションの枠の余白を押しても大きく（行・ボタン・選択・枠の切りかえは除く）（2026-11-11 田中さん）
