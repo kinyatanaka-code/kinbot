@@ -1,6 +1,6 @@
 // server/analyzer.js
 // 要約・提案を生成。LLM_PROVIDER で gemini / anthropic / ollama を切替。
-import { geminiErrorText } from "./gemini_failover.js";
+import { geminiErrorText, isShoboCall } from "./gemini_failover.js";
 import { retrieve } from "./retrieval.js";
 import { getSettings } from "./db.js";
 import { readFileSync } from "fs";
@@ -1276,13 +1276,17 @@ async function callLLM(system, user, maxTokens = 1400, opts = {}) {
   const schema = opts.schema || null;
   const cachePrefix = opts.cachePrefix || null;
   // タスク単位でプロバイダ/モデルを上書きできる（例：普段はGeminiで安く、フェーズ判定だけClaude）。
-  const provider = (opts.provider || PROVIDER).toLowerCase();
-  const model = opts.model || null;
+  //   MOCHICA の分は、Claude などの指定があっても MOCHICA の契約の Gemini だけで動かす（2026-12-22 福井さん「全件 MOCHICA 負担に」）。
+  //   ほかの会社のモデル名は Gemini に渡せないので外す（モデルは SHOBO_GEMINI_MODEL に揃う）
+  const shobo = isShoboCall();
+  const provider = shobo ? "gemini" : (opts.provider || PROVIDER).toLowerCase();
+  const model = shobo && !/^gemini/i.test(opts.model || "") ? null : opts.model || null;
   try {
     return await withRetry(() => callOnce(provider, system, user, maxTokens, json, schema, cachePrefix, model));
   } catch (e) {
     // opts.fallback で明示指定があればそれを最優先（例：抽出はClaude→必ずGemini）。
     // ただし現プロバイダと同じ指定は無意味なので、その場合は通常の自動選択にフォールスルー。
+    if (shobo) throw e;   // 失敗しても DOC の契約（Claude・Groq など）には回さず、理由を画面に出す
     let chain = fallbackChain(provider);
     const fb0 = (opts.fallback || "").toLowerCase();
     if (fb0 && fb0 !== provider) chain = [fb0, ...chain.filter((x) => x !== fb0)];

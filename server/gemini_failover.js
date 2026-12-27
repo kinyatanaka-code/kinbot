@@ -243,7 +243,8 @@ function shoboCfg() {
     price: price.length === 3 && price.every((n) => n >= 0) ? price : [0.5, 1, 3],
   };
 }
-function isShoboCall() {
+//   analyzer.js も「Claude などに回さず、MOCHICA の Gemini だけを使うか」の見分けに読む（2026-12-22）
+export function isShoboCall() {
   if (shoboAls.getStore()?.shobo) return true;
   const lim = Error.stackTraceLimit; Error.stackTraceLimit = 40; const st = String(new Error().stack || ""); Error.stackTraceLimit = lim;
   // mcp.js（kinbot のコネクタ）は名前が mc で始まるだけで SHOBO ではない。SHOBO を止めたときに
