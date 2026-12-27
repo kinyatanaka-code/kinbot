@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261227c" />
+    <link rel="stylesheet" href="style.css?v=20261227d" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -852,6 +852,7 @@
   .kx-neo.on{background:linear-gradient(#11513f,#11513f) padding-box, var(--neo) border-box !important;background-size:100% 100%, 300% 300% !important;}
   .kx-neo-rainbow{--neo:linear-gradient(90deg,#ff4d6d,#ffb84d,#f9f871,#5DCAA5,#4dc3ff,#9d7bff,#ff4dd8,#ff4d6d);}
   .kx-neo-green{--neo:linear-gradient(90deg,#1d9e75,#5DCAA5,#2ff5b0,#c8ffe9,#2ff5b0,#5DCAA5,#1d9e75);}
+  .kx-neo-pink{--neo:linear-gradient(90deg,#ff2d95,#ff5fb0,#ff9ad1,#ffe0f1,#ff9ad1,#ff5fb0,#ff2d95);}
   .kx-neo svg{color:#EAF6F0;}
   /* タスク（monday のような表）2026-12-17 */
   .tb-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;}
@@ -2033,7 +2034,6 @@
           </div>
         </div>
         <!-- PS 管理（2026-11-30 田中さん）：メディアの部署（社内代理店）が売る DOC の商談 -->
-        <a class="kx-nav" data-view="ps" href="/kinxs?p=ps"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><circle cx="16.5" cy="9" r="2.5"/><path d="M3 19c.6-3 2.7-4.8 5-4.8s4.4 1.8 5 4.8"/><path d="M13.5 15.2c.9-.8 1.9-1.2 3-1.2 2 0 3.7 1.5 4.2 4"/></svg>PS管理</a>
         <a class="kx-nav" data-view="cs" href="/kinxs?p=cs"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H8l-4 4z"/><path d="M8 10h8M8 13h5"/></svg>CS連携</a>
         <a class="kx-nav" data-view="rec" href="/kinxs?p=rec"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/></svg>レコーディング</a>
         <a class="kx-nav" data-view="mail" href="/kinxs?p=mail" hidden style="display:none"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 6.5l8.5 6 8.5-6"/></svg>メール配信</a>
@@ -2042,6 +2042,8 @@
           <!-- kincloud と Editor は、kinbot・kincall と同じ「アプリのボタン」に（2026-12-17 田中さん：Editor は虹色のネオン、kincloud は緑のネオンのグラデーション） -->
           <a class="kx-stool kx-neo kx-neo-green" data-view="docs" href="/kinxs?p=docs"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7.6 9.1 4.7 4.7 0 0 0 7 18.5z"/></svg><span>kincloud</span></a>
           <a class="kx-stool kx-neo kx-neo-rainbow" id="kxEditorBtn" href="/spaceedit.html?embed=1&amp;tab=1" target="_blank" rel="noopener" title="空間の Editor（別のタブで大きく開きます）"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.8 20 7.2v9.6L12 21.2 4 16.8V7.2z"/><path d="M4 7.2l8 4.4 8-4.4M12 11.6v9.6"/></svg><span>Editor</span></a>
+          <!-- PS管理は上のメニューから、Editor の下のピンクのネオンのボタンへ（2026-12-27 田中さん「エディターの下にPS管理をつけて欲しい、ピンクネオンで」） -->
+          <a class="kx-stool kx-neo kx-neo-pink" data-view="ps" href="/kinxs?p=ps"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><circle cx="16.5" cy="9" r="2.5"/><path d="M3 19c.6-3 2.7-4.8 5-4.8s4.4 1.8 5 4.8"/><path d="M13.5 15.2c.9-.8 1.9-1.2 3-1.2 2 0 3.7 1.5 4.2 4"/></svg><span>PS管理</span></a>
           <!-- kinbot・kincall は、上の kincloud・Editor と別の枠として少し離す（2026-12-17 田中さん） -->
           <div class="kx-stool-gap" aria-hidden="true"></div>
           <a class="kx-stool" href="/home.html" title="kinbotに戻る"><img src="/kinbot.svg" alt="" width="22" height="22" /><span>kinbot</span><em>戻る</em></a>
@@ -2174,8 +2176,8 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261227c" defer></script>
-    <script src="kinxs.js?v=20261227c"></script>
+    <script src="kbchat.js?v=20261227d" defer></script>
+    <script src="kinxs.js?v=20261227d"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
