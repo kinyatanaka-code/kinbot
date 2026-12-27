@@ -3190,10 +3190,11 @@ function plNoplHtml(list, mode) {
   //   今日やること（ネクストの期日が今日か過ぎている会社）を上に（B案・2026-12-06）。押すとその会社のカードへ
   const td = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const md = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[2])}/${Number(m[3])}` : ""; };
-  //   前はここに会社を並べていたが、ホームのタスク・「タスク」のページにも同じ次回アクションが出て、やることが3か所に分かれていた。
-  //   並べるのは「タスク」だけにして、ここは数と行き先だけにする（2026-12-27 田中さん「タスクもあり、掲載先のタスクもあって管理しにくい」）
-  const todo = (window.__plAll || main).filter((x) => x.na && x.naDue && x.naDue <= td), lateN = todo.filter((x) => x.naDue < td).length;
-  const todayHtml = todo.length ? `<a class="plb-tolink" href="/kinxs?p=task&t=mine&scope=all"><b>今日やること</b><span>${todo.length}社${lateN ? `（期日を過ぎている ${lateN}社）` : ""}</span><em>タスクで見る ›</em></a>` : "";
+  //   2026-12-27 に「タスク」へまとめて1行の案内にしたが、田中さん「以前のやつの方が良かった」で元の会社の並びに戻した。ここは1行にしない
+  const todo = (window.__plAll || main).filter((x) => x.naDue && x.naDue <= td).sort((a, b) => String(a.naDue).localeCompare(String(b.naDue)) || String(a.pubRank || "Z").localeCompare(String(b.pubRank || "Z")));
+  const lateN = todo.filter((x) => x.naDue < td).length;
+  const todayHtml = todo.length ? `<section class="plb-today-box"><div class="plb-today-h"><b>今日やること</b><span>ネクストが今日・過ぎている ${todo.length}社${lateN ? `（過ぎている ${lateN}社）` : ""}</span></div>
+    <div class="plb-today-g">${todo.map((x) => `<button type="button" class="plb-tc${x.naDue < td ? " late" : ""}" data-ptodo="${esc(x.id)}" title="押すとこの会社のカードへ"><span class="plb-tc-h">${x.pubRank ? `<span class="pl-rk r${esc(x.pubRank)}">${esc(x.pubRank)}</span>` : ""}<b>${esc(x.name)}</b></span><span class="plb-tc-s">${x.naType ? `<span class="plb-nt">${esc(PL_NAT[x.naType] || x.naType)}</span>` : ""}<b class="plb-nd">${esc(md(x.naDue))}</b><span>${esc(x.na || "")}</span></span></button>`).join("")}</div></section>` : "";
   //   抜けを見つける（押すとその会社だけ。もう一度押すと戻る）
   const gaps = window.__plGaps || {};
   const gapHtml = `<div class="plb-gaps"><span>抜けを見つける</span>${[["touch", "最終接点が不明"], ["why", "理由が空"], ["next", "ネクストが空"]].map(([k, l]) => `<button type="button" class="plb-gap${(window.__pub || {}).gap === k ? " on" : ""}" data-pgap="${k}">${l}<b>${gaps[k] || 0}</b></button>`).join("")}</div>`;
