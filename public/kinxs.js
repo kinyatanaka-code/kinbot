@@ -12,7 +12,9 @@ function kxTelLink(v) {
 // kinXs 更新管理（更新月×更新確度）
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const RANKS = [["S", "更新確定"], ["A", "更新予定"], ["B", "検討中"], ["C", "解約検討"], ["Z", "未アプローチ"], ["F", "解約企業"]];
+const RANKS = [["S", "更新確定"], ["A", "更新予定"], ["B", "検討中"], ["C", "解約検討"], ["Z", "未設定"], ["F", "解約企業"]];
+//   Z は「まだ確度を決めていない」の印で、段としては使っていない。画面では「未」と出す（2026-12-27 田中さん「Zとか使っていないステージが残っている」）。中の値は Z のまま
+const kxRk = (r) => (!r || r === "Z" ? "未" : r);
 let data = null;
 async function api(url, opts = {}) {
   // kincs（コピー）から呼ぶときは、その印を付ける（kincs だけに保存した内容を重ねて返してもらう）
@@ -71,7 +73,7 @@ function render() {
   const warn = near.filter((x) => x.warn);
   const kpis = [
     { l: "3か月以内に更新月", v: `${near.length}社`, s: `今日から${d.warnDays}日以内に更新月が来る会社（解約企業を除く）。うち確度B以下 ${warn.length}社` },
-    { l: "うち要注意（確度B以下）", v: `${warn.length}社`, s: `未アプローチ（Z）が ${warn.filter((x) => x.rank === "Z").length}社`, st: "color:#7A3300" },
+    { l: "うち要注意（確度B以下）", v: `${warn.length}社`, s: `確度が未設定の会社が ${warn.filter((x) => x.rank === "Z").length}社`, st: "color:#7A3300" },
     { l: "うち更新確定・予定（S・A）", v: `${near.filter((x) => ["S", "A"].includes(x.rank)).length}社`, s: `3か月以内に更新月が来る ${near.length}社のうち、確度がSかA`, st: "color:#0A5440" },
     { l: "解約検討（C）", v: `${items.filter((x) => x.rank === "C").length}社`, s: items.filter((x) => x.rank === "C").slice(0, 2).map((x) => x.name).join("・") || "—", st: "color:#8C1F1F" },
   ];
@@ -92,9 +94,9 @@ function render() {
   const RC = { S: "#0E6B4E", A: "#178A66", B: "#E0A100", C: "#C43D3D", Z: "#9AA8B8", F: "#3A3F3D" };
   const mono1 = (n) => String(n || "？").replace(/^(株式会社|有限会社|合同会社|社会福祉法人|医療法人社団|医療法人|一般社団法人|一般財団法人|公益社団法人|公益財団法人|学校法人)\s*/, "").trim().slice(0, 1) || "？";
   // 会社のチップ：左の色の帯＝確度、ロゴ、会社名。要注意は小さな橙の点だけ（枠で光らせない）
-  const chip = (x) => `<button type="button" class="kx-chipco v2" data-rk="${esc(x.rank)}" style="--rc:${RC[x.rank] || "#9AA8B8"}" draggable="true" data-id="${esc(x.id)}" title="${esc(`${x.name}${(x.formerNames || []).length ? `（旧：${x.formerNames.join("・")}）` : ""}\n確度 ${x.rank}・CS ${kxSurname(x.cs) || "未定"}${x.estimated ? "・終了日は推定" : ""}${x.warn ? "\n要注意（更新月が近いのに確度がB以下）" : ""}\n押すと詳細／ドラッグで確度・更新月を変える／右クリックで確度を選ぶ`)}">`
+  const chip = (x) => `<button type="button" class="kx-chipco v2" data-rk="${esc(x.rank)}" style="--rc:${RC[x.rank] || "#9AA8B8"}" draggable="true" data-id="${esc(x.id)}" title="${esc(`${x.name}${(x.formerNames || []).length ? `（旧：${x.formerNames.join("・")}）` : ""}\n確度 ${kxRk(x.rank)}・CS ${kxSurname(x.cs) || "未定"}${x.estimated ? "・終了日は推定" : ""}${x.warn ? "\n要注意（更新月が近いのに確度がB以下）" : ""}\n押すと詳細／ドラッグで確度・更新月を変える／右クリックで確度を選ぶ`)}">`
     + `<span class="lg">${x.logo ? `<img src="${esc(x.logo)}" alt="" loading="lazy" data-mono="${esc(mono1(x.name))}" />` : esc(mono1(x.name))}</span>`
-    + `<span class="nm">${esc(x.name)}${kxArTag(x)}${kxOvTag(x)}</span><span class="rk">${x.rank}</span>${x.warn ? '<i class="dot" aria-label="要注意"></i>' : ""}</button>`;
+    + `<span class="nm">${esc(x.name)}${kxArTag(x)}${kxOvTag(x)}</span><span class="rk">${kxRk(x.rank)}</span>${x.warn ? '<i class="dot" aria-label="要注意"></i>' : ""}</button>`;
   const rowHtml = (m, list, label, dl, cls) => `<div class="kx-mrow v2 ${cls}" data-month="${esc(m || "")}">
       <div class="kx-mhead"><b>${esc(label)}</b><span class="pill">${esc(dl)}</span><div class="n">${list.length}社</div></div>
       <div class="kx-chips2">${list.sort((a, b) => (rankOrder[a.rank] - rankOrder[b.rank]) || a.name.localeCompare(b.name, "ja")).map(chip).join("") || '<span class="kx-note">この月の会社はありません</span>'}</div></div>`;
@@ -115,7 +117,7 @@ function render() {
   const fcount = { warn: items.filter((x) => x.warn).length, all: items.length, Z: items.filter((x) => x.rank === "Z").length, mine: myName ? items.filter((x) => String(x.cs || "").replace(/\s/g, "").includes(myName.replace(/\s/g, ""))).length : 0 };
   const fbtn = (k, t) => `<button type="button" class="kx-chip ${flt === k ? "on" : ""}" data-flt="${k}">${t} ${fcount[k]}</button>`;
   const rcount = {}; for (const x of items) rcount[x.rank] = (rcount[x.rank] || 0) + 1;
-  const legend = RANKS.map(([k, l]) => `<button type="button" class="kx-drop v2 ${rsel.has(k) ? "on" : ""} ${rsel.size && !rsel.has(k) ? "dim" : ""}" style="--rc:${RC[k]}" data-rank-drop="${k}" data-rank-pick="${k}" aria-pressed="${rsel.has(k)}" title="押すと確度${k}（${esc(l)}）の会社だけを出します（もう一度押すと外す）。会社をここにドラッグすると確度${k}になります"><span class="kx-rank r-${k}">${k}</span>${esc(l)}<span class="kx-rc">${rcount[k] || 0}</span></button>`).join("")
+  const legend = RANKS.map(([k, l]) => `<button type="button" class="kx-drop v2 ${rsel.has(k) ? "on" : ""} ${rsel.size && !rsel.has(k) ? "dim" : ""}" style="--rc:${RC[k]}" data-rank-drop="${k}" data-rank-pick="${k}" aria-pressed="${rsel.has(k)}" title="押すと「${esc(l)}」の会社だけを出します（もう一度押すと外す）。会社をここにドラッグすると「${esc(l)}」になります"><span class="kx-rank r-${k}">${kxRk(k)}</span>${esc(l)}<span class="kx-rc">${rcount[k] || 0}</span></button>`).join("")
     + (rsel.size ? `<button type="button" class="kx-chip" data-rank-clear style="height:28px">外す</button>` : "");
   const trk = kxTrackSeg(() => render());
   $("kxTable").innerHTML = d.items.length ? `<div class="kx-tools"><div class="f">${trk.html}${fbtn("all", "すべて")}${fbtn("warn", "要注意だけ")}${myName ? fbtn("mine", "自分の担当") : ""}</div><div class="r">${legend}</div></div>
@@ -209,7 +211,7 @@ function kxRankMenu(id, x, y) {
   document.querySelectorAll(".kx-ctx").forEach((m) => m.remove());
   const m = document.createElement("div"); m.className = "kx-ctx";
   m.style.left = `${Math.min(x, innerWidth - 200)}px`; m.style.top = `${Math.min(y, innerHeight - 260)}px`;
-  m.innerHTML = `<div class="kx-note" style="padding:4px 8px">確度を変える</div>` + RANKS.map(([k, l]) => `<button type="button" data-r="${k}"><span class="kx-rank r-${k}">${k}</span>${esc(l)}</button>`).join("") + `<button type="button" data-open>詳細を開く</button>`;
+  m.innerHTML = `<div class="kx-note" style="padding:4px 8px">確度を変える</div>` + RANKS.map(([k, l]) => `<button type="button" data-r="${k}"><span class="kx-rank r-${k}">${kxRk(k)}</span>${esc(l)}</button>`).join("") + `<button type="button" data-open>詳細を開く</button>`;
   document.body.appendChild(m);
   const off = (e) => { if (!m.contains(e.target)) { m.remove(); document.removeEventListener("mousedown", off); } };
   setTimeout(() => document.addEventListener("mousedown", off), 0);
@@ -223,13 +225,13 @@ async function openCo(id) {
   const bg = document.createElement("div"); bg.className = "kx-drawer-bg";
   bg.innerHTML = `<aside class="kx-drawer" role="dialog" aria-label="${esc(x.name)}">
     <div style="display:flex;align-items:flex-start;gap:10px"><h2>${esc(x.name)}</h2><button type="button" class="kx-btn" data-x style="margin-left:auto" aria-label="閉じる">閉じる</button></div>
-    ${x.warn ? `<div class="kx-sec" style="background:#FFF7EA;border-color:#F0D5B0;color:#6B3700;font-weight:700;font-size:13px">要注意：更新月接近（${esc(ymLabel(x.renew))}・あと${x.left}日・確度${esc(x.rank)}）</div>` : ""}
-    <div class="kx-sec"><div class="lb">更新確度</div><div class="kx-ranks">${RANKS.map(([k, l]) => `<button type="button" class="r-${k} ${x.rank === k ? "on" : ""}" data-rank="${k}" title="${esc(l)}" aria-label="${k} ${esc(l)}">${k}</button>`).join("")}</div>
-      <div class="kx-note" style="margin-top:6px" data-st>${x.rankAt ? `${new Date(x.rankAt).toLocaleString("ja-JP")} に ${esc(x.rankBy)} が変更` : "まだ付けていません（Z＝未アプローチ）"}</div></div>
+    ${x.warn ? `<div class="kx-sec" style="background:#FFF7EA;border-color:#F0D5B0;color:#6B3700;font-weight:700;font-size:13px">要注意：更新月接近（${esc(ymLabel(x.renew))}・あと${x.left}日・確度${esc(kxRk(x.rank))}）</div>` : ""}
+    <div class="kx-sec"><div class="lb">更新確度</div><div class="kx-ranks">${RANKS.map(([k, l]) => `<button type="button" class="r-${k} ${x.rank === k ? "on" : ""}" data-rank="${k}" title="${esc(l)}" aria-label="${kxRk(k)} ${esc(l)}">${kxRk(k)}</button>`).join("")}</div>
+      <div class="kx-note" style="margin-top:6px" data-st>${x.rankAt ? `${new Date(x.rankAt).toLocaleString("ja-JP")} に ${esc(x.rankBy)} が変更` : "まだ決めていません"}</div></div>
     <div class="kx-sec kx-kv"><span>更新月</span><span>${esc(ymLabel(x.renew))}${x.left != null ? `（${x.left < 0 ? `${-x.left}日過ぎ` : `あと${x.left}日`}）` : ""}</span>
       <span>契約終了</span><span>${esc(x.end || "—")}${x.estimated ? "（計上日から推定）" : ""}</span><span>計上日</span><span>${esc(x.booked || "—")}</span>
       <span>契約商品</span><span>${x.products.map(esc).join("<br>") || "—"}</span><span>CS担当</span><span>${esc(x.cs || "未定")}</span><span>FS担当</span><span>${esc(x.fs || "—")}</span></div>
-    <div class="kx-sec"><div class="lb">変更の履歴</div><div class="kx-hist">${hist.length ? hist.map((h) => `<div>${esc(new Date(h.at).toLocaleString("ja-JP"))}　更新確度 ${esc(h.from_v || "—")} → <b>${esc(h.to_v)}</b>（${esc(h.by_user || "")}${h.auto ? "・自動" : ""}）</div>`).join("") : "まだありません"}</div></div>
+    <div class="kx-sec"><div class="lb">変更の履歴</div><div class="kx-hist">${hist.length ? hist.map((h) => `<div>${esc(new Date(h.at).toLocaleString("ja-JP"))}　更新確度 ${esc(kxRk(h.from_v))} → <b>${esc(kxRk(h.to_v))}</b>（${esc(h.by_user || "")}${h.auto ? "・自動" : ""}）</div>`).join("") : "まだありません"}</div></div>
     <a class="kx-btn" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none" href="https://neo-media.my.salesforce.com/lightning/r/Account/${encodeURIComponent(x.id)}/view" target="_blank" rel="noopener">SFの取引先を開く ↗</a>
   </aside>`;
   document.body.appendChild(bg);
@@ -294,7 +296,7 @@ if ($("vAr")) $("vAr").hidden = VIEW !== "ar"; if ($("vMail")) $("vMail").hidden
 // ブラウザのタブは、どの画面でも「kinXs」だけ
 document.title = window.KX_COPY ? "kincs" : "kinXs";   // コピー（kincs）ではタブの題名も kincs（2026-11-07）
 // ヘッダー：今の画面の名前、画面に合わせたボタン、ログインしている人
-$("kxPageName").textContent = ({ settings: "設定", board: "フェーズ別", renew: "年間更新", list: "ユーザー一覧", import: "CS管理ボードから取り込む", cs: "CS連携", access: "アクセス分析", docai: "候補者の質問", voice: "要望・問い合わせ", rec: "レコーディング", docs: "kincloud", space: "Editor", task: "制作タスク" })[VIEW] || "DOC更新管理";
+$("kxPageName").textContent = ({ settings: "設定", board: "フェーズ別", renew: "年間更新", list: "ユーザー一覧", import: "CS管理ボードから取り込む", cs: "CS連携", access: "アクセス分析", docai: "候補者の質問", voice: "要望・問い合わせ", rec: "レコーディング", docs: "kincloud", space: "Editor", task: "タスク" })[VIEW] || "DOC更新管理";
 document.querySelectorAll("[data-top-act]").forEach((b) => { b.hidden = !["renew", "list", "board"].includes(VIEW); });
 if ($("kxSyncTop")) $("kxSyncTop").hidden = !["renew", "list"].includes(VIEW);
 if ($("kxSyncTop")) $("kxSyncTop").addEventListener("click", () => $("kxSync").click());
@@ -342,7 +344,7 @@ if (VIEW === "docs") {
   $("kxDocsFrame").src = "/kincloud.html";   // kincloud は CS 用の別の画面（2026-12-15 田中さん「打ち合わせをした順に企業カード」）。kinbot の資料トラッキングはそのまま
   document.querySelector(".kx-main").style.padding = "14px 16px 0";
 }
-if (VIEW === "task") setTimeout(() => tbInit(), 0);
+if (VIEW === "task") setTimeout(() => { tbModeInit(); tbInit(); }, 0);
 if (VIEW === "space") {
   // 空間エディタも kinXs の中に埋め込んで開く（2026-12-17 田中さん「kinXsにエディタを設置して欲しい」）
   $("kxSpaceFrame").src = "/spaceedit.html?embed=1";
@@ -479,7 +481,7 @@ function renderList() {
   const al = base.filter((x) => x.alerts.length).sort((a, b) => b.score - a.score);
   $("lsAlerts").innerHTML = `<h2><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9A5B00" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2.6 17.5A2 2 0 0 0 4.3 20.5h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>要注意企業 <span class="kx-note">${al.length}社・上ほど急ぎ</span></h2>` +
     (al.length ? `<div class="kx-alerts">${al.slice(0, 12).map((x) => `<div class="kx-al">
-      <div style="display:flex;align-items:center;gap:8px"><button type="button" class="n" data-open="${esc(x.id)}">${esc(x.name)}</button><span class="kx-rank r-${x.rank}" style="margin-left:auto">${x.rank}</span></div>
+      <div style="display:flex;align-items:center;gap:8px"><button type="button" class="n" data-open="${esc(x.id)}">${esc(x.name)}</button><span class="kx-rank r-${x.rank}" style="margin-left:auto">${kxRk(x.rank)}</span></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">${x.alerts.map((a) => `<span class="kx-rule">${esc(a.rule)}</span>`).join("")}</div>
       <div class="kx-note">${x.alerts.map((a) => esc(a.detail)).join("／")}</div>
       <div style="display:flex;align-items:center;gap:8px" class="kx-note">CS ${esc(kxSurname(x.cs) || "未定")}<button type="button" class="kx-btn" style="height:30px;font-size:11.5px;margin-left:auto" data-dis="${esc(x.id)}" data-rule="${esc(x.alerts.map((a) => a.rule).join(","))}">対応済みにする</button></div>
@@ -882,7 +884,7 @@ async function openDetail(id, reuse) {
       <div class="row"><label class="hp-b" style="cursor:pointer">画像ファイルを選ぶ<input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" data-logo-file hidden /></label><span class="kx-note">1MBまで。画面のスクリーンショットの切り抜きでも大丈夫です</span></div>
       <div class="row"><button type="button" class="hp-b" data-logo="clear">ロゴなし（頭文字）にする</button><span class="kx-note" data-logo-st style="margin-left:auto"></span></div>
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="kx-lab l-${esc(x.label)}">${esc(x.label)}</span>${kxRenewNear(x) ? `<button type="button" class="kx-rank r-${x.rank} kx-rank-btn" data-rank-open title="押すと更新確度を変えられます" aria-expanded="false">${x.rank} <small>▾</small></button>` : ""}<span class="kx-note">更新月 ${x.renew ? esc(x.renew.replace("-", "/")) : "—"}${x.left != null ? `（${x.left < 0 ? `${-x.left}日過ぎ` : `あと${x.left}日`}）` : ""}${x.renewLocked ? "・手で決めた" : ""}</span>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="kx-lab l-${esc(x.label)}">${esc(x.label)}</span>${kxRenewNear(x) ? `<button type="button" class="kx-rank r-${x.rank} kx-rank-btn" data-rank-open title="押すと更新確度を変えられます" aria-expanded="false">${kxRk(x.rank)} <small>▾</small></button>` : ""}<span class="kx-note">更新月 ${x.renew ? esc(x.renew.replace("-", "/")) : "—"}${x.left != null ? `（${x.left < 0 ? `${-x.left}日過ぎ` : `あと${x.left}日`}）` : ""}${x.renewLocked ? "・手で決めた" : ""}</span>
       <button type="button" class="kx-ren" data-renew-open>更新月を変える</button>
       <span class="kx-renew-ed" data-renew-box hidden><input type="month" class="kx-in" data-renew-in value="${esc(x.renew || "")}" style="width:150px;height:30px" /><button type="button" class="hp-b" data-renew-save>保存</button>${x.renewLocked ? '<button type="button" class="hp-b" data-renew-auto title="手で決めた更新月をやめて、契約終了日の前月に戻す">自動に戻す</button>' : ""}<button type="button" class="hp-b" data-renew-cancel>やめる</button></span>${kxHeadExtra(d)}</div>
     <div class="kx-rank-pop" data-rank-pop hidden></div>
@@ -904,7 +906,7 @@ async function openDetail(id, reuse) {
       <details class="kx-more"><summary>CS担当・フェーズ・利用目的・活用を見る・直す</summary>${kxStatusPane(d)}</details>
       ${kxLabelSchedPane(d, "sched")}
       <details class="kx-more"><summary>請求・納品（フェーズの判定に使う項目）</summary>${kxOpsSection(x)}</details>
-      ${kxRenewNear(x) ? `<div class="kx-sec"><div class="lb">更新確度</div><div class="kx-ranks">${RANKS.map(([k, l]) => `<button type="button" class="r-${k} ${x.rank === k ? "on" : ""}" data-rank="${k}" title="${esc(l)}" aria-label="${k} ${esc(l)}">${k}</button>`).join("")}</div></div>` : ""}
+      ${kxRenewNear(x) ? `<div class="kx-sec"><div class="lb">更新確度</div><div class="kx-ranks">${RANKS.map(([k, l]) => `<button type="button" class="r-${k} ${x.rank === k ? "on" : ""}" data-rank="${k}" title="${esc(l)}" aria-label="${kxRk(k)} ${esc(l)}">${kxRk(k)}</button>`).join("")}</div></div>` : ""}
       <div class="kx-sec"><div class="lb">フェーズ${x.locked ? "（手で決めています）" : "（自動）"}</div>
         <select class="kx-in" data-label><option value="">自動に任せる（いま：${esc(x.autoLabel)}）</option>${(lsData && lsData.labels || ["計上予定", "フォローMTG設定済", "オンボーディング中", "利用中", "更新検討時期", "解約予定", "解約済み", "キャンセル", "エラー"]).map((l) => `<option ${x.locked && x.label === l ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
         <div class="kx-note" style="margin-top:6px">手で決めると、自動では戻しません（自動に任せるに戻すと、また自動で付きます）</div></div>
@@ -1325,7 +1327,7 @@ async function imRun(dryRun) {
     st.textContent = `${dryRun ? "プレビュー：" : "反映しました："}一致 ${r.matched}社・${$("imCreate").checked ? `新しく追加 ${r.created}社・` : ""}スキップ ${r.skipped}件`;
     $("imPrevBox").style.display = "block";
     $("imPrev").innerHTML = `<div class="ls-grid" style="grid-template-columns:minmax(200px,1.6fr) minmax(200px,1.6fr) minmax(140px,1fr) 100px 70px minmax(110px,1fr) 130px;min-width:1000px">${["CS管理ボードの企業名", "kinXsの会社", "結果", "更新月", "確度", "CS担当", "本番サイト"].map((h) => `<div class="ls-h">${h}</div>`).join("")}` +
-      r.items.map((x) => `<div class="ls-r" style="cursor:default">${esc(x.name)}</div><div class="ls-r" style="cursor:default">${esc(x.match || "—")}</div><div class="ls-r ${x.status === "一致" ? "ok-t" : x.status.startsWith("新しく") ? "mid-t" : "ng-t"}" style="cursor:default">${esc(x.status)}</div><div class="ls-r" style="cursor:default">${esc(x.renew ? x.renew.replace("-", "/") : "—")}</div><div class="ls-r" style="cursor:default">${x.rank ? `<span class="kx-rank r-${x.rank}">${x.rank}</span>` : "—"}</div><div class="ls-r" style="cursor:default">${esc(x.cs || "—")}</div><div class="ls-r" style="cursor:default;font-size:11.5px">${x.prod ? `${esc(x.prod)}へ` : "—"}</div>`).join("") + `</div>`;
+      r.items.map((x) => `<div class="ls-r" style="cursor:default">${esc(x.name)}</div><div class="ls-r" style="cursor:default">${esc(x.match || "—")}</div><div class="ls-r ${x.status === "一致" ? "ok-t" : x.status.startsWith("新しく") ? "mid-t" : "ng-t"}" style="cursor:default">${esc(x.status)}</div><div class="ls-r" style="cursor:default">${esc(x.renew ? x.renew.replace("-", "/") : "—")}</div><div class="ls-r" style="cursor:default">${x.rank ? `<span class="kx-rank r-${x.rank}">${kxRk(x.rank)}</span>` : "—"}</div><div class="ls-r" style="cursor:default">${esc(x.cs || "—")}</div><div class="ls-r" style="cursor:default;font-size:11.5px">${x.prod ? `${esc(x.prod)}へ` : "—"}</div>`).join("") + `</div>`;
     $("imApply").disabled = !dryRun;
     if (!dryRun) $("imApply").disabled = true;
   } catch (e) { st.textContent = "できませんでした：" + e.message; }
@@ -1397,7 +1399,7 @@ function renderBoard() {
   const good = "background:#E1F5EE;color:#0A5440", bad = "background:#FBE4E4;color:#8C1F1F", mid = "background:#FFF1DC;color:#7A3F00";
   const card = (x) => `<div class="kx-card ${x.alerts.length ? "warn" : ""}" draggable="true" data-card="${esc(x.id)}" role="button" tabindex="0" title="押すと詳細／別の列にドラッグでラベルを変える">
       <div class="t">${bdLogo(x)}<span>${esc(x.name)}${(x.formerNames || []).length ? `<span class="kx-former" title="旧社名：${esc(x.formerNames.join("・"))}">旧：${esc(x.formerNames[x.formerNames.length - 1])}</span>` : ""}</span>${x.alerts.length ? '<span class="kx-rule" style="flex:none;font-size:10.5px">要注意</span>' : ""}</div>${kxPlTags(x)}${bdTrack === "DOC" && kxHasSns(x) ? `<div class="kx-other-ph sns">SNS：${esc(x.snsPhase || "計上")}</div>` : ""}${bdTrack === "SNS" && (x.prodLabels || []).some((t) => KX_DOC_L.includes(t)) ? `<div class="kx-other-ph doc">DOC：${esc(x.label)}</div>` : ""}
-      ${(x._ph === "更新検討時期" && bdTrack !== "SNS") || x.locked ? `<div class="bd">${x._ph === "更新検討時期" && bdTrack !== "SNS" ? `<span class="kx-rank r-${x.rank}" style="width:22px;height:22px;font-size:11.5px" title="更新の確度">${x.rank}</span>` : ""}
+      ${(x._ph === "更新検討時期" && bdTrack !== "SNS") || x.locked ? `<div class="bd">${x._ph === "更新検討時期" && bdTrack !== "SNS" ? `<span class="kx-rank r-${x.rank}" style="width:22px;height:22px;font-size:11.5px" title="更新の確度">${kxRk(x.rank)}</span>` : ""}
         ${x.locked ? '<span class="lock" title="手で決めたラベル">🔒</span>' : ""}</div>` : ""}
       <div class="f"><span class="av">${esc((kxSurname(x.cs) || "？").slice(0, 1))}</span>${esc(kxSurname(x.cs) || "CS未定")}<span style="margin-left:auto;${x.naDue && x.naDue < new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) ? "color:#8C1F1F;font-weight:700" : ""}">${x.naDue ? `NA ${esc(x.naDue.slice(5).replace("-", "/"))}` : x.renew ? `更新 ${esc(x.renew.replace("-", "/"))}` : ""}</span></div>
     </div>`;
@@ -1547,7 +1549,7 @@ function renderHome() {
   box.querySelectorAll("[data-kh-del]").forEach((b) => b.addEventListener("click", () => { const t = findT(b); if (t && confirm(`「${t.title}」を消しますか？`)) setState(t, { deleted: true }); }));
   const mono = (n) => String(n || "？").replace(/^(株式会社|有限会社|合同会社|社会福祉法人|医療法人社団|医療法人|一般社団法人|一般財団法人|公益社団法人|公益財団法人|学校法人)\s*/, "").slice(0, 1);
   $("khMineN").textContent = `${d.mine.length}社`;
-  $("khMine").innerHTML = d.mine.length ? d.mine.map((x) => `<div class="kh-m" data-kh-open="${esc(x.id)}"><span class="lg">${x.logo ? `<img src="${esc(x.logo)}" alt="" loading="lazy" />` : esc(mono(x.name))}</span><span class="nm">${esc(x.name)}<small>${esc(x.label)}・更新 ${x.renew ? esc(x.renew.replace("-", "/")) : "—"}</small></span>${x.alerts ? `<span class="al">要注意</span>` : ""}<span class="kx-rank r-${x.rank}">${x.rank}</span></div>`).join("") : `<div class="kx-note">担当している会社がまだありません（ユーザー一覧の「担当別」で割り振れます）</div>`;
+  $("khMine").innerHTML = d.mine.length ? d.mine.map((x) => `<div class="kh-m" data-kh-open="${esc(x.id)}"><span class="lg">${x.logo ? `<img src="${esc(x.logo)}" alt="" loading="lazy" />` : esc(mono(x.name))}</span><span class="nm">${esc(x.name)}<small>${esc(x.label)}・更新 ${x.renew ? esc(x.renew.replace("-", "/")) : "—"}</small></span>${x.alerts ? `<span class="al">要注意</span>` : ""}<span class="kx-rank r-${x.rank}">${kxRk(x.rank)}</span></div>`).join("") : `<div class="kx-note">担当している会社がまだありません（ユーザー一覧の「担当別」で割り振れます）</div>`;
   document.querySelectorAll("#vHome [data-kh-open]").forEach((el) => el.addEventListener("click", () => el.dataset.khOpen && openDetail(el.dataset.khOpen)));
   document.querySelectorAll("#khMine img").forEach((im) => im.addEventListener("error", () => { im.parentNode.textContent = "・"; }));
   kxFitHome();
@@ -1686,7 +1688,7 @@ function kxPeriodMonths(p) { if (p >= 28) return Array.from({ length: 12 }, (_, 
 const kxPeriodLabel = (p) => { const ms = kxPeriodMonths(p); return `${p}期（${ms[0].slice(0, 4)}年${Number(ms[0].slice(5))}月〜${ms[ms.length - 1].slice(0, 4)}年${Number(ms[ms.length - 1].slice(5))}月）`; };
 // 更新月か更新月②がその月の会社（更新表は両方で数える：CS管理DBと同じ）
 const kxRenewIn = (x, ym) => x.renew === ym || (x.renew2 && x.renew2 === ym);
-function kxRankBadge(r) { return `<span class="v2-rk" style="background:${KX_RC2[r] || "#8A949C"}">${esc(r || "Z")}</span>`; }
+function kxRankBadge(r) { return `<span class="v2-rk" style="background:${KX_RC2[r] || "#8A949C"}">${esc(kxRk(r))}</span>`; }
 function kxLogoMini(x) { return `<span class="v2-lg">${x.logo ? `<img src="${esc(x.logo)}" alt="" loading="lazy" onerror="this.parentNode.textContent='・'" />` : esc(bdMono(x.name))}</span>`; }
 // 会社の一覧を窓で出す（数字やカードを押したとき）。会社を押すと企業詳細
 function kxCoListPopup(title, list) {
@@ -1715,7 +1717,7 @@ function kxRenewTableHtml(items, period, hlYm) {
 function kxWireRenewTable(root, items) {
   root.querySelectorAll("[data-rt]").forEach((b) => b.addEventListener("click", () => {
     const [ym, r] = b.dataset.rt.split("|"); const R = ["S", "A", "B", "C", "Z"];
-    kxCoListPopup(`${kxYmLabel(ym)} 更新・${r}`, items.filter((x) => kxRenewIn(x, ym) && (r === "他" ? !R.includes(x.rank) : r === "計" ? true : x.rank === r)));
+    kxCoListPopup(`${kxYmLabel(ym)} 更新・${r === "Z" ? "確度が未設定" : r}`, items.filter((x) => kxRenewIn(x, ym) && (r === "他" ? !R.includes(x.rank) : r === "計" ? true : x.rank === r)));
   }));
 }
 function kxPeriodsOf(items) { const ps = [...new Set(items.map((x) => x.renew).filter(Boolean).map(kxPeriodOf))].sort((a, b) => b - a); const cur = kxPeriodOf(kxNowYm()); if (!ps.includes(cur)) ps.unshift(cur); return ps.sort((a, b) => b - a); }
@@ -1842,7 +1844,7 @@ function kh4Layout(box, o) {
     <div class="h4-side"></div>
     <div class="h4-modal" data-h4m="act" hidden><div class="h4-mbox"><div class="h4-mh"><b>要アクション</b><span class="kx-note">${esc(o.ksTxt || "")}</span>${X}</div><div class="h4-mlist" data-h4act></div></div></div>
     <div class="h4-modal" data-h4m="list" hidden><div class="h4-mbox"><div class="h4-mh"><b data-h4lt></b><span class="kx-note" data-h4ln></span><a class="h2-link h4-lgo" data-h4lgo></a>${X}</div><div class="h4-mlist" data-h4l></div></div></div>
-    <div class="h4-modal" data-h4m="task" hidden><div class="h4-mbox"><div class="h4-mh"><b>タスク</b>${X}</div><div class="h4-tdbox"><div class="h4-tdh">今日のタスク</div><div class="h4-today" id="kh4Today"></div></div><div class="h2-tk h4-mlist" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div></div></div>`;
+    <div class="h4-modal" data-h4m="task" hidden><div class="h4-mbox"><div class="h4-mh"><b>タスク</b><a class="h2-link h4-lgo" href="/kinxs?p=task&t=mine">タスクのページで開く ›</a>${X}</div><div class="h4-tdbox"><div class="h4-tdh">今日のタスク</div><div class="h4-today" id="kh4Today"></div></div><div class="h2-tk h4-mlist" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div></div></div>`;
   if (scope) g.querySelector(".h4-who").appendChild(scope);
   if (list) { list.hidden = false; g.querySelector("[data-h4act]").appendChild(list); }
   //   右は担当企業だけを広く、これからの更新と情報不足は左の下へ（2026-12-06 田中さん）
@@ -1941,7 +1943,7 @@ function kh3PaintTiles() {
   const b = document.querySelector("[data-tk-today]"); if (b && kh2.tkToday != null) b.textContent = kh2.tkToday;
 }
 // 託した次回アクションの担当の名前に使う（ホーム）
-if (!window.__kxPeople) { window.__kxPeople = []; api("/api/kinxs/people").then((d) => { window.__kxPeople = d.items || []; if (VIEW === "home" && typeof lsData !== "undefined" && lsData) try { renderHomeV2(); } catch {} }).catch(() => {}); }
+if (!window.__kxPeople) { window.__kxPeople = []; api("/api/kinxs/people").then((d) => { window.__kxPeople = d.items || []; if (VIEW === "task" && $("kh2Tasks")) tbMineLoad(); if (VIEW === "home" && typeof lsData !== "undefined" && lsData) try { renderHomeV2(); } catch {} }).catch(() => {}); }
 // ホームの要アクションの「タスク」（2026-11-12）：カードの数を入れ、タスクのカードを選んだら、会社の詳細のタスクと同じまとまりで出す
 // タスクを読む。前に読んだ一覧をこのパソコンに控えておき、まずそれをすぐ出してから、新しい一覧に差し替える（2026-11-30 田中さん「タスクの動作が重たい。ぬるぬる動くように」）
 //   一覧を作るのにサーバーで2〜3秒かかることがあるので、待たずに出す
@@ -2206,7 +2208,7 @@ function renderHomeV2() {
       </section>
       ${/* 担当企業を要アクションの下に（2026-11-24 田中さん「要アクションが上、担当企業が下」）。中身は担当企業の画面と同じ */ ""}<section class="h2-box h2-mine" id="kh2Mine"></section></div>
     <div class="h2-side"><section class="h2-box h2-ren"><div class="h2-h"><h2>これからの更新</h2><button type="button" class="h2-link" data-rt-modal>更新表を見る ›</button></div>
-      ${renewMonths.map((r, i) => `<button type="button" class="h2-rm" data-rm="${r.m}"><span class="m"><b>${Number(r.m.slice(5))}月</b><small>${["今月", "来月", "再来月"][i]}</small></span><span class="st" data-grow>${r.by.map(([rk, n]) => `<i style="flex:${n};background:${KX_RC2[rk]}" title="${rk} ${n}社"></i>`).join("")}${r.l.length ? "" : '<em>なし</em>'}</span><span class="rk">${r.by.filter(([, n]) => n).map(([rk, n]) => `<span>${kxRankBadge(rk)}${n}</span>`).join("")}${r.ov ? `<span><span class="kx-pl ovice" title="oVice の会社">oVice</span>${r.ov}</span>` : ""}</span><span class="n">${r.l.length}<small>社</small></span></button>`).join("")}
+      ${renewMonths.map((r, i) => `<button type="button" class="h2-rm" data-rm="${r.m}"><span class="m"><b>${Number(r.m.slice(5))}月</b><small>${["今月", "来月", "再来月"][i]}</small></span><span class="st" data-grow>${r.by.map(([rk, n]) => `<i style="flex:${n};background:${KX_RC2[rk]}" title="${kxRk(rk)} ${n}社"></i>`).join("")}${r.l.length ? "" : '<em>なし</em>'}</span><span class="rk">${r.by.filter(([, n]) => n).map(([rk, n]) => `<span>${kxRankBadge(rk)}${n}</span>`).join("")}${r.ov ? `<span><span class="kx-pl ovice" title="oVice の会社">oVice</span>${r.ov}</span>` : ""}</span><span class="n">${r.l.length}<small>社</small></span></button>`).join("")}
       </section>
   <section class="h2-box h2-miss"><div class="h2-h"><h2>情報不足の企業</h2>${ms ? `<span class="h2-big" data-cu="${msItems.length}">${msItems.length}<small>社</small></span>` : ""}<a class="h2-link" href="/kinxs?p=missing">情報不足へ ›</a></div>
     ${ms ? `<div class="h2-bars">${reqN.filter(([, n]) => n).map(([r, n]) => `<button type="button" class="h2-bar" data-miss="${esc(r.key)}"><span class="k">${esc(r.short || r.name)}</span><span class="b" data-grow><i style="width:${(n / maxReq) * 100}%"></i></span><span class="n">${n}</span></button>`).join("") || '<div class="h2-note">足りない情報はありません</div>'}</div>` : '<div class="h2-note">SFを読んでいます…</div>'}</section></div>
@@ -2269,7 +2271,7 @@ function kxRenewV2(itemsR) {
   const ym0 = kxNowYm(); const months = [0, 1, 2].map((n) => kxYmAdd(ym0, n));
   const card = (x) => `<button type="button" class="v2-card" data-open="${esc(x.id)}">${kxLogoMini(x)}<span class="nm">${esc(x.name)}</span><span class="kx-note">担当：${esc(kxSurname(x.cs) || "未定")}${kxArTag(x)}${kxOvTag(x)}</span>${kxRankBadge(x.rank)}</button>`;   // oVice の会社は oVice のタグ（2026-12-04 田中さん）
   const past = items.filter((x) => x.renew && x.renew < ym0 && x.label !== "解約済み" && x.rank !== "F");
-  let html = `<div class="v2-rn-bar"><span class="kx-note">ランク：</span>${["S", "A", "B", "C", "Z"].map((r) => `<button type="button" class="v2-rkb ${ranks.has(r) ? "on" : ""}" data-rk="${r}" style="--c:${KX_RC2[r]}">${r}</button>`).join("")}<button type="button" class="kx-btn kx-pri" data-rt-open style="margin-left:auto">更新表を見る</button></div>`;
+  let html = `<div class="v2-rn-bar"><span class="kx-note">ランク：</span>${["S", "A", "B", "C", "Z"].map((r) => `<button type="button" class="v2-rkb ${ranks.has(r) ? "on" : ""}" data-rk="${r}" style="--c:${KX_RC2[r]}" title="${r === "Z" ? "確度が未設定" : ""}">${kxRk(r)}</button>`).join("")}<button type="button" class="kx-btn kx-pri" data-rt-open style="margin-left:auto">更新表を見る</button></div>`;
   if (past.length) html += `<details class="v2-past"><summary>更新月を過ぎた会社（${past.length}社）</summary><div class="v2-cards">${past.sort((a, b) => a.renew.localeCompare(b.renew)).map(card).join("")}</div></details>`;
   months.forEach((ym, i) => {
     if (i > 0 && ym.slice(5) === "03") { const p = kxPeriodOf(ym); html += `<div class="v2-cut"><span>${p - 1}期 ここまで ／ ここから${p}期</span></div>`; }
@@ -3188,10 +3190,10 @@ function plNoplHtml(list, mode) {
   //   今日やること（ネクストの期日が今日か過ぎている会社）を上に（B案・2026-12-06）。押すとその会社のカードへ
   const td = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const md = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[2])}/${Number(m[3])}` : ""; };
-  const todo = (window.__plAll || main).filter((x) => x.naDue && x.naDue <= td).sort((a, b) => String(a.naDue).localeCompare(String(b.naDue)) || String(a.pubRank || "Z").localeCompare(String(b.pubRank || "Z")));
-  const lateN = todo.filter((x) => x.naDue < td).length;
-  const todayHtml = todo.length ? `<section class="plb-today-box"><div class="plb-today-h"><b>今日やること</b><span>ネクストが今日・過ぎている ${todo.length}社${lateN ? `（過ぎている ${lateN}社）` : ""}</span></div>
-    <div class="plb-today-g">${todo.map((x) => `<button type="button" class="plb-tc${x.naDue < td ? " late" : ""}" data-ptodo="${esc(x.id)}" title="押すとこの会社のカードへ"><span class="plb-tc-h">${x.pubRank ? `<span class="pl-rk r${esc(x.pubRank)}">${esc(x.pubRank)}</span>` : ""}<b>${esc(x.name)}</b></span><span class="plb-tc-s">${x.naType ? `<span class="plb-nt">${esc(PL_NAT[x.naType] || x.naType)}</span>` : ""}<b class="plb-nd">${esc(md(x.naDue))}</b><span>${esc(x.na || "")}</span></span></button>`).join("")}</div></section>` : "";
+  //   前はここに会社を並べていたが、ホームのタスク・「タスク」のページにも同じ次回アクションが出て、やることが3か所に分かれていた。
+  //   並べるのは「タスク」だけにして、ここは数と行き先だけにする（2026-12-27 田中さん「タスクもあり、掲載先のタスクもあって管理しにくい」）
+  const todo = (window.__plAll || main).filter((x) => x.na && x.naDue && x.naDue <= td), lateN = todo.filter((x) => x.naDue < td).length;
+  const todayHtml = todo.length ? `<a class="plb-tolink" href="/kinxs?p=task&t=mine&scope=all"><b>今日やること</b><span>${todo.length}社${lateN ? `（期日を過ぎている ${lateN}社）` : ""}</span><em>タスクで見る ›</em></a>` : "";
   //   抜けを見つける（押すとその会社だけ。もう一度押すと戻る）
   const gaps = window.__plGaps || {};
   const gapHtml = `<div class="plb-gaps"><span>抜けを見つける</span>${[["touch", "最終接点が不明"], ["why", "理由が空"], ["next", "ネクストが空"]].map(([k, l]) => `<button type="button" class="plb-gap${(window.__pub || {}).gap === k ? " on" : ""}" data-pgap="${k}">${l}<b>${gaps[k] || 0}</b></button>`).join("")}</div>`;
@@ -4727,7 +4729,7 @@ function kxNowCard(d) {
     todo.push({ lv: l != null && l < 0 ? 1 : 3, t: h.task || h.t, s: `${h.who || ""}の宿題${h.due ? `　${md(h.due)}まで` : ""}`, right: l != null && l < 0 ? `${-l}日過ぎ` : "", tag: "宿題", act: "hw", hw: hi }); });
   if (!mailOk) todo.push({ lv: 3, t: "納品メールを送る", s: kenOk ? "" : "検収書のあと", tag: "納品", act: "mail" });
   if (!pubOk && kenOk) todo.push({ lv: 3, t: "掲載を確認する", s: "", tag: "納品", act: "pub" });
-  if (kxRenewNear(x) && !(x.alerts || []).some((a) => a.rule === "更新月接近") && ["Z", ""].includes(x.rank || "")) todo.push({ lv: 4, t: "更新確度を決める", s: `いま ${x.rank || "Z"}（未判定）`, right: x.renew ? `${x.renew.replace("-", "/")}まで` : "", tag: "更新", act: "renew" });
+  if (kxRenewNear(x) && !(x.alerts || []).some((a) => a.rule === "更新月接近") && ["Z", ""].includes(x.rank || "")) todo.push({ lv: 4, t: "更新確度を決める", s: "まだ決めていません", right: x.renew ? `${x.renew.replace("-", "/")}まで` : "", tag: "更新", act: "renew" });
   todo.sort((a, b) => a.lv - b.lv);
   const top = todo[0];
   const btn = (act, pri, hwIdx = null) => ({
@@ -4763,7 +4765,7 @@ function kxNowCard(d) {
       <div><small>活用</small><b>${esc(usage ? usage.replace(/^活用：/, "") : "未入力")}</b></div>
       <div><small>最終接触</small><b class="${x.sinceTouch > 30 ? "warn" : ""}">${esc(touchTxt)}</b></div>
       <div><small>更新月</small><b>${esc(x.renew ? `${x.renew.replace("-", "/")}${x.left != null ? `（${x.left < 0 ? `${-x.left}日過ぎ` : `あと${x.left}日`}）` : ""}` : "—")}</b></div>
-      ${kxRenewNear(x) ? `<div><small>更新確度</small><b>${esc(x.rank || "Z")}${!x.rank || x.rank === "Z" ? "（未判定）" : ""}</b></div>` : ""}
+      ${kxRenewNear(x) ? `<div><small>更新確度</small><b>${!x.rank || x.rank === "Z" ? "未設定" : esc(x.rank)}</b></div>` : ""}
     </section>
     ${cur !== 3 && !x.kenshuNa ? `<section class="kx-sec" data-ken-sec><div class="lb">検収書<span class="kx-note" style="margin-left:8px">入れたPDFと、あとから足すとき</span></div><div data-ken-list data-ken-mode="list" class="kx-note">読み込んでいます…</div></section>` : ""}`;
 }
@@ -5128,8 +5130,26 @@ async function tbInit() {
   window.addEventListener("scroll", (e) => { if (e.target.closest && e.target.closest(".tb-pop")) return; document.querySelectorAll(".tb-pop").forEach((x) => x.remove()); }, true);   // 小窓の中を送ったときは閉じない
   try { window.__kxMe = window.__kxMe || await api("/api/me"); } catch {}
   try { TB.people = (window.__kxPeople && window.__kxPeople.length ? window.__kxPeople : (await api("/api/kinxs/people").catch(() => ({ items: [] }))).items || []); } catch { TB.people = []; }
-  tbLoad(); gtAuto("", tbLoad);
+  tbLoad(); gtAuto("", async () => { tbMineLoad(); await tbLoad(); });
 }
+// 「タスク」のページを、ホームと同じ「やること」と「制作タスク」の2つに分ける（2026-12-27 田中さん「ホームのタスクとタスクが一致していない」）。
+//   前は、ホームは自分のやること（次回アクション・手で足したもの・議事録やメールから作ったもの）、このページは制作の依頼だけで、同じ「タスク」という名前なのに中身が別だった。
+//   やることは、ホームと同じ読み方・同じ行（kh2LoadTasks）で出すので、数も中身もずれない。自分／全員もホームと同じものを覚える
+const tbScope = () => { try { return localStorage.getItem("kxHomeScope") === "all" ? "all" : "me"; } catch { return "me"; } };
+function tbModeInit() {
+  const v = $("vTask"), box = $("tbMine"); if (!v || !box) return;
+  const q = new URLSearchParams(location.search); const sc = q.get("scope"); if (sc === "all" || sc === "me") try { localStorage.setItem("kxHomeScope", sc); } catch {}
+  let mode = q.get("t"); if (!["mine", "prod"].includes(mode)) { try { mode = localStorage.getItem("tbMode"); } catch {} } if (mode !== "prod") mode = "mine";
+  box.innerHTML = `<div class="tbm-bar"><div class="tb-seg" data-tbm-sc><button type="button" data-s="me">自分</button><button type="button" data-s="all">全員</button></div><span class="tbm-sum">今日 <b data-tk-today>…</b>件・期限切れ <b data-tk-over2 class="bad">…</b>件</span></div><div class="h2-tk" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div>`;
+  const paint = () => { v.classList.toggle("mine", mode === "mine"); box.hidden = mode !== "mine"; $("tbMode").querySelectorAll("[data-tbm]").forEach((b) => { const on = b.dataset.tbm === mode; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+    box.querySelectorAll("[data-tbm-sc] button").forEach((b) => b.classList.toggle("on", b.dataset.s === tbScope())); try { tbFit(); } catch {} };
+  $("tbMode").querySelectorAll("[data-tbm]").forEach((b) => b.addEventListener("click", () => { mode = b.dataset.tbm; try { localStorage.setItem("tbMode", mode); } catch {} if (mode === "mine") { try { tbPanelClose(); } catch {} } paint(); }));
+  box.querySelectorAll("[data-tbm-sc] button").forEach((b) => b.addEventListener("click", () => { try { localStorage.setItem("kxHomeScope", b.dataset.s); } catch {} paint(); tbMineLoad(); }));
+  paint(); tbMineLoad();
+  //   会社のロゴと、次回アクションの時間（期日を変えたときに時間を残す）に使う会社の一覧。後ろで読んで、読めたら描き直す
+  if (!lsData) kxUsersOnce().then((d) => { if (!lsData) lsData = d; tbMineLoad(); }).catch(() => {});
+}
+function tbMineLoad() { return kh2LoadTasks(tbScope() === "all" ? "all" : "").catch(() => {}); }
 async function tbLoad() {
   try { const d = await api("/api/kinxs/prod-tasks"); TB.items = d.items || []; TB.who = d.who || TB.who || []; }
   catch (e) { $("tbBody").innerHTML = `<div class="kx-empty">読めませんでした：${esc(e.message)}</div>`; return; }
@@ -5182,6 +5202,7 @@ function tbRender() {
   const list = TB.items.filter((t) => (TB.done || t.status !== "完了") && (!TB.ball || tbBall(t.status) === TB.ball) && (!TB.kind || t.kind === TB.kind) && (!TB.whoF.size || TB.whoF.has(tbName(t.assignee) || "（未設定）")) && (!q || [t.co_name, t.request, t.next_note, t.scene, t.work_type, t.place_note, String(t.co_no || "")].some((v) => String(v || "").includes(q))));
   if (TB.ball && TB.ball !== "自分たち") list.sort((a, b) => (tbWaitDue(a) || "9999").localeCompare(tbWaitDue(b) || "9999"));   // お客さん・ブレインバースのボールで絞ったときは、待ちの期日の近い順
   $("tbN").textContent = `${list.length}件`;
+  { const n0 = document.querySelector("[data-tbprod-n]"); if (n0) n0.textContent = TB.items.filter((t) => t.status !== "完了").length; }
   const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
   // 対応者の選択肢は、制作に関わる人の並び（鉛筆で足す・外す）だけ。並びに無い人が入っているものは、その人も出す
   const peopleOpts = (cur) => { const nm = tbName(cur); const l = [...(TB.who || [])]; if (nm && !l.includes(nm)) l.push(nm);
