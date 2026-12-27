@@ -846,7 +846,9 @@ function kxGoLinks(d) {
   return `<a class="kx-go" href="${esc(neo)}" target="_blank" rel="noopener" title="NeoSTAGE でこの会社を開く"><img src="/logo-neostage.png" alt="NeoSTAGE" class="neo" /></a>`
     + (sfId ? `<a class="kx-go" href="https://neo-media.lightning.force.com/lightning/r/Account/${esc(sfId)}/view" target="_blank" rel="noopener" title="Salesforce でこの会社（取引先）を開く"><img src="/logo-salesforce.png" alt="Salesforce" class="sf" /></a>` : "");
 }
-async function openDetail(id, reuse) {
+//   はじめに開くのは企業情報（2026-12-27 田中さん「企業カードを選択して一番見るのは企業情報。一番左に持ってきて」）。
+//   タスクの行から開いたときだけは、押したタスクがすぐ見えるようにタスクのタブで開く（first="task"）
+async function openDetail(id, reuse, first) {
   // 押したらすぐ枠を出す（中身は届いてから）。保存のあとの描き直し（reuse）は今の画面のまま
   let bg0 = reuse && reuse.bg;
   if (!bg0) {
@@ -889,17 +891,17 @@ async function openDetail(id, reuse) {
       <span class="kx-renew-ed" data-renew-box hidden><input type="month" class="kx-in" data-renew-in value="${esc(x.renew || "")}" style="width:150px;height:30px" /><button type="button" class="hp-b" data-renew-save>保存</button>${x.renewLocked ? '<button type="button" class="hp-b" data-renew-auto title="手で決めた更新月をやめて、契約終了日の前月に戻す">自動に戻す</button>' : ""}<button type="button" class="hp-b" data-renew-cancel>やめる</button></span>${kxHeadExtra(d)}</div>
     <div class="kx-rank-pop" data-rank-pop hidden></div>
     ${x.alerts.length ? `<div class="kx-sec" style="background:#FFF7EA;border-color:#F0D5B0;color:#6B3700;font-size:12.5px"><b>要注意：</b>${x.alerts.map((a) => `${esc(a.rule)}（${esc(a.detail)}）`).join("／")}</div>` : ""}
-    <div class="kx-tabs"><button type="button" class="on" data-tab="task">タスク</button><button type="button" data-tab="info">活動記録</button><button type="button" data-tab="hire">採用状況</button><button type="button" data-tab="docai">候補者の質問</button><button type="button" data-tab="co">企業情報</button></div>
+    <div class="kx-tabs"><button type="button" class="on" data-tab="co">企業情報</button><button type="button" data-tab="task">タスク</button><button type="button" data-tab="info">活動記録</button><button type="button" data-tab="hire">採用状況</button><button type="button" data-tab="docai">候補者の質問</button></div>
     <div data-pane="hire" hidden style="display:flex;flex-direction:column;gap:12px"><div class="kx-sec" data-hire-box><div class="kx-note">「採用状況」を押すと、議事録から読み取ります…</div></div></div>
     <div data-pane="docai" hidden style="display:flex;flex-direction:column;gap:12px"><div class="kx-sec" data-docai-box><div class="kx-note">読み込んでいます…</div></div></div>
-    <div data-pane="task" style="display:flex;flex-direction:column;gap:12px">
+    <div data-pane="task" hidden style="display:flex;flex-direction:column;gap:12px">
       <section class="kx-tm">
         <div class="kx-tm-add">${window.KX_COPY ? "" : `<span class="kx-tm-plus">＋</span><input data-ctask-t placeholder="タスクを追加（例：検収書の回収をお願いする）　Enterで追加"><label class="kx-tm-due add" title="期日（なくてもよい）">期日<input type="date" data-ctask-d></label><label class="kx-tm-who add" title="だれのタスクにするか（CS担当以外にも託せます）"><span data-ctask-wl>自分</span><select data-ctask-who></select></label><button type="button" class="kx-btn kx-pri" data-ctask-add>追加</button>`}</div>
         <div data-ctask class="kx-note" style="padding:10px 4px">読み込んでいます…</div>
       </section>
       <details class="kx-more" data-na-more><summary>次回アクションの中身（目的・当日に確認すること・前回の宿題）</summary>${kxNextActSection(x)}</details>
     </div>
-    <div data-pane="co" hidden style="display:flex;flex-direction:column;gap:12px">${kxCoPane(d)}${kxLabelSchedPane(d, "prod")}</div>
+    <div data-pane="co" style="display:flex;flex-direction:column;gap:12px">${kxCoPane(d)}${kxLabelSchedPane(d, "prod")}</div>
     <div data-pane="info" hidden style="display:flex;flex-direction:column;gap:12px">
       ${kxNowCard(d)}
       ${kxGuideSec(d)}
@@ -975,6 +977,7 @@ async function openDetail(id, reuse) {
       const v = cp.dataset.hxCopy; try { await navigator.clipboard.writeText(v); } catch { const t = document.createElement("textarea"); t.value = v; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); }
       const b = cp.querySelector("b"); const old0 = b.textContent; b.textContent = "コピーしました"; cp.classList.add("ok"); setTimeout(() => { b.textContent = old0; cp.classList.remove("ok"); }, 1200);
     }); }
+  { const t0 = reuse ? "" : first; if (t0 && t0 !== "co") { bg.querySelectorAll("[data-tab]").forEach((x2) => x2.classList.toggle("on", x2.dataset.tab === t0)); bg.querySelectorAll("[data-pane]").forEach((p2) => { p2.hidden = p2.dataset.pane !== t0; }); } }
   if (reuse) {
     if (reuse.tab) { bg.querySelectorAll("[data-tab]").forEach((x2) => x2.classList.toggle("on", x2.dataset.tab === reuse.tab)); bg.querySelectorAll("[data-pane]").forEach((p2) => { p2.hidden = p2.dataset.pane !== reuse.tab; }); }
     const dr = bg.querySelector(".kx-drawer"); if (dr && reuse.scroll) dr.scrollTop = reuse.scroll;
@@ -1869,7 +1872,7 @@ function kh4PaintToday(items) {
   const td = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const list = (items || []).filter((t0) => t0.due === td);
   el.innerHTML = list.length ? list.map((t0) => `<div class="h4-tdr" ${t0.accountId ? `data-open="${esc(t0.accountId)}"` : ""} role="button" tabindex="0"><b>${esc(t0.account || "（会社なし）")}</b><span>${esc(t0.title)}</span><small>${esc(t0.ownerName || "")}</small></div>`).join("") : '<div class="kx-note" style="padding:6px 2px">今日のタスクはありません</div>';
-  el.querySelectorAll("[data-open]").forEach((r) => r.addEventListener("click", () => openDetail(r.dataset.open)));
+  el.querySelectorAll("[data-open]").forEach((r) => r.addEventListener("click", () => openDetail(r.dataset.open, null, "task")));
 }
 //   未掲載（掲載先一覧の「未掲載」と同じ会社：納品が済んでいて掲載先が無い会社）を緊急度 A・B・C ごとに。押すと掲載先一覧の未掲載へ
 function kh4Pub() {
@@ -1992,7 +1995,7 @@ document.addEventListener("click", (e) => { if (e.target.closest("[data-gt]")) {
 setTimeout(async () => {
   const u = new URL(location.href), g = u.searchParams.get("gtasks"), co = u.searchParams.get("co"); if (!g && !co) return;
   u.searchParams.delete("gtasks"); u.searchParams.delete("co"); history.replaceState(null, "", u);
-  if (co) { try { openDetail(co); } catch {} }
+  if (co) { try { openDetail(co, null, "task"); } catch {} }
   if (!g) return; await gtLoad();
   if (g !== "ok") return gtOpen({ t: g === "noscope" ? "ToDo の許可にチェックが入っていなかったため、つながりませんでした。もう一度押して「ToDo リストのタスクの管理」にチェックを入れてください" : "許可がキャンセルされたため、つながっていません", ng: true });
   gtOpen({ t: "つながりました。タスクを Google ToDo へ送っています…" });
@@ -2037,8 +2040,8 @@ function kh2RenderTasks(d, who) {
       return `<label class="who h2-who" data-noopen title="押すとほかの人に移せます">${esc(nm || "担当")}<select data-tk-who="${i0}"><option value="">移す人を選ぶ</option>${kxCsPeople(pp, cur).map((p0) => `<option value="${esc(p0.email)}" ${p0.email === cur ? "selected" : ""}>${esc(p0.name)}</option>`).join("")}</select></label>`; })();
     return `<div class="h2-li h2-tkrow" data-tk="${i0}" ${t0.accountId ? `data-tk-open="${esc(t0.accountId)}"` : ""} role="button" tabindex="0"><label class="${dcls} edit" data-noopen title="押すと期日を変えられます">${dl}${em}<input type="date" data-tk-due="${i0}" value="${esc(t0.due || "")}" aria-label="期日を変える"></label><span class="co">${x ? kxLogoMini(x) : ""}<b>${esc(t0.account || "（会社なし）")}</b></span><span class="what">${esc(t0.title)}<small class="h2-src">${esc(t0.kind === "次回アクション" ? "次回アクション" : lbl(t0.src))}</small></span>${who}<span class="h2-ops" data-noopen>${d.mine || t0.owner || (t0.kind === "次回アクション" && t0.accountId) || t0.id ? `<button type="button" class="h2-op done" data-tk-done title="${d.mine ? "済みにする" : `${esc(t0.ownerName || "担当")}さんのタスクを済みにする`}">✓ 済み</button>` : ""}${(t0.kind === "次回アクション" && t0.accountId) || (t0.id && !String(t0.key || "").startsWith("auto:")) || ((d.mine || t0.owner) && t0.key) ? '<button type="button" class="h2-del" data-tk-del title="このタスクを消す" aria-label="消す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9.5 7V5.2c0-.7.5-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7"/><path d="M6.5 7l.9 11.6c.1 1 .9 1.9 2 1.9h5.2c1 0 1.9-.8 2-1.9L17.5 7"/><path d="M10.3 11v5.5M13.7 11v5.5"/></svg></button>' : ""}</span></div>`; };
   box.innerHTML = `<div class="kx-note kx-gt-row" style="padding:2px 4px 6px"><span>${d.all ? "全員" : d.mine ? "自分" : esc(who)}のタスク（期限の近い順）</span>${d.mine ? `<span data-gt-slot>${_gt ? gtBtnHtml() : ""}</span>` : ""}</div><div class="h2-list">` + (items.length ? items.map((t0, i0) => row(t0, i0)).join("") : '<div class="kx-empty">タスクはありません 🎉</div>') + "</div>";
-  box.querySelectorAll("[data-tk-open]").forEach((el) => el.addEventListener("click", (e) => { if (e.target.closest("[data-noopen], button, select, label")) return; openDetail(el.dataset.tkOpen); }));
-  box.querySelectorAll("[data-tk-co]").forEach((b) => b.addEventListener("click", () => { if (b.dataset.tkCo) openDetail(b.dataset.tkCo); }));
+  box.querySelectorAll("[data-tk-open]").forEach((el) => el.addEventListener("click", (e) => { if (e.target.closest("[data-noopen], button, select, label")) return; openDetail(el.dataset.tkOpen, null, "task"); }));
+  box.querySelectorAll("[data-tk-co]").forEach((b) => b.addEventListener("click", () => { if (b.dataset.tkCo) openDetail(b.dataset.tkCo, null, "task"); }));
   box.querySelectorAll("[data-tk-who]").forEach((sel) => sel.addEventListener("change", async () => {
     const t0 = items[Number(sel.dataset.tkWho)]; const em = sel.value; if (!em) return;
     const p0 = (window.__kxPeople || []).find((q) => q.email === em);
@@ -3640,7 +3643,7 @@ async function renderMine(boxArg, opts = {}) {
     const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
     el.innerHTML = items.length ? items.map((t0) => `<div class="mi-tk" ${t0.accountId ? `data-mopen="${esc(t0.accountId)}"` : ""} role="button" tabindex="0"><span class="d ${t0.due && t0.due < today ? "over" : ""}">${t0.due ? `${Number(t0.due.slice(5, 7))}/${Number(t0.due.slice(8, 10))}` : "期日なし"}</span><span class="t">${esc(t0.title || t0.kind || "")}<small>${esc(t0.account || "")}${t0.ownerName ? `・${esc(t0.ownerName)}` : ""}</small></span></div>`).join("") + '<div class="kx-note" style="margin-top:6px">済みにする・消すは、ホームのタスクか、会社の詳しい画面のタスクで</div>'
       : '<div class="kx-empty">タスクはありません</div>';
-    el.querySelectorAll("[data-mopen]").forEach((r) => r.addEventListener("click", () => openDetail(r.dataset.mopen)));
+    el.querySelectorAll("[data-mopen]").forEach((r) => r.addEventListener("click", () => openDetail(r.dataset.mopen, null, "task")));
   };
   draw();
 }
