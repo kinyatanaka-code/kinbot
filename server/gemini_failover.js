@@ -3,7 +3,7 @@
 // GEMINI_API_KEY_BACKUP（予備のキー）に差し替えてもう一度送る。切り替えたら30分は予備のキーを使い続ける。
 // どの機能も URL の ?key= で Gemini を呼んでいるので、fetch の手前でまとめて差し替える（各機能のコードは触らない）。
 import { AsyncLocalStorage } from "node:async_hooks";
-import { docCapPlan, docCapAdd } from "./doccap.js";
+import { docCapPlan, docCapAdd, docThinkBody, docThinkRefused } from "./doccap.js";
 const HOST = "generativelanguage.googleapis.com";
 const HOLD_MS = 30 * 60 * 1000;
 let useBackupUntil = 0;
@@ -375,7 +375,11 @@ globalThis.fetch = async function (input, init) {
     if (plan.model && typeof input === "string" && /:(generateContent|streamGenerateContent)\b/.test(url)) {
       const w = withModel(url, body, plan.model); res = await routed(w.url, { ...(init || {}), body: w.body });
       if (res.status === 400 || res.status === 404) { console.warn(`[Gemini] ${meta.feature}：${plan.model} では送れない（${res.status}）ので、元のモデルで送り直します`); res = await routed(input, init); }
-    } else res = await routed(input, init);
+    } else {
+      const slim = typeof input === "string" ? docThinkBody(meta, body) : null;   // 考える量をへらす（doccap.js）
+      res = await routed(input, slim ? { ...init, body: slim } : init);
+      if (slim && res.status === 400) { console.warn(`[Gemini] ${meta.model} は考える量の指定を受け付けないので、指定なしで送り直します`); docThinkRefused(meta.model); res = await routed(input, init); }
+    }
   } catch (e) { addUsage(meta, null, "", true); throw e; }
   trackResponse(meta, res);
   return res;

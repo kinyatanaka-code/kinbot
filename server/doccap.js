@@ -58,6 +58,21 @@ export function docCapStatus() {
 // 裏で自動で回る処理（人が画面の前で待っていないもの・件数の多い読み取り）
 const BG = /^(kxAutoTasksFor|kcReviveRun|kinxsReadNextAction|kxProdBackfill|kxVoicesFromMeetings|kxVoiceClassify|kinxsHomeInboxRead|kinxsMakeSummary|kxHiringMake|classifyMeetingKind|extractFeatureCTags|generateFeatureCInsights|extractQaPairs|splitPhases|extractLostSignals|enrichCompany|enrichCompanyAttributes|lookup\w+|kbGuess\w+|pick|summarizeCallRecording|guessCall\w+|mcCoFromTranscript|judgeThanksType|embedBatch|indexKnowledge)$/;
 export const isBackground = (feature) => BG.test(String(feature || "").replace(/^\w+\./, ""));
+// 考える量（思考）をへらす（2026-12-27 田中さん「節約できるところは節約したい」）
+//   gemini-3.6-flash などは、何も指定しないと「中くらい」考えてから答え、その分も出力の値段（いちばん高い）で請求される。
+//   文字起こしから項目を抜き出して JSON で返す処理に長い思考は要らないので、いちばん少なくする（2.5 flash では前から止めていた）。
+//   要約・深い分析・カスタムの分析は、中身の良し悪しに効くので「少し」だけ残す。最初から指定がある処理・検索つき・文章の返事（チャットなど）は触らない
+const THINK_LOW = /^(analyzeMeeting|analyzeDeep|runCustomAnalysis|freeAnalyze|buildBrief|analyze(Tendency|Set|WinLoss|WinPatterns))$/;
+const _noThink = new Set();   // この指定を受け付けなかったモデル（次からは付けない）
+export const docThinkRefused = (model) => { _noThink.add(String(model)); };
+export function docThinkBody({ feature, model, search }, body) {
+  const m = String(model || ""); if (search || typeof body !== "string" || !/^gemini-(3\.[5-9]|flash-latest)/.test(m) || /lite|tts|image|pro/i.test(m) || _noThink.has(m)) return null;
+  let b; try { b = JSON.parse(body); } catch { return null; }
+  const gc = b.generationConfig; if (!gc || gc.thinkingConfig || !/json/i.test(String(gc.responseMimeType || ""))) return null;
+  //   3.8 は「いちばん少ない（minimal）」が無いので low
+  const low = THINK_LOW.test(String(feature || "")) || !/^gemini-3\.[56]-flash/.test(m);
+  return JSON.stringify({ ...b, generationConfig: { ...gc, thinkingConfig: { thinkingLevel: low ? "low" : "minimal" } } });
+}
 const stop = (msg) => { st.blocked++; return { blocked: new Response(JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: msg } }), { status: 429, headers: { "content-type": "application/json" } }) }; };
 // 送る前に見る。止めるなら { blocked }、安いモデルで送るなら { model }、そのままなら {}
 export function docCapPlan({ feature, model, search }) {

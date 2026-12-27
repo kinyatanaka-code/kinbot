@@ -186,6 +186,9 @@ class Session {
     try {
       if (!this.isCustomer(speaker)) return;
       if (!Session.looksLikeQuestion(text)) return;
+      //   商談の画面をだれも開いていないときは作らない（2026-12-27 田中さん「節約できるところは節約したい」）。
+      //   その場で読み上げるための回答案なので、見る人がいなければ使われない。12月はこれが AI の費用のいちばん大きな分だった
+      if (![...this.sockets].some((ws) => ws.readyState === ws.OPEN)) return;
       if (this.answering) return;
       if (Date.now() < (this.answerCooldownUntil || 0)) return;
       this.answering = true;
