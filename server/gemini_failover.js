@@ -17,7 +17,7 @@ function swapKey(url, from, to) {
   return url.replace(`key=${encodeURIComponent(from)}`, `key=${encodeURIComponent(to)}`).replace(`key=${from}`, `key=${to}`);
 }
 async function shouldFailover(res) {
-  if (res.status === 429 || res.status === 403) return true;
+  if (res.status === 429 || res.status === 403 || res.status === 402) return true;   // 402＝前払いの残高切れ（2026-12-27）
   if (res.status === 400) {
     const t = await res.clone().text().catch(() => "");
     return /API_KEY_INVALID|API key not valid|API key expired|BILLING|billing/i.test(t);
@@ -425,6 +425,8 @@ export function geminiErrorText(status, text) {
   if (shobo) return shobo[0];
   const cap = t.match(/kinbot の AI は、[^"\\]*/); if (cap) return cap[0];
   if (status === 503 || /UNAVAILABLE|high demand|overloaded/i.test(t)) return "AI（Gemini）が混み合っていて、いま処理できませんでした（別のモデルでも試しました）。少し時間をおいてもう一度お試しください。自動の見回りでもやり直します。";
+  //   前払いの残高がなくなったとき（402・2026-12-27 に実際に起きた）。何をすれば戻るかが分かる文にする
+  if (status === 402 || /prepayment credits/i.test(t)) return "AI（Gemini）の前払いの残高がなくなったため、いま AI の読み取り・作成が使えません。Google AI Studio の請求の画面で残高を足すと戻ります（管理者の方へお伝えください）。";
   if (status === 403 && /dunning|BILLING|billing/i.test(t)) {
     const b = String(process.env.GEMINI_API_KEY_BACKUP || "").trim();
     return "AI（Gemini）の利用料金の支払いが止まっているため、いまAIの読み取り・作成が使えません。管理者が対応中です。少し時間をおいてお試しください。" +
