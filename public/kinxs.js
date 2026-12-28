@@ -1945,18 +1945,11 @@ function kxProdOf(list, who) {
   return l.slice().sort((a, b) => String(a.due || "9999").localeCompare(String(b.due || "9999")) || String(a.co_name || "").localeCompare(String(b.co_name || ""), "ja"));
 }
 const kxProdCount = (l) => { const td = tbToday(); return { n: l.length, today: l.filter((t) => t.due === td).length, over: l.filter((t) => t.due && t.due < td).length }; };
-const kxProdDue = (t) => { if (!t.due) return "期日なし"; const n = Math.round((Date.parse(t.due) - Date.parse(tbToday())) / 86400000); return `${Number(t.due.slice(5, 7))}/${Number(t.due.slice(8, 10))}${n < 0 ? `（${-n}日過ぎ）` : n === 0 ? "（今日）" : ""}`; };
 const kxProdUrl = (t) => `/${window.KX_COPY ? "kincs" : "kinxs"}?p=task${t ? `&tid=${encodeURIComponent(t.id)}` : ""}`;
 async function kh4Tasks(who) {
   const set = (k, v) => { const el = document.querySelector(`#kh2Mine [data-pt-${k}]`); if (el) el.textContent = v; };
   try { const c = kxProdCount(kxProdOf(await kxProdOnce(), who)); kh4Tasks.last = c; set("n", c.n); set("today", c.today); set("over", c.over); }
   catch { for (const k of ["n", "today", "over"]) set(k, "—"); }
-}
-async function kh4TaskList(who) {
-  let l; try { l = kxProdOf(await kxProdOnce(), who); } catch (e) { alert(`タスクを読めませんでした：${e.message}`); return; }
-  const c = kxProdCount(l);
-  kh4OpenList(`タスク${who ? `（${who}）` : ""}`, `${c.n}件・今日 ${c.today}件・期限切れ ${c.over}件`, kxProdUrl(), "タスクのページで開く ›",
-    l.map((t) => ({ name: t.co_name || "（会社なし）", sub: [t.request || "（依頼内容なし）", t.status, tbName(t.assignee)].filter(Boolean).join("・"), right: kxProdDue(t), open: () => { location.href = kxProdUrl(t); } })));
 }
 //   タスク・次回アクションを移す先は DOC の CS 担当だけ（2026-12-03 田中さん）。いまの担当が CS でなくても、選ばれた形で残すため一緒に出す
 function kxCsPeople(pp, cur) { const cs = (pp || []).filter((p0) => p0.cs || (cur && p0.email === cur)); return cs.length ? cs : (pp || []); }
@@ -3563,9 +3556,10 @@ async function renderMine(boxArg, opts = {}) {
         : `<div class="mi-h">${esc(cur ? cur[1] : "")}<span class="kx-note">${list.length}社</span></div><div class="mi-list">${list.length ? list.map((x) => `<div class="mi-co" role="button" tabindex="0" data-mopen="${esc(x.id)}">${kxLogoMini(x)}<span class="t"><b>${esc(x.name)}</b><small>${esc(cur[4](x) || "")}</small></span>${kxStageSel(x)}</div>`).join("") : '<div class="kx-empty" style="grid-column:1/-1">ありません</div>'}</div>`}`;
     if (home) { kh4Ps(); kh4Tasks(st.who); }
     const wsel = box.querySelector("[data-mwho]"); if (wsel) wsel.addEventListener("change", (e) => { st.who = e.target.value; draw(); });
-    // ホームでは、段や納品待ちを押すと、その会社の一覧をモーダルで出す（2026-11-25 田中さん「それぞれクリックしたらモーダルで企業一覧が出てくるように」）
+    // ホームの「タスク」は、押すとタスクのページへ（2026-12-28 田中さん「ここクリックしたらタスクページに行く感じで」）。
+    // 段や納品待ちを押すと、その会社の一覧をモーダルで出す（2026-11-25 田中さん「それぞれクリックしたらモーダルで企業一覧が出てくるように」）
     box.querySelectorAll("[data-mk]").forEach((b) => b.addEventListener("click", (e) => {
-      if (home) { e.stopPropagation(); if (b.dataset.mk === "tk") { kh4TaskList(st.who); return; } const k0 = KS.find((x) => x[0] === b.dataset.mk); if (k0) kxCoListPopup(`${k0[1]}${st.who ? `（${st.who}）` : ""}`, mine.filter(k0[3]).sort(k0[5] || ((a, c) => String(c.booked || "").localeCompare(String(a.booked || ""))))); return; }
+      if (home) { e.stopPropagation(); if (b.dataset.mk === "tk") { location.href = kxProdUrl(); return; } const k0 = KS.find((x) => x[0] === b.dataset.mk); if (k0) kxCoListPopup(`${k0[1]}${st.who ? `（${st.who}）` : ""}`, mine.filter(k0[3]).sort(k0[5] || ((a, c) => String(c.booked || "").localeCompare(String(a.booked || ""))))); return; }
       st.k = b.dataset.mk; draw(); }));
     kxStageSelWire(box);
     box.querySelectorAll("[data-mopen]").forEach((el) => { const go = (e) => { if (e && e.target && e.target.closest && e.target.closest("[data-stsel]")) return; openDetail(el.dataset.mopen); }; el.addEventListener("click", go); el.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); }); });
