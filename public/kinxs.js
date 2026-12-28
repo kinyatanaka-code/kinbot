@@ -1830,11 +1830,12 @@ function kh4Layout(box, o) {
   const v = (n) => (n == null ? "…" : n);
   const X = '<button type="button" class="h4-x" data-h4x>閉じる</button>';
   const g = document.createElement("div"); g.className = "h4";
-  //   上＝担当企業の流れ（担当企業の画面と同じ形・横いっぱい）、下＝未掲載・PS・これからの更新・情報不足を横1列（2026-12-28 田中さん）。
+  //   上＝担当企業の流れ（担当企業の画面と同じ形・横いっぱい）、下＝未掲載・オンボーディング中・これからの更新・情報不足を横1列（2026-12-28 田中さん）。
+  //   PS の数字は、上の「タスク」の右の空いたところへ移した（khMine の中に置き場所がある。2026-12-28 田中さん）
   //   要アクションは消し（中身は「キックオフ未設定」「検収書未回収」の箱と同じ）、今日のタスクは上の「タスク」の数字の中へ移した（2026-12-28 田中さん）
   g.innerHTML = `<div class="h5-flow"></div>
     <div class="h5-row">
-      <section class="h2-box h4-pub" id="kh4Pub"></section><section class="h2-box h4-ps" id="kh4Ps"></section>
+      <section class="h2-box h4-pub" id="kh4Pub"></section><section class="h2-box h4-pub" id="kh4Onb"></section>
     </div>
     <div class="h4-modal" data-h4m="list" hidden><div class="h4-mbox"><div class="h4-mh"><b data-h4lt></b><span class="kx-note" data-h4ln></span><a class="h2-link h4-lgo" data-h4lgo></a>${X}</div><div class="h4-mlist" data-h4l></div></div></div>
     <div class="h4-modal" data-h4m="task" hidden><div class="h4-mbox"><div class="h4-mh"><b>タスク</b><a class="h2-link h4-lgo" href="/kinxs?p=task&t=mine">タスクのページで開く ›</a>${X}</div><div class="h4-tdbox"><div class="h4-tdh">今日のタスク</div><div class="h4-today" id="kh4Today"></div></div><div class="h2-tk h4-mlist" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div></div></div>`;
@@ -1849,7 +1850,7 @@ function kh4Layout(box, o) {
   g.querySelectorAll("[data-h4x]").forEach((b) => b.addEventListener("click", () => open("")));
   g.querySelectorAll(".h4-modal").forEach((m) => m.addEventListener("click", (e) => { if (e.target === m) open(""); }));
   if (!window.__h4Esc) { window.__h4Esc = true; document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".h4-modal").forEach((m) => { m.hidden = true; }); }); }
-  kh4Pub(); kh4Ps();
+  kh4Pub();
   //   中身があとから入って高さが変わったら、収まるか測り直す
   try { const ro = new ResizeObserver(kh4FitSoon); ro.observe(g.querySelector(".h5-flow")); g.querySelectorAll(".h5-row > *").forEach((el) => ro.observe(el)); } catch {}
   kh4FitSoon();
@@ -1862,30 +1863,24 @@ function kh4PaintToday(items) {
   el.innerHTML = list.length ? list.map((t0) => `<div class="h4-tdr" ${t0.accountId ? `data-open="${esc(t0.accountId)}"` : ""} role="button" tabindex="0"><b>${esc(t0.account || "（会社なし）")}</b><span>${esc(t0.title)}</span><small>${esc(t0.ownerName || "")}</small></div>`).join("") : '<div class="kx-note" style="padding:6px 2px">今日のタスクはありません</div>';
   el.querySelectorAll("[data-open]").forEach((r) => r.addEventListener("click", () => openDetail(r.dataset.open, null, "task")));
 }
-//   未掲載（掲載先一覧の「未掲載」と同じ会社：納品が済んでいて掲載先が無い会社）を緊急度 A・B・C ごとに。押すと掲載先一覧の未掲載へ
+//   未掲載・オンボーディング中を、どちらも緊急度 A・B・C ごとに（掲載先一覧の同じ名前のタブと、会社も緊急度も同じ）。
+//   オンボーディング中は納品前の会社も入る（2026-12-07 田中さん「掲載先一覧が正しい」）ので、上の「オンボーディング中」の箱より多い。見出しに「納品前も含む」と書いておく
+//   行を押すと会社の一覧をモーダルで（2026-12-03 田中さん）、見出しのリンクだけ掲載先一覧に移る
 function kh4Pub() {
-  const el = $("kh4Pub"); if (!el || !lsData) return;
+  if (!lsData) return;
   const scopeMe = (() => { try { return (localStorage.getItem("kxHomeScope") || "me") !== "all"; } catch { return true; } })();
   const me = kxSurname(window.__kxMe || "") || "";
-  const all = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && kxIsNopl(x) && (!scopeMe || !me || kxSurname(x.cs) === me));
-  //   オンボーディング中は掲載先一覧のタブと同じ数え方（納品前と、納品から60日たっていない会社。2026-12-07 田中さん「掲載先一覧が正しい」）
-  const onbL = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && kxIsOnb(x) && (!scopeMe || !me || kxSurname(x.cs) === me)), onb = onbL.length;
-  const by = [["A", "緊急度 高"], ["B", "緊急度 中"], ["C", "緊急度 低"], ["", "まだ決めていない"]].map(([k, l]) => [k, l, all.filter((x) => (x.pubRank || "") === k).length]);
-  el.innerHTML = `<div class="h2-h"><h2>未掲載</h2><span class="h2-big">${all.length}<small>社</small></span><button type="button" class="h2-link" data-h4go="nopl">掲載先一覧へ ›</button></div>
-    <div class="h4-rows">${by.map(([k, l, n]) => `<button type="button" class="h4-tab" data-h4go="nopl" data-h4rk="${k}"><span class="h4-rk r${k || "0"}">${k || "－"}</span><span class="t">${l}</span>${kh4Emb("band", "mini")}<b>${n}</b><small>社</small></button>`).join("")}
-    <button type="button" class="h4-tab sub" data-h4go="onb"><span class="h4-rk rO">＋</span><span class="t">オンボーディング中</span><b>${onb}</b><small>社</small></button></div>`;
-  //   ホームでは、押すと会社の一覧をモーダルで出す（2026-12-03 田中さん）。見出しの「掲載先一覧へ」だけは掲載先一覧に移る
-  const now = Date.now(), daysOf = (d) => { const t = d ? Date.parse(String(d).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null; };
-  const bookedOf = (x) => (x.productItems || []).map((p) => p.booked).filter(Boolean).sort()[0] || "";
   const rowsOf = (list) => list.map((x) => ({ di: kxDelivInfo(x), x })).sort((a, b) => b.di.days - a.di.days)
     .map(({ di, x }) => ({ name: x.name, sub: x.cs ? `CS ${x.cs}` : "", right: di.label, open: () => openDetail(x.id) }));
-  el.querySelectorAll(".h4-rows [data-h4go]").forEach((b) => b.addEventListener("click", () => {
-    if (b.dataset.h4go === "onb") return kh4OpenList("オンボーディング中", `${onb}社・長い順`, "/kinxs?p=pub&tab=onb", "掲載先一覧で開く ›", rowsOf(onbL));
-    const k = b.dataset.h4rk || "", l = (by.find((r) => r[0] === k) || [])[1] || "";
-    const list = all.filter((x) => (x.pubRank || "") === k);
-    kh4OpenList(`未掲載・${l}`, `${list.length}社・納品から長い順`, "/kinxs?p=pub&tab=nopl", "掲載先一覧で開く ›", rowsOf(list));
-  }));
-  el.querySelectorAll(".h2-h [data-h4go]").forEach((b) => b.addEventListener("click", () => { location.href = `/kinxs?p=pub&tab=${b.dataset.h4go}`; }));
+  for (const [id, title, tab, test, note] of [["kh4Pub", "未掲載", "nopl", kxIsNopl, ""], ["kh4Onb", "オンボーディング中", "onb", kxIsOnb, "納品前も含む"]]) {
+    const el = $(id); if (!el) continue;
+    const all = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && test(x) && (!scopeMe || !me || kxSurname(x.cs) === me));
+    const of = (k) => all.filter((x) => (x.pubRank || "") === k);
+    el.innerHTML = `<div class="h2-h"${note ? ` title="掲載先一覧の「${title}」と同じ数え方です（${note}）"` : ""}><h2>${title}</h2><span class="h2-big">${all.length}<small>社</small></span>${note ? `<span class="kx-note h5-inc">${note}</span>` : ""}<a class="h2-link" href="/kinxs?p=pub&tab=${tab}" title="掲載先一覧の「${title}」を開く">一覧へ ›</a></div>
+      <div class="h4-rows">${PL_RANKS.map(([k, l]) => `<button type="button" class="h4-tab" data-h4rk="${k}"><span class="h4-rk r${k || "0"}">${k || "－"}</span><span class="t">${l}</span><b>${of(k).length}</b><small>社</small></button>`).join("")}</div>`;
+    el.querySelectorAll("[data-h4rk]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.h4rk, list = of(k);
+      kh4OpenList(`${title}・${(PL_RANKS.find((r) => r[0] === k) || [])[1] || ""}`, `${list.length}社・長い順`, `/kinxs?p=pub&tab=${tab}`, "掲載先一覧で開く ›", rowsOf(list)); }));
+  }
 }
 //   ホームの未掲載・PS の行を押したときの一覧（モーダル）。rows は { name, sub, right, open }。行を押すとモーダルを閉じて open を呼ぶ
 function kh4OpenList(title, note, href, goText, rows) {
@@ -1908,8 +1903,8 @@ async function kh4Ps() {
     const openL = items.filter((x) => x.state === "open" && inM(x.created || x.quote)), open = openL.length;
     //   見積送付の下に、内訳のようにサーカス送付の数（今月 Sarcus の「お見積り提示のお知らせ」が届いた PS の会社。1社1回）（2026-12-07 田中さん）
     const sarL = [...new Map(items.filter((x) => inM(x.circusSent)).map((x) => [x.account || x.name, x])).values()];
-    el.innerHTML = `<div class="h2-h"><h2>PS</h2><span class="kx-note">${Number(ym.slice(5))}月</span><a class="h2-link" href="/kinxs?p=ps">PS管理へ ›</a></div>
-      <div class="h4-rows">${[["見積送付", q, "社"], ["サーカス送付", sarL.length, "社", true], ["受注", won.length, "社"], ["受注金額", amt ? `${Math.round(amt / 10000).toLocaleString()}` : "0", "万円"], ["進行中の商談", open, "件"]].map(([l, n, u, sub], i) => `<button type="button" class="h4-tab${sub ? " h4-psub" : ""}" data-h4ps="${i}"><span class="t">${l}</span>${sub ? "" : kh4Emb("band", "mini")}<b>${n}</b><small>${u}</small></button>`).join("")}</div>`;
+    el.innerHTML = `<div class="h5-psh"><b>PS</b><span>${Number(ym.slice(5))}月</span><a href="/kinxs?p=ps">PS管理へ ›</a></div>
+      ${[["見積送付", q, "社"], ["サーカス送付", sarL.length, "社"], ["受注", won.length, "社"], ["受注金額", amt ? `${Math.round(amt / 10000).toLocaleString()}` : "0", "万円"], ["進行中の商談", open, "件"]].map(([l, n, u], i) => `<button type="button" class="h5-psi" data-h4ps="${i}"><span>${l}</span><b>${n}<small>${u}</small></b></button>`).join("")}`;
     //   ホームでは、押すと会社の一覧をモーダルで出す（2026-12-03 田中さん）。行を押すと SF の商談を開く
     const md0 = (d) => d ? `${Number(String(d).slice(5, 7))}/${Number(String(d).slice(8, 10)) || ""}`.replace(/\/$/, "月") : "";
     const yen0 = (a) => a ? `${Math.round(a / 10000).toLocaleString()}万円` : "";
@@ -1923,9 +1918,12 @@ async function kh4Ps() {
     el.querySelectorAll("[data-h4ps]").forEach((b) => b.addEventListener("click", () => { const [t, list, r] = sets[Number(b.dataset.h4ps)]; kh4OpenList(`PS・${t}`, `${Number(ym.slice(5))}月・${list.length}件`, "/kinxs?p=ps", "PS管理で開く ›", rowsOf(list, r)); }));
   };
   const c = window.__kh4Ps; if (c && Date.now() - c.at < 5 * 60000) return paint(c.items);
-  el.innerHTML = '<div class="h2-h"><h2>PS</h2></div><div class="kx-note">読み込み中…</div>';
-  try { const d = await api("/api/kinxs/ps"); window.__kh4Ps = { at: Date.now(), items: d.items || [] }; if ($("kh4Ps")) paint(window.__kh4Ps.items); }
-  catch (e) { el.innerHTML = `<div class="h2-h"><h2>PS</h2><a class="h2-link" href="/kinxs?p=ps">PS管理へ ›</a></div><div class="kx-note">読めませんでした：${esc(e.message)}</div>`; }
+  const head = '<div class="h5-psh"><b>PS</b><a href="/kinxs?p=ps">PS管理へ ›</a></div>';
+  el.innerHTML = `${head}<span class="kx-note">読み込み中…</span>`;
+  //   上の段は描き直しが多いので、読み込みは1回にまとめる
+  try { const d = await (window.__kh4PsP = window.__kh4PsP || api("/api/kinxs/ps")); window.__kh4Ps = { at: Date.now(), items: d.items || [] }; const now = $("kh4Ps"); if (now === el) paint(window.__kh4Ps.items); else if (now) kh4Ps(); }
+  catch (e) { el.innerHTML = `${head}<span class="kx-note">読めませんでした：${esc(e.message)}</span>`; }
+  finally { window.__kh4PsP = null; }
 }
 //   タスク・次回アクションを移す先は DOC の CS 担当だけ（2026-12-03 田中さん）。いまの担当が CS でなくても、選ばれた形で残すため一緒に出す
 function kxCsPeople(pp, cur) { const cs = (pp || []).filter((p0) => p0.cs || (cur && p0.email === cur)); return cs.length ? cs : (pp || []); }
@@ -3517,7 +3515,7 @@ async function renderMine(boxArg, opts = {}) {
       })()}
         <button type="button" class="mi-kpi ${st.k === "tk" ? "on" : ""}${home ? " tk" : ""}" style="--c:#6B4FB8" data-mk="tk"><span class="l"><i></i>タスク</span>${home
           ? `<span class="v"><span data-tk-n>${kh2.tkN ?? "…"}</span><small>件</small></span><span class="s"><span>今日 <b data-tk-today>${kh2.tkToday ?? "…"}</b>件</span><span class="over">期限切れ <b data-tk-over2>${kh2.tkOver ?? "…"}</b>件</span></span>`
-          : '<span class="v" data-mtk-n>…<small>件</small></span>'}</button></div>
+          : '<span class="v" data-mtk-n>…<small>件</small></span>'}</button>${home ? '<div class="h5-ps" id="kh4Ps"></div>' : ""}</div>
       ${'<div class="mi-flow-h"><b>対応ステータス</b><span>箱の数字＝「まだ終わっていないこと」がある会社数（＝今やるべき対応の量）</span></div>'}
       <div class="mi-flow">${KX_STAGES_SHOW.map((g) => KS.find((x) => x[0] === g.k)).filter(Boolean).map(([k, l, c, f]) => {
         // 箱（2026-11-27 久野さん）：小さな見出し・名前・数・入る条件・次のアクション。要確認は「うち〇社」を赤で、掲載・利用中はゴールなので緑の背景
@@ -3530,6 +3528,7 @@ async function renderMine(boxArg, opts = {}) {
         return `<button type="button" class="mi-kpi mi-box ${st.k === k ? "on" : ""}${hot ? " hot" : ""}${g.goal ? " goal" : ""}" style="--c:${c}" data-mk="${k}" title="入る条件：${esc(g.cond || "")}"><span class="mi-tag">${esc(g.tag || "")}</span><span class="l"><span class="mi-nm">${esc(l)}</span></span><span class="v">${n0}<small>社</small></span><span class="mi-cond"><b>入る条件：</b>${esc(g.cond || "")}</span>${k === "s7" && alertN ? `<span class="mi-alert">${warn}うち納品メールから2か月超過・接点なし ${alertN}社</span>` : ""}${k === "s3" && fyN ? `<span class="mi-alert fy">うち来期予定 ${fyN}社</span>` : ""}<span class="mi-next">▶ ${esc(g.next || "")}</span></button>`; }).join('<span class="mi-arr" aria-hidden="true"><i><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg></i></span>')}</div>
       ${home ? "" : st.k === "tk" ? `<div class="mi-h">タスク（ホームと同じもの・期日の近い順）</div><div data-mtk><div class="kx-note">読み込み中…</div></div>`
         : `<div class="mi-h">${esc(cur ? cur[1] : "")}<span class="kx-note">${list.length}社</span></div><div class="mi-list">${list.length ? list.map((x) => `<div class="mi-co" role="button" tabindex="0" data-mopen="${esc(x.id)}">${kxLogoMini(x)}<span class="t"><b>${esc(x.name)}</b><small>${esc(cur[4](x) || "")}</small></span>${kxStageSel(x)}</div>`).join("") : '<div class="kx-empty" style="grid-column:1/-1">ありません</div>'}</div>`}`;
+    if (home) kh4Ps();
     const wsel = box.querySelector("[data-mwho]"); if (wsel) wsel.addEventListener("change", (e) => { st.who = e.target.value; draw(); });
     // ホームでは、段や納品待ちを押すと、その会社の一覧をモーダルで出す（2026-11-25 田中さん「それぞれクリックしたらモーダルで企業一覧が出てくるように」）
     box.querySelectorAll("[data-mk]").forEach((b) => b.addEventListener("click", (e) => {

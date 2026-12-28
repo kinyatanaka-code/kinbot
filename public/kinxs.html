@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261228e" />
+    <link rel="stylesheet" href="style.css?v=20261228f" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1743,20 +1743,29 @@
 #kh2.h4on{display:flex;flex-direction:column;gap:12px;min-height:0}
 #kh2.h4on .h4{flex:1 0 auto;display:flex;flex-direction:column;gap:12px}
 /* 上＝担当企業の流れ（担当企業の画面と同じ形）、下＝5つの枠を横1列・同じ高さ（2026-12-28 田中さん「この画像をそのままホームに」） */
-#kh2.h4on .h5-mine{display:block}#kh2.h4on .h5-mine .mi-kpis{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}#kh2.h4on .h5-mine .mi-flow{margin:0}#kh2.h4on .h5-mine .mi-arr{width:26px}#kh2.h4on .h5-mine .mi-arr i{width:20px;height:20px}#kh2.h4on .h5-mine .mi-box{padding:8px 9px 8px 10px}
+#kh2.h4on .h5-mine{display:block}#kh2.h4on .h5-mine .mi-kpis{grid-template-columns:repeat(3,minmax(126px,1fr)) minmax(214px,1.7fr) minmax(0,5fr)}#kh2.h4on .h5-mine .mi-kpis .mi-kpi .l,#kh2.h4on .h5-mine .mi-kpis .mi-kpi .v{white-space:nowrap}#kh2.h4on .h5-mine .mi-flow{margin:0}#kh2.h4on .h5-mine .mi-arr{width:26px}#kh2.h4on .h5-mine .mi-arr i{width:20px;height:20px}#kh2.h4on .h5-mine .mi-box{padding:8px 9px 8px 10px}
 /* 「タスク」の数字の中に、今日と期限切れも出す（今日のタスクの枠を移した・2026-12-28） */
-#kh2.h4on .h5-mine .mi-kpi.tk{grid-column:span 2;display:grid;grid-template-columns:auto 1fr;column-gap:18px;align-items:center}#kh2.h4on .h5-mine .mi-kpi.tk .l,#kh2.h4on .h5-mine .mi-kpi.tk .v{grid-column:1}
+#kh2.h4on .h5-mine .mi-kpi.tk{display:grid;grid-template-columns:auto 1fr;column-gap:18px;align-items:center}#kh2.h4on .h5-mine .mi-kpi.tk .l,#kh2.h4on .h5-mine .mi-kpi.tk .v{grid-column:1}
 #kh2.h4on .h5-mine .mi-kpi.tk .s{grid-column:2;grid-row:1 / 3;display:flex;flex-direction:column;gap:3px;font-size:12px;color:#4F6158;white-space:nowrap;border-left:1px solid #E1EBE6;padding-left:16px}#kh2.h4on .h5-mine .mi-kpi.tk .s b{font-size:16px;color:#14302A;margin:0 1px}#kh2.h4on .h5-mine .mi-kpi.tk .s .over b{color:#B4441F}
-#kh2.h4on.tight2 .h5-mine .mi-kpi.tk{grid-column:auto;display:flex}#kh2.h4on.tight2 .h5-mine .mi-kpi.tk .s{flex-direction:row;gap:12px;padding-left:12px}#kh2.h4on.tight2 .h5-mine .mi-kpi.tk .s b{font-size:14px}
+#kh2.h4on.tight2 .h5-mine .mi-kpi.tk{column-gap:10px}#kh2.h4on.tight2 .h5-mine .mi-kpi.tk .s{gap:0;padding-left:10px;font-size:10.5px}#kh2.h4on.tight2 .h5-mine .mi-kpi.tk .s b{font-size:13px}
 #kh2.h4on .h5-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:stretch;flex:1 1 auto;max-height:330px}   /* 余った高さは下の枠で使う（上限つき） */
 #kh2.h4on .h5-row > *{grid-area:auto !important;min-width:0;margin:0 !important;height:auto !important;max-height:none !important;align-self:stretch !important;box-sizing:border-box}
 #kh2.h4on .h5-row > .h2-box{padding:12px 14px;overflow:visible;display:flex !important;flex-direction:column}
 #kh2.h4on .h5-row .h2-h{flex-wrap:wrap;gap:4px 8px;margin-bottom:8px}#kh2.h4on .h5-row .h2-h .h2-big{font-size:24px}
 
 #kh2.h4on .h5-row .h2-rm{display:grid !important;width:100%}#kh2.h4on .h5-row .h2-miss .h2-bars{max-height:none;flex:1 1 auto;align-content:space-evenly}
-#kh2.h4on .h5-row .h4-rows{flex:1;gap:5px}#kh2.h4on .h5-row .h4-tab{flex:1 1 0;max-height:46px;min-height:0;box-sizing:border-box}#kh2.h4on .h5-row .h4-tab{gap:6px}#kh2.h4on .h5-row .h4-tab .t{font-size:12px;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}#kh2.h4on .h5-row .h4-tab{padding:6px 10px}#kh2.h4on .h5-row .h2-rm{flex:1;align-content:space-evenly}#kh2.h4on .h5-row .h4-tab b{font-size:17px}
+#kh2.h4on .h5-row .h4-rows{flex:1;gap:5px}#kh2.h4on .h5-row .h4-tab{flex:1 1 0;max-height:60px;min-height:0;box-sizing:border-box}#kh2.h4on .h5-row .h4-tab{gap:6px}#kh2.h4on .h5-row .h4-tab .t{font-size:12px;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}#kh2.h4on .h5-row .h4-tab{padding:6px 10px}#kh2.h4on .h5-row .h2-rm{flex:1;align-content:space-evenly}#kh2.h4on .h5-row .h4-tab b{font-size:17px}
+#kh4Onb .h5-inc{display:none}@media (min-width:1700px){#kh4Onb .h5-inc{display:inline}}   /* 狭い画面では見出しが2段になるので、マウスを乗せたときだけ */
+/* PS の数字：タスクの右の空いたところに、横1列で（2026-12-28 田中さん） */
+#kh2 .h5-ps{display:flex;align-items:stretch;min-width:0;background:#fff;border:1.5px solid #dcebe4;border-radius:14px;overflow:hidden}
+#kh2 .h5-ps > .kx-note{align-self:center;padding:0 14px}
+#kh2 .h5-psh{flex:none;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:6px 14px;background:#F4F9F6;font-size:11px;color:#4F6158;white-space:nowrap}#kh2 .h5-psh b{font-size:15px;color:#14302A}#kh2 .h5-psh a{color:#0d5b47;font-weight:700;text-decoration:none}#kh2 .h5-psh a:hover{text-decoration:underline}
+#kh2 .h5-psi{flex:1 1 0;min-width:0;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:2px;padding:6px 10px;border:0;border-left:1px solid #E6EFEA;background:none;font:inherit;color:#4F6158;cursor:pointer;text-align:left}#kh2 .h5-psi:hover{background:#F6FBF9}
+#kh2 .h5-psi span{font-size:11.5px;font-weight:700;white-space:nowrap;letter-spacing:-.02em}#kh2 .h5-psi b{font-size:22px;line-height:1.15;color:#0d5b47;white-space:nowrap}#kh2 .h5-psi small{font-size:11px;margin-left:2px;color:#4F6158}
+#kh2.tight2 .h5-psh{padding:3px 10px;gap:0;font-size:10px}#kh2.tight2 .h5-psh b{display:none}#kh2.tight2 .h5-psi{padding:3px 8px;gap:0}#kh2.tight2 .h5-psi span{font-size:10.5px}#kh2.tight2 .h5-psi b{font-size:16px}
+@media (max-width:1100px){#kh2.h4on .h5-mine .mi-kpis{grid-template-columns:repeat(3,minmax(0,1fr)) minmax(190px,1.7fr)}#kh2 .h5-ps{grid-column:1/-1}}
 @media (max-width:1100px){#kh2.h4on .h5-row{grid-template-columns:repeat(2,minmax(0,1fr));max-height:none}}
-@media (max-width:760px){#kh2.h4on .h5-row{grid-template-columns:1fr}#kh2.h4on .h5-mine .mi-kpis{grid-template-columns:1fr 1fr}#kh2.h4on .h5-mine .mi-cond,#kh2.h4on .h5-mine .mi-next,#kh2.h4on .h5-mine .mi-arr{display:none}#kh2.h4on .h5-mine .mi-flow{grid-template-columns:1fr 1fr;gap:8px}#kh2 .h2-kpi{grid-template-columns:minmax(0,1fr) minmax(0,1fr) !important}#kh2 .h2-kpi > *{min-width:0}}
+@media (max-width:760px){#kh2.h4on .h5-row{grid-template-columns:1fr}#kh2.h4on .h5-mine .mi-kpis{grid-template-columns:1fr 1fr}#kh2 .h5-ps{flex-wrap:wrap}#kh2 .h5-psh{flex:1 0 100%;flex-direction:row;justify-content:flex-start;align-items:baseline;gap:8px;box-sizing:border-box}#kh2 .h5-psh a{margin-left:auto}#kh2 .h5-psi{flex:1 1 30%}#kh2.h4on .h5-mine .mi-cond,#kh2.h4on .h5-mine .mi-next,#kh2.h4on .h5-mine .mi-arr{display:none}#kh2.h4on .h5-mine .mi-flow{grid-template-columns:1fr 1fr;gap:8px}#kh2 .h2-kpi{grid-template-columns:minmax(0,1fr) minmax(0,1fr) !important}#kh2 .h2-kpi > *{min-width:0}}
 /* 要アクション・タスク・未掲載・PS（2026-12-03 田中さん「石板にする前に戻して」：石版はやめて、kinXs のいつもの白いカードと緑に） */
 .h4-stone{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:16px 18px 14px;font:inherit;text-align:left;width:100%;background:#fff;border:1px solid #e3ece7;border-radius:16px;cursor:pointer;color:#33443d;transition:border-color .15s,box-shadow .15s}
 .h4-stone:hover{border-color:#5DCAA5;box-shadow:0 0 0 3px #E1F5EE}
@@ -1785,7 +1794,7 @@
    入りきらないときだけ、段階的に詰める：tight＝カード・行の余白と数字を小さく／tight2＝さらに詰め、下の「これからの更新・情報不足」は枠の中で動かす */
 #kh2.h4on.tight .h4-stone{padding:10px 14px 9px}#kh2.h4on.tight .h4-stone .v b{font-size:30px}
 #kh2.h4on.tight .h4{gap:10px}#kh2.h4on.tight .h5-mine .mi-box{padding:6px 10px}#kh2.h4on.tight .h5-mine .mi-cond,#kh2.h4on.tight .h5-mine .mi-alert,#kh2.h4on.tight .h5-mine .mi-next{font-size:10px;line-height:1.35}#kh2.h4on.tight .h5-row .h4-rows{gap:3px}#kh2.h4on.tight .h5-row .h4-tab{padding:3px 10px}
-#kh2.h4on.tight2 .h4{gap:8px}#kh2.h4on.tight2 .h5-mine .mi-kpis{grid-template-columns:repeat(4,max-content)}#kh2.h4on.tight2 .h5-mine .mi-kpis .mi-kpi{flex-direction:row;align-items:center;gap:10px;padding:4px 14px;white-space:nowrap}#kh2.h4on.tight2 .h5-mine .mi-kpis .v{font-size:19px}#kh2.h4on.tight2 .h5-mine .mi-flow-h{margin:0 0 5px}#kh2.h4on.tight2 .h5-row .h4-tab{padding:1px 10px}#kh2.h4on.tight3 .h5-mine .mi-cond{display:none}#kh2.h4on.tight3 .h5-row{gap:8px}#kh2.h4on.tight3 .h5-row > .h2-box{padding:5px 10px}#kh2.h4on.tight3 .h5-row .h2-h{flex-wrap:nowrap;white-space:nowrap}#kh2.h4on.tight3 .h5-row .h2-h h2{font-size:13px}#kh2.h4on.tight3 .h5-row .h2-h .h2-big{font-size:18px}#kh2.h4on.tight3 .h5-row .h2-link{font-size:11px}#kh2.h4on.tight3 .h5-row .h4-tab .t{font-size:12px}#kh2.h4on.tight3 .h5-row .h2-bars{grid-auto-rows:minmax(16px,1fr);gap:2px}#kh2.h4on.tight2 .h5-row > .h2-box{padding:7px 12px}#kh2.h4on.tight2 .h5-row .h2-h{margin-bottom:3px}   /* とても低い画面では「入る条件」だけ隠す（カーソルを合わせると出る） */
+#kh2.h4on.tight2 .h4{gap:8px}#kh2.h4on.tight2 .h5-mine .mi-kpis{grid-template-columns:repeat(3,minmax(104px,1fr)) minmax(170px,1.6fr) minmax(0,5fr)}#kh2.h4on.tight2 .h5-mine .mi-kpis .mi-kpi{gap:0;padding:3px 10px;row-gap:0}#kh2.h4on.tight2 .h5-mine .mi-kpis .mi-kpi .l{font-size:10.5px}#kh2.h4on.tight2 .h5-mine .mi-kpis .v{font-size:17px}#kh2.h4on.tight2 .h5-mine .mi-flow-h{margin:0 0 5px}#kh2.h4on.tight2 .h5-row .h4-tab{padding:1px 10px}#kh2.h4on.tight3 .h5-mine .mi-cond{display:none}#kh2.h4on.tight3 .h5-row{gap:8px}#kh2.h4on.tight3 .h5-row > .h2-box{padding:5px 10px}#kh2.h4on.tight3 .h5-row .h2-h{flex-wrap:nowrap;white-space:nowrap}#kh2.h4on.tight3 .h5-row .h2-h h2{font-size:13px}#kh2.h4on.tight3 .h5-row .h2-h .h2-big{font-size:18px}#kh2.h4on.tight3 .h5-row .h2-link{font-size:11px}#kh2.h4on.tight3 .h5-row .h4-tab .t{font-size:12px}#kh2.h4on.tight3 .h5-row .h2-bars{grid-auto-rows:minmax(16px,1fr);gap:2px}#kh2.h4on.tight2 .h5-row > .h2-box{padding:7px 12px}#kh2.h4on.tight2 .h5-row .h2-h{margin-bottom:3px}   /* とても低い画面では「入る条件」だけ隠す（カーソルを合わせると出る） */
 #kh2.h4on.tight .h2-box{padding:10px 14px}#kh2.h4on.tight .h2-h{margin-bottom:5px}
 #kh2.h4on.tight .h4-rows{gap:4px}#kh2.h4on.tight .h4-tab{padding:5px 10px}#kh2.h4on.tight .h4-tab b{font-size:17px}
 #kh2.h4on.tight2 .h4-stone{padding:7px 12px 6px}#kh2.h4on.tight2 .h4-stone .v b{font-size:24px}
@@ -2164,9 +2173,9 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261228e" defer></script>
-    <script src="kx-stage.js?v=20261228e"></script>
-    <script src="kinxs.js?v=20261228e"></script>
+    <script src="kbchat.js?v=20261228f" defer></script>
+    <script src="kx-stage.js?v=20261228f"></script>
+    <script src="kinxs.js?v=20261228f"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
