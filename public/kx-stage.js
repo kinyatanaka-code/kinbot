@@ -12,7 +12,7 @@ const KX_NOPL_DAYS = 60;
 const kxPubDone = (x) => { if (!(x && x.delivered && !kxPubFut(x))) return false; const d = kxDelivDate(x); if (!d) return true;
   const t = Date.parse(d + "T00:00:00+09:00"); return !Number.isFinite(t) || (Date.now() - t) / 86400000 >= KX_NOPL_DAYS; };
 // ===== 会社のステージ（2026-11-25 田中さん「ステージをそろえたい」）=====
-//   受注 → キックオフ設定 → キックオフ実施 → 検収書回収 → 納品メール回収 → オンボーディング中 → 要確認 → 掲載・利用中
+//   受注 → キックオフ設定 → キックオフ実施 → 検収書回収 → 納品メール回収 → オンボーディング中 → 未掲載 → 掲載・利用中
 //   担当企業の流れ（ホーム・担当企業の画面）と、企業モーダルの「いまどこ？」の道のりは、どちらもこれを使う。
 //   前の5つは「済んだら次へ」。納品メールのあとは、掲載・利用が確認できたら「掲載・利用中」、できていなければ
 //   納品から2か月（60日）は「オンボーディング中」、2か月を過ぎたら「要確認」（2026-12-07 から掲載先一覧と同じ決め方）
@@ -26,11 +26,14 @@ const KX_STAGES = [
   { k: "s4", done: "利用スケジュール確定済み", l: "検収書未回収", c: "#2F6FD6", tag: "納品手続き", cond: "利用スケジュール確定済み／検収書が未回収", next: "検収書の回収" },
   { k: "s5", done: "検収書回収済み", l: "納品メール未送付", c: "#6B4FB8", tag: "納品手続き", cond: "検収書回収済み／納品メールが未送付", next: "納品メールの送付" },
   //   s6（前の「納品メール回収済」）は要確認にまとめた。手で s6 にしていた会社も要確認として扱う
-  { k: "s6", l: "要確認", c: "#B4441F", hide: true },
-  { k: "s7", done: "納品メール送付済み", l: "要確認", c: "#B4441F", tag: "要フォロー", cond: "納品メール送付済み／掲載先一覧に掲載先がなく、納品から60日以上（掲載先一覧の未掲載）", next: "掲載時期の確認連絡" },
+  { k: "s6", l: "未掲載", c: "#B4441F", hide: true },
   { k: "s8", done: "掲載予定日決定済み", l: "オンボーディング中", c: "#1E7A8C", tag: "掲載準備", cond: "納品メール送付済み／掲載先一覧に掲載先がなく、納品から60日たっていない（納品日がまだ先も）", next: "掲載準備の支援" },
+  //   並びは オンボーディング中 → 未掲載 → 掲載・利用中（2026-12-28 田中さん「要確認はいらない。オンボーディング中→未掲載→掲載・利用中に」）。
+  //   印（s7・s8）は保存に使っているので、番号は前のまま。並びはこの表の順で決まる
+  { k: "s7", done: "納品メール送付済み", l: "未掲載", c: "#B4441F", tag: "要フォロー", cond: "納品メール送付済み／掲載先一覧に掲載先がなく、納品から60日以上", next: "掲載時期の確認連絡" },
   { k: "s9", done: "掲載先登録済み", l: "掲載・利用中", c: "#1d9e75", tag: "ゴール", cond: "掲載先一覧に掲載先が1つ以上登録済み", next: "運用フォロー", goal: true },
 ];
+const KX_STAGE_NO = (k) => KX_STAGES.find((g) => g.k === `s${k}`) || {};   // 番号（kxStageInfo の i）から段へ。表の並びと番号がちがうので、KX_STAGES[i] では引かない
 const KX_STAGES_SHOW = KX_STAGES.filter((g) => !g.hide);   // 箱・選択肢に出す段（s6 は出さない）
 //   来期の予定か：納品（予定）日が次の期の始まり（3月1日）以降。掲載先一覧の「来期」のスタンプと同じ決め方
 function kxNextFy(x) {
@@ -99,11 +102,11 @@ function kxPh(x) {
   if (!x) return "";
   if (x.label === KX_PH_CHURN) return KX_PH_CHURN;
   if (!kxHasDoc(x) && kxHasSns(x)) return `SNS：${x.snsPhase || "計上"}`;
-  return (KX_STAGES[Math.max(1, kxStageOf(x))] || {}).l || "";
+  return KX_STAGE_NO(Math.max(1, kxStageOf(x))).l || "";
 }
 const kxPhColor = (name) => { const g = KX_STAGES_SHOW.find((s) => s.l === name); return g ? g.c : name === KX_PH_CHURN ? "#5B6B63" : "#7C5CC4"; };
 //   名前から、手で決めた段（stage_manual）の印へ。無い名前は ""
-//   「納品メール未回収」は 2026-12-28 に「納品メール未送付」へ呼び方を変えた。前に書き出したCSVでも読めるようにする
-const kxPhKey = (name0) => { const name = name0 === "納品メール未回収" ? "納品メール未送付" : name0; const g = KX_STAGES_SHOW.slice(1).find((s) => s.l === name); return g ? g.k : ""; };
+//   「納品メール未回収」は 2026-12-28 に「納品メール未送付」、「要確認」は「未掲載」へ呼び方を変えた。前に書き出したCSVでも読めるようにする
+const kxPhKey = (name0) => { const name = ({ "納品メール未回収": "納品メール未送付", "要確認": "未掲載" })[name0] || name0; const g = KX_STAGES_SHOW.slice(1).find((s) => s.l === name); return g ? g.k : ""; };
 //   その逆：印（s1〜s9）から名前へ
 const kxPhName = (key) => (KX_STAGES.find((s) => s.k === key) || {}).l || "";
