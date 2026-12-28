@@ -79,15 +79,15 @@ function kxStageInfo(x) {
   if (i < 0) i = kxPubDone(x) ? 7 : 8;
   //   要確認のうち、前の「要確認」の決まり（納品メールから2か月・予定日を過ぎた・URL なしで2か月接点なし）に当たる会社は alert（箱に「うち〇社」と赤で出す）
   const alert = i === 7 && oldI === 7;
-  //   来期（次の3月1日から）に納品・利用の予定の会社は、まだ掲載していなければ「利用スケジュール未確定」に入れる（2026-12-07 田中さん「利用スケジュール未確定に来期予定を入れて欲しい」）。
+  //   来期（次の3月1日から）に納品・利用の予定の会社は、まだ掲載していなければ「検収書未回収」に入れる（2026-12-28 田中さん「来期予定の3社は検収書未回収のステージ扱いで」。納品の時期は決まっているため。12-07 からは「利用スケジュール未確定」に入れていた）。
   //   箱には「うち来期予定 〇社」と出す
   const nextFy = kxNextFy(x) && !hasPlace && i >= 4 && i <= 8;
-  if (nextFy) { i = 3; for (let j = 3; j < done.length; j++) done[j] = false; }
+  if (nextFy) { i = 4; for (let j = 4; j < done.length; j++) done[j] = false; }
   if (i === 6) i = 7;   // 前の「納品メール回収済」は要確認にまとめる（2026-11-27 久野さん）
   // 手で決めた段階があれば、それを使う（下げることもできる）
   let mi = /^s[1-9]$/.test(String(x.stageManual || "")) ? Number(String(x.stageManual).slice(1)) : 0;
   if (mi === 6) mi = 7;
-  if (mi) return { i: mi, auto: i, manual: true, done: done.map((v, j) => j < mi), pub, mailDays, kenSkip, planPast, touch60, alert: mi === 7 && alert };
+  if (mi) return { i: mi, auto: i, manual: true, done: done.map((v, j) => j < mi), pub, mailDays, kenSkip, planPast, touch60, alert: mi === 7 && alert, nextFy: mi === 4 && !hasPlace && kxNextFy(x) };   // 手で検収書未回収にした会社も、来期の予定なら「うち来期予定」に数える
   return { i, done, pub, pubUrl, hasPlace, mailDays, kenSkip, planPast, touch60, alert, nextFy };
 }
 const kxStageOf = (x) => kxStageInfo(x).i;

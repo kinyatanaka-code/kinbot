@@ -3404,7 +3404,7 @@ function kxStageNote(x, gi) {
   if (gi === 0) return "受注日がまだ入っていません";
   if (gi === 1) return "キックオフ未設定（カレンダーのキックオフの予定も CS 連携もありません）";
   if (gi === 2) { const a = (x.actions || []).find((a0) => a0.kind === "キックオフ未実施"); return (a && a.detail) || "キックオフ（確認MTG）の予定はあるが、まだ実施していません"; }
-  if (gi === 3 && kxStageInfo(x).nextFy) return `来期の利用予定（納品予定 ${kxDelivDate(x).replace(/-/g, "/")}）`;
+  if (gi === 4 && kxStageInfo(x).nextFy) return `来期の利用予定（納品予定 ${kxDelivDate(x).replace(/-/g, "/")}）`;
   if (gi === 3) return "利用（納品）の予定月がまだ決まっていません";
   if (gi === 4 && x.initFee === false) return `初期費用なし（検収書は不要）${x.kenshuMonth || x.deliveryMonth ? `・利用予定 ${Number(String(x.kenshuMonth || x.deliveryMonth).slice(5))}月` : ""}`;
   if (gi === 4) return `検収書：${x.kenshuSt || x.kenshu || "未回収"}${x.ksMonth ? `・回収予定 ${Number(x.ksMonth.slice(5))}月` : ""}`;
@@ -3533,9 +3533,9 @@ async function renderMine(boxArg, opts = {}) {
         const g = KX_STAGES.find((x0) => x0.k === k) || {};
         const n0 = mine.filter(f).length; const hot = (k === "s1" || k === "s7") && n0 > 0;
         const alertN = k === "s7" ? mine.filter((x) => f(x) && kxStageInfo(x).alert).length : 0;
-        const fyN = k === "s3" ? mine.filter((x) => f(x) && kxStageInfo(x).nextFy).length : 0;   // 利用スケジュール未確定のうち来期予定（2026-12-07 田中さん）
+        const fyN = k === "s4" ? mine.filter((x) => f(x) && kxStageInfo(x).nextFy).length : 0;   // 検収書未回収のうち来期予定（2026-12-28 田中さん。前は利用スケジュール未確定に出していた）
         const warn = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></svg>';
-        return `<button type="button" class="mi-kpi mi-box ${st.k === k ? "on" : ""}${hot ? " hot" : ""}${g.goal ? " goal" : ""}" style="--c:${c}" data-mk="${k}" title="入る条件：${esc(g.cond || "")}"><span class="mi-tag">${esc(g.tag || "")}</span><span class="l"><span class="mi-nm">${esc(l)}</span></span><span class="v">${n0}<small>社</small></span><span class="mi-cond"><b>入る条件：</b>${esc(g.cond || "")}</span>${k === "s7" && alertN ? `<span class="mi-alert">${warn}うち納品メールから2か月超過・接点なし ${alertN}社</span>` : ""}${k === "s3" && fyN ? `<span class="mi-alert fy">うち来期予定 ${fyN}社</span>` : ""}<span class="mi-next">▶ ${esc(g.next || "")}</span></button>`; }).join('<span class="mi-arr" aria-hidden="true"><i><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg></i></span>')}</div>
+        return `<button type="button" class="mi-kpi mi-box ${st.k === k ? "on" : ""}${hot ? " hot" : ""}${g.goal ? " goal" : ""}" style="--c:${c}" data-mk="${k}" title="入る条件：${esc(g.cond || "")}"><span class="mi-tag">${esc(g.tag || "")}</span><span class="l"><span class="mi-nm">${esc(l)}</span></span><span class="v">${n0}<small>社</small></span><span class="mi-cond"><b>入る条件：</b>${esc(g.cond || "")}</span>${k === "s7" && alertN ? `<span class="mi-alert">${warn}うち納品メールから2か月超過・接点なし ${alertN}社</span>` : ""}${k === "s4" && fyN ? `<span class="mi-alert fy">うち来期予定 ${fyN}社</span>` : ""}<span class="mi-next">▶ ${esc(g.next || "")}</span></button>`; }).join('<span class="mi-arr" aria-hidden="true"><i><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg></i></span>')}</div>
       ${home ? "" : st.k === "tk" ? `<div class="mi-h">タスク（ホームと同じもの・期日の近い順）</div><div data-mtk><div class="kx-note">読み込み中…</div></div>`
         : `<div class="mi-h">${esc(cur ? cur[1] : "")}<span class="kx-note">${list.length}社</span></div><div class="mi-list">${list.length ? list.map((x) => `<div class="mi-co" role="button" tabindex="0" data-mopen="${esc(x.id)}">${kxLogoMini(x)}<span class="t"><b>${esc(x.name)}</b><small>${esc(cur[4](x) || "")}</small></span>${kxStageSel(x)}</div>`).join("") : '<div class="kx-empty" style="grid-column:1/-1">ありません</div>'}</div>`}`;
     if (home) kh4Ps();
