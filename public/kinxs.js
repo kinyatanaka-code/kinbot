@@ -1843,8 +1843,7 @@ function kh4Layout(box, o) {
     <div class="h5-row">
       <section class="h2-box h4-pub" id="kh4Onb"></section><section class="h2-box h4-pub" id="kh4Pub"></section>
     </div>
-    <div class="h4-modal" data-h4m="list" hidden><div class="h4-mbox"><div class="h4-mh"><b data-h4lt></b><span class="kx-note" data-h4ln></span><a class="h2-link h4-lgo" data-h4lgo></a>${X}</div><div class="h4-mlist" data-h4l></div></div></div>
-    <div class="h4-modal" data-h4m="task" hidden><div class="h4-mbox"><div class="h4-mh"><b>タスク</b><span style="flex:1"></span>${X}</div><div class="h4-tdbox"><div class="h4-tdh">今日のタスク</div><div class="h4-today" id="kh4Today"></div></div><div class="h2-tk h4-mlist" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div></div></div>`;
+    <div class="h4-modal" data-h4m="list" hidden><div class="h4-mbox"><div class="h4-mh"><b data-h4lt></b><span class="kx-note" data-h4ln></span><a class="h2-link h4-lgo" data-h4lgo></a>${X}</div><div class="h4-mlist" data-h4l></div></div></div>`;
   //   自分／全員は、画面の上のヘッダーの右端へ（2026-12-27 田中さん「ホームのヘッダーの右上につけて、空いたスペースは詰めて」）
   { const slot = $("kxHomeScope"); if (slot && scope) { slot.replaceChildren(scope); slot.hidden = false; } }
   if (mine) { mine.className = "h5-mine"; g.querySelector(".h5-flow").appendChild(mine); }   // h2-mine のままだと、前の縦の並びの見た目が当たるため
@@ -1933,6 +1932,29 @@ async function kh4Ps() {
   try { const d = await (window.__kh4PsP = window.__kh4PsP || api("/api/kinxs/ps")); window.__kh4Ps = { at: Date.now(), items: d.items || [] }; const now = $("kh4Ps"); if (now === el) paint(window.__kh4Ps.items); else if (now) kh4Ps(); }
   catch (e) { el.innerHTML = `${head}<span class="kx-note">読めませんでした：${esc(e.message)}</span>`; }
   finally { window.__kh4PsP = null; }
+}
+//   ホーム・担当企業の「タスク」の数字は、メニューの「タスク」（制作タスク）と同じもの（2026-12-28 田中さん「ここのタスク数はメニューのタスクと同じタスク数をだして」）。
+//   完了のほかを数え、今日・期限切れは「期日」で見る。人でしぼるとき（自分・CS担当）は、その人が対応者のもの
+let _ptP = null, _ptAt = 0;
+const kxProdOnce = () => { if (!_ptP || Date.now() - _ptAt > 60000) { _ptAt = Date.now(); _ptP = api("/api/kinxs/prod-tasks").then((d) => (d.items || []).filter((t) => t.status !== "完了")).catch((e) => { _ptP = null; throw e; }); } return _ptP; };
+function kxProdOf(list, who) {
+  if (!TB.people.length && (window.__kxPeople || []).length) TB.people = window.__kxPeople;   // 前にメールアドレスで入れた対応者を名字に直すため
+  const l = who ? list.filter((t) => tbName(t.assignee) === who) : list;
+  return l.slice().sort((a, b) => String(a.due || "9999").localeCompare(String(b.due || "9999")) || String(a.co_name || "").localeCompare(String(b.co_name || ""), "ja"));
+}
+const kxProdCount = (l) => { const td = tbToday(); return { n: l.length, today: l.filter((t) => t.due === td).length, over: l.filter((t) => t.due && t.due < td).length }; };
+const kxProdDue = (t) => { if (!t.due) return "期日なし"; const n = Math.round((Date.parse(t.due) - Date.parse(tbToday())) / 86400000); return `${Number(t.due.slice(5, 7))}/${Number(t.due.slice(8, 10))}${n < 0 ? `（${-n}日過ぎ）` : n === 0 ? "（今日）" : ""}`; };
+const kxProdUrl = (t) => `/${window.KX_COPY ? "kincs" : "kinxs"}?p=task${t ? `&tid=${encodeURIComponent(t.id)}` : ""}`;
+async function kh4Tasks(who) {
+  const set = (k, v) => { const el = document.querySelector(`#kh2Mine [data-pt-${k}]`); if (el) el.textContent = v; };
+  try { const c = kxProdCount(kxProdOf(await kxProdOnce(), who)); kh4Tasks.last = c; set("n", c.n); set("today", c.today); set("over", c.over); }
+  catch { for (const k of ["n", "today", "over"]) set(k, "—"); }
+}
+async function kh4TaskList(who) {
+  let l; try { l = kxProdOf(await kxProdOnce(), who); } catch (e) { alert(`タスクを読めませんでした：${e.message}`); return; }
+  const c = kxProdCount(l);
+  kh4OpenList(`タスク${who ? `（${who}）` : ""}`, `${c.n}件・今日 ${c.today}件・期限切れ ${c.over}件`, kxProdUrl(), "タスクのページで開く ›",
+    l.map((t) => ({ name: t.co_name || "（会社なし）", sub: [t.request || "（依頼内容なし）", t.status, tbName(t.assignee)].filter(Boolean).join("・"), right: kxProdDue(t), open: () => { location.href = kxProdUrl(t); } })));
 }
 //   タスク・次回アクションを移す先は DOC の CS 担当だけ（2026-12-03 田中さん）。いまの担当が CS でなくても、選ばれた形で残すため一緒に出す
 function kxCsPeople(pp, cur) { const cs = (pp || []).filter((p0) => p0.cs || (cur && p0.email === cur)); return cs.length ? cs : (pp || []); }
@@ -2251,9 +2273,9 @@ function renderHomeV2() {
     try { await api("/api/kinxs/act-owner", { method: "PUT", body: JSON.stringify({ id, kind, email: em && em !== cs ? em : "" }) }); }
     catch (e) { alert("割り振れませんでした：" + e.message); const m2 = { ...(window.__kxActOwner || {}) }; if (prev) m2[k] = prev; else delete m2[k]; window.__kxActOwner = m2; renderHomeV2(); }
   }));
+  setTimeout(() => gtAuto("", async () => {}), 0);   // Google ToDo で変えた分は、今までどおりホームを開いたときにも取りに行く
   // 割り振りの一覧を1回読む（読めたら描き直す）
   if (window.__kxActOwner === undefined) { window.__kxActOwner = {}; api("/api/kinxs/act-owner").then((r) => { window.__kxActOwner = r.map || {}; if (Object.keys(window.__kxActOwner).length) renderHomeV2(); }).catch(() => {}); }
-  setTimeout(() => kh2LoadTasks(kxScope === "all" ? "all" : "").catch((e) => { const b0 = $("kh2Tasks"); if (b0) b0.innerHTML = `<div class="h2-tk-h"><b>タスク</b><span class="kx-note">読めませんでした：${esc(e.message)}</span></div>`; }), 0);
 }
 
 // ---------- 更新管理：今月・来月・再来月の会社カード、期の区切り、解約企業、更新表の窓 ----------
@@ -3523,7 +3545,7 @@ async function renderMine(boxArg, opts = {}) {
         return `<div class="mi-kpis">${KS.filter((x) => TOP.includes(x[0])).map(tl).join("")}`;
       })()}
         <button type="button" class="mi-kpi ${st.k === "tk" ? "on" : ""}${home ? " tk" : ""}" style="--c:#6B4FB8" data-mk="tk"><span class="l"><i></i>タスク</span>${home
-          ? `<span class="v"><span data-tk-n>${kh2.tkN ?? "…"}</span><small>件</small></span><span class="s"><span>今日 <b data-tk-today>${kh2.tkToday ?? "…"}</b>件</span><span class="over">期限切れ <b data-tk-over2>${kh2.tkOver ?? "…"}</b>件</span></span>`
+          ? `<span class="v"><span data-pt-n>…</span><small>件</small></span><span class="s"><span>今日 <b data-pt-today>…</b>件</span><span class="over">期限切れ <b data-pt-over>…</b>件</span></span>`
           : '<span class="v" data-mtk-n>…<small>件</small></span>'}</button>${home ? '<div class="h5-ps" id="kh4Ps"></div>' : ""}</div>
       ${'<div class="mi-flow-h"><b>対応ステータス</b><span>箱の数字＝「まだ終わっていないこと」がある会社数（＝今やるべき対応の量）</span></div>'}
       <div class="mi-flow">${KX_STAGES_SHOW.map((g) => KS.find((x) => x[0] === g.k)).filter(Boolean).map(([k, l, c, f]) => {
@@ -3535,34 +3557,29 @@ async function renderMine(boxArg, opts = {}) {
         const fyN = k === "s4" ? mine.filter((x) => f(x) && kxStageInfo(x).nextFy).length : 0;   // 検収書未回収のうち来期予定（2026-12-28 田中さん。前は利用スケジュール未確定に出していた）
         const warn = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;margin-right:3px"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/></svg>';
         return `<button type="button" class="mi-kpi mi-box ${st.k === k ? "on" : ""}${hot ? " hot" : ""}${g.goal ? " goal" : ""}" style="--c:${c}" data-mk="${k}" title="入る条件：${esc(g.cond || "")}"><span class="mi-tag">${esc(g.tag || "")}</span><span class="l"><span class="mi-nm">${esc(l)}</span></span><span class="v">${n0}<small>社</small></span><span class="mi-cond"><b>入る条件：</b>${esc(g.cond || "")}</span>${k === "s7" && alertN ? `<span class="mi-alert">${warn}うち納品メールから2か月超過・接点なし ${alertN}社</span>` : ""}${k === "s4" && fyN ? `<span class="mi-alert fy">うち来期予定 ${fyN}社</span>` : ""}<span class="mi-next">▶ ${esc(g.next || "")}</span></button>`; }).join('<span class="mi-arr" aria-hidden="true"><i><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5.5l6.5 6.5L9 18.5"/></svg></i></span>')}</div>
-      ${home ? "" : st.k === "tk" ? `<div class="mi-h">タスク（ホームと同じもの・期日の近い順）</div><div data-mtk><div class="kx-note">読み込み中…</div></div>`
+      ${home ? "" : st.k === "tk" ? `<div class="mi-h">タスク（メニューの「タスク」と同じもの・期日の近い順）</div><div data-mtk><div class="kx-note">読み込み中…</div></div>`
         : `<div class="mi-h">${esc(cur ? cur[1] : "")}<span class="kx-note">${list.length}社</span></div><div class="mi-list">${list.length ? list.map((x) => `<div class="mi-co" role="button" tabindex="0" data-mopen="${esc(x.id)}">${kxLogoMini(x)}<span class="t"><b>${esc(x.name)}</b><small>${esc(cur[4](x) || "")}</small></span>${kxStageSel(x)}</div>`).join("") : '<div class="kx-empty" style="grid-column:1/-1">ありません</div>'}</div>`}`;
-    if (home) kh4Ps();
+    if (home) { kh4Ps(); kh4Tasks(st.who); }
     const wsel = box.querySelector("[data-mwho]"); if (wsel) wsel.addEventListener("change", (e) => { st.who = e.target.value; draw(); });
     // ホームでは、段や納品待ちを押すと、その会社の一覧をモーダルで出す（2026-11-25 田中さん「それぞれクリックしたらモーダルで企業一覧が出てくるように」）
     box.querySelectorAll("[data-mk]").forEach((b) => b.addEventListener("click", (e) => {
-      if (home) { e.stopPropagation(); if (b.dataset.mk === "tk") { const m0 = document.querySelector('#kh2 [data-h4m="task"]'); if (m0) m0.hidden = false; return; } const k0 = KS.find((x) => x[0] === b.dataset.mk); if (k0) kxCoListPopup(`${k0[1]}${st.who ? `（${st.who}）` : ""}`, mine.filter(k0[3]).sort(k0[5] || ((a, c) => String(c.booked || "").localeCompare(String(a.booked || ""))))); return; }
+      if (home) { e.stopPropagation(); if (b.dataset.mk === "tk") { kh4TaskList(st.who); return; } const k0 = KS.find((x) => x[0] === b.dataset.mk); if (k0) kxCoListPopup(`${k0[1]}${st.who ? `（${st.who}）` : ""}`, mine.filter(k0[3]).sort(k0[5] || ((a, c) => String(c.booked || "").localeCompare(String(a.booked || ""))))); return; }
       st.k = b.dataset.mk; draw(); }));
     kxStageSelWire(box);
     box.querySelectorAll("[data-mopen]").forEach((el) => { const go = (e) => { if (e && e.target && e.target.closest && e.target.closest("[data-stsel]")) return; openDetail(el.dataset.mopen); }; el.addEventListener("click", go); el.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); }); });
     if (!home) loadTasks();
   };
-  // タスク：ホームのタスクと同じ（その人のもの）。数は先に出し、タスクを選んだら並べる
+  // タスク：ホーム・メニューの「タスク」と同じ（その人が対応者のもの）。数は先に出し、タスクを選んだら並べる
   const loadTasks = async () => {
     const my = (loadTasks.seq = (loadTasks.seq || 0) + 1);
-    // 同じ人のタスクは覚えておく（数を押すたびに読み直すと遅いので）
-    const ck = st.who || "all"; st.tk = st.tk || {};
-    let t; try { t = st.tk[ck] || (st.tk[ck] = await api(`/api/kinxs/home/tasks?who=${encodeURIComponent(ck)}`)); } catch (e) { const el = box.querySelector("[data-mtk]"); if (el) el.innerHTML = `<div class="kx-note">読めませんでした：${esc(e.message)}</div>`; return; }
+    let l; try { l = kxProdOf(await kxProdOnce(), st.who); } catch (e) { const el = box.querySelector("[data-mtk]"); if (el) el.innerHTML = `<div class="kx-note">読めませんでした：${esc(e.message)}</div>`; return; }
     if (my !== loadTasks.seq) return;
-    const items = (t.items || []).filter((t0) => t0.kind === "次回アクション" || !/^kinXs$/.test(String(t0.src || "")));
-    // 数はホームの要アクションの「タスク」と同じ数え方（2026-11-24 田中さん「数が違う」）：kinXs の自動のお知らせ（期日が過ぎています・接触途絶など）は数えない。
-    //   前は全部の数（total）を出していて、お知らせの分だけ多くなっていた。並べきれなかった分（60件より多いとき）だけ足す
-    const n = box.querySelector("[data-mtk-n]"); if (n) n.innerHTML = `${items.length + Math.max(0, (Number(t.total) || 0) - (t.items || []).length)}<small>件</small>`;
+    const n = box.querySelector("[data-mtk-n]"); if (n) n.innerHTML = `${l.length}<small>件</small>`;
     const el = box.querySelector("[data-mtk]"); if (!el) return;
-    const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
-    el.innerHTML = items.length ? items.map((t0) => `<div class="mi-tk" ${t0.accountId ? `data-mopen="${esc(t0.accountId)}"` : ""} role="button" tabindex="0"><span class="d ${t0.due && t0.due < today ? "over" : ""}">${t0.due ? `${Number(t0.due.slice(5, 7))}/${Number(t0.due.slice(8, 10))}` : "期日なし"}</span><span class="t">${esc(t0.title || t0.kind || "")}<small>${esc(t0.account || "")}${t0.ownerName ? `・${esc(t0.ownerName)}` : ""}</small></span></div>`).join("") + '<div class="kx-note" style="margin-top:6px">済みにする・消すは、ホームのタスクか、会社の詳しい画面のタスクで</div>'
+    const today = tbToday();
+    el.innerHTML = l.length ? l.map((t) => `<div class="mi-tk" data-mtid="${esc(t.id)}" role="button" tabindex="0"><span class="d ${t.due && t.due < today ? "over" : ""}">${t.due ? `${Number(t.due.slice(5, 7))}/${Number(t.due.slice(8, 10))}` : "期日なし"}</span><span class="t">${esc(t.request || "（依頼内容なし）")}<small>${esc([t.co_name, t.status, tbName(t.assignee)].filter(Boolean).join("・"))}</small></span></div>`).join("")
       : '<div class="kx-empty">タスクはありません</div>';
-    el.querySelectorAll("[data-mopen]").forEach((r) => r.addEventListener("click", () => openDetail(r.dataset.mopen, null, "task")));
+    el.querySelectorAll("[data-mtid]").forEach((r) => r.addEventListener("click", () => { location.href = kxProdUrl({ id: r.dataset.mtid }); }));
   };
   draw();
 }
@@ -5054,7 +5071,10 @@ async function tbInit() {
   window.addEventListener("scroll", (e) => { if (e.target.closest && e.target.closest(".tb-pop")) return; document.querySelectorAll(".tb-pop").forEach((x) => x.remove()); }, true);   // 小窓の中を送ったときは閉じない
   try { window.__kxMe = window.__kxMe || await api("/api/me"); } catch {}
   try { TB.people = (window.__kxPeople && window.__kxPeople.length ? window.__kxPeople : (await api("/api/kinxs/people").catch(() => ({ items: [] }))).items || []); } catch { TB.people = []; }
-  tbLoad(); gtAuto("", tbLoad);
+  //   ホームのタスクの一覧から来たとき（?tid=）は、そのタスクの窓を開く。1回だけ
+  tbLoad().then(() => { const u = new URL(location.href), id = u.searchParams.get("tid"); if (!id) return; u.searchParams.delete("tid"); history.replaceState(null, "", u);
+    if (TB.items.some((t) => String(t.id) === id)) { tbPanelOpen(id, "det"); document.querySelector(`#tbBody [data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "center" }); } });
+  gtAuto("", tbLoad);
 }
 // 「タスク」のページは制作タスクだけ（2026-12-28 田中さん「やることは消してていいや」）。
 //   やること（次回アクション・手で足したもの・議事録から作ったもの）は、ホームの「タスク」の数字を押すと出る窓と、会社のカードで見る
