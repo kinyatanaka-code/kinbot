@@ -366,7 +366,6 @@ async function loadList() {
   catch (e) { $("lsTable").innerHTML = `<div class="kx-empty">読み込めませんでした：${esc(e.message)}</div>`; }
 }
 // 商品ラベルの小さな札（DOC＝緑、SNS＝紫）
-const KX_DOC_L = ["空間", "AI"], KX_SNS_L = ["SNS", "Instagram", "配信代行", "動画制作"];
 //   oVice を使っている会社は oVice のタグ（2026-12-03 田中さん）。受注月から1年を過ぎた会社はうすく（解約あつかい）
 function kxOvTag(x) { const o = x && x.ovice; if (!o) return ""; const ym = (v) => `${v.slice(0, 4)}/${Number(v.slice(5, 7))}`;
   return `<span class="kx-pl ovice${o.active ? "" : " off"}" title="oVice（受注 ${esc(o.booked)}・${o.active ? `更新月 ${ym(o.renew)}` : "1年を過ぎたので解約あつかい"}）">oVice</span>`; }
@@ -399,14 +398,11 @@ function kxTrackSeg(onChange) {
 //   更新確度は、更新の時期になった会社だけに出す（2026-12-07 田中さん「更新確度とかはもういらないかも。更新の時になったら表示されるだけで」）。
 //   更新の時期＝更新月まで決まりの日数（既定90日）以内・過ぎた、フェーズが更新検討時期・解約予定。更新管理の画面は今のまま
 const kxRenewNear = (x) => !!x && (["更新検討時期", "解約予定"].includes(x.label) || (x.left != null && x.left <= Number((lsData && lsData.rules && lsData.rules.renewDays) || 90)));
-const kxHasSns = (x) => (x.prodLabels || []).some((t) => KX_SNS_L.includes(t));
 // 納品前の会社か（2026-11-17 田中さん「納品前の企業はタグ付けてほしい」）。納品＝検収書を回収した（または前からの契約）。解約・キャンセルの会社は付けない
 //   納品一覧の M列（納品予定日）がまだ先の会社は、納品済みでも「オンボーディング中」に入れる（2026-12-03 田中さん「納品予定はオンボーディングにいれてほしい」）
 //   掲載先一覧の納品日（2026-12-04 田中さん「全企業を納品日に。まだ納品していないのは受注から。納品予定も変更できるように」）
 //   手で直した日 → 納品一覧の M列 → 納品済みなら kinXs の納品日。どれも無ければ、まだ納品していない（受注からの日数を出す）
-const kxDelivDate = (x) => String((x && (x.delivManual || x.delivSheet || (x.delivered ? x.deliveredOn : ""))) || "").slice(0, 10);
 const kxBookedOf = (x) => (x.productItems || []).map((p) => p.booked).filter(Boolean).sort()[0] || x.booked || "";
-const kxPubFut = (x) => { const d = kxDelivDate(x); return !!(d && d > new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)); };
 //   カードの目安の文字：「納品から○日」／まだ先なら「納品予定 ○/○」／納品日が無ければ「受注から○日」。日数は並べ替えにも使う（先の予定・不明は -1）
 function kxDelivInfo(x) {
   const now = Date.now(), daysOf = (d) => { const t = d ? Date.parse(String(d).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86400000)) : null; };
@@ -419,9 +415,6 @@ function kxDelivInfo(x) {
 }
 
 //   未掲載に出すのは、納品から60日以上たった会社だけ。それより短い会社はオンボーディング中に入れる（2026-12-04 田中さん）
-const KX_NOPL_DAYS = 60;
-const kxPubDone = (x) => { if (!(x && x.delivered && !kxPubFut(x))) return false; const d = kxDelivDate(x); if (!d) return true;
-  const t = Date.parse(d + "T00:00:00+09:00"); return !Number.isFinite(t) || (Date.now() - t) / 86400000 >= KX_NOPL_DAYS; };
 //   掲載先一覧の未掲載・オンボーディング中（ホームの未掲載の枠も同じ）。掲載先が無く、未掲載の印・掲載した印・SF の札が利用中・納品前のどれか。
 //   納品から60日以上が未掲載、それより短い（納品前も）がオンボーディング中。
 //   （2026-12-07 に担当企業の段で決める形にしたが、田中さん「未掲載の22社が正しい」で、この決め方に戻した）
@@ -432,7 +425,6 @@ const kxIsOnb = (x) => kxPlIn(x) && !kxPubDone(x);
 const kxPreDeliv = (x) => x && x.delivered === false && !x.archived && !["解約済み", "キャンセル"].includes(x.label);
 //   oVice などの DOC ではないツールだけの会社（nonDoc）は DOC にしない（2026-11-26 久野さん）
 //   札が1つもない会社（取材費だけなど）は DOC にしない（2026-11-26 田中さん：NB の管理表の 195社と合わせる）
-const kxHasDoc = (x) => (x.groupParent && !x.nonDoc) || (!x.nonDoc && (x.prodLabels || []).some((t) => KX_DOC_L.includes(t)));
 function renderList() {
   const d = lsData; if (!d) return;
   const sel = $("lsCs"), cur = sel.value;
@@ -468,15 +460,15 @@ function renderList() {
     kb.querySelectorAll("[data-kpi]").forEach((b) => b.addEventListener("click", () => { window.__lsKpi = window.__lsKpi === b.dataset.kpi ? "" : b.dataset.kpi; document.querySelectorAll("#kxTopKpis [data-tk]").forEach((x) => x.classList.toggle("on", x.dataset.tk === window.__lsKpi)); renderList(); }));
   }
   const pool0 = kp === "arc" ? d.items.filter((x) => x.archived) : kp === "won" ? wonM : kp === "last" ? lastM : kp === "del" ? delM : live;
-  const base = pool0.filter((x) => kxTrackOk(x)).filter((x) => kxMatch(q, x.name, x.formerNames || [], x.cs, x.fs, x.products, x.label, (x.prodLabels || []).join(" ")) && (!sel.value || (sel.value === "__none" ? !x.cs : kxSurname(x.cs) === sel.value)));
+  const base = pool0.filter((x) => kxTrackOk(x)).filter((x) => kxMatch(q, x.name, x.formerNames || [], x.cs, x.fs, x.products, kxPh(x), (x.prodLabels || []).join(" ")) && (!sel.value || (sel.value === "__none" ? !x.cs : kxSurname(x.cs) === sel.value)));
   // ラベルの絞り込み
-  const counts = {}; for (const x of base) counts[x.label] = (counts[x.label] || 0) + 1;
+  const counts = {}; for (const x of base) counts[kxPh(x)] = (counts[kxPh(x)] || 0) + 1;
   $("lsChips").hidden = true;
-  $("lsChips").innerHTML = [["", `すべて ${base.length}`], ...d.labels.filter((l) => counts[l]).map((l) => [l, `${l} ${counts[l]}`])]
+  $("lsChips").innerHTML = [["", `すべて ${base.length}`], ...kxPhList().filter((l) => counts[l]).map((l) => [l, `${l} ${counts[l]}`])]
     .map(([v, t]) => `<button type="button" class="kx-chip ${lsLabel === v ? "on" : ""}" data-lab="${esc(v)}">${esc(t)}</button>`).join("");
   $("lsChips").querySelectorAll("[data-lab]").forEach((b) => b.addEventListener("click", () => { lsLabel = b.dataset.lab; renderList(); }));
   // 受注日（計上日）が新しい順。日付が無い会社は最後
-  const items = base.filter((x) => !lsLabel || x.label === lsLabel).slice().sort((a, b) => String(b.booked || "").localeCompare(String(a.booked || "")) || a.name.localeCompare(b.name, "ja"));
+  const items = base.filter((x) => !lsLabel || kxPh(x) === lsLabel).slice().sort((a, b) => String(b.booked || "").localeCompare(String(a.booked || "")) || a.name.localeCompare(b.name, "ja"));
   window.__lsShown = items;   // CSVで書き出す用（いま表示している会社）
   // 要注意企業（上に固定）
   const al = base.filter((x) => x.alerts.length).sort((a, b) => b.score - a.score);
@@ -491,10 +483,9 @@ function renderList() {
   const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   // 会社名だけのカード（詳細は押すと開くモーダルで）
   // 会社名だけのカード（左の色はフェーズ、頭文字のマーク）
-  const PH = { "計上予定": "#7C8AA5", "キックオフMTG済": "#D9822B", "フォローMTG設定済": "#3F72C9", "オンボーディング中": "#7A55C7", "利用中": "#1D9E75", "更新検討時期": "#E07A1F", "解約予定": "#C43D3D", "解約済み": "#3A3F3D", "キャンセル": "#9AA5A0", "エラー": "#A51F16" };
   const mono = (n) => { const t = String(n || "").normalize("NFKC").replace(/株式会社|有限会社|合同会社|一般社団法人|公益社団法人|一般財団法人|社会福祉法人|医療法人社団|医療法人|学校法人|\(株\)|（株）|[\s　]/g, ""); return t.slice(0, 1) || "・"; };
   // ロゴ（会社のHPから）があれば白い四角に、読めなければ頭文字
-  const card = (x) => `<div class="kx-uc kx-uc-lux" style="--accent:${PH[x.label] || "#1D9E75"}" data-open="${esc(x.id)}" role="button" tabindex="0" title="${esc(`${x.name}（${x.label}）`)}">${x.logo
+  const card = (x) => `<div class="kx-uc kx-uc-lux" style="--accent:${kxPhColor(kxPh(x))}" data-open="${esc(x.id)}" role="button" tabindex="0" title="${esc(`${x.name}（${kxPh(x)}）`)}">${x.logo
       ? `<span class="mono logo" aria-hidden="true"><img src="${esc(x.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentNode.classList.remove('logo');this.parentNode.textContent='${esc(mono(x.name)).replace(/'/g, "")}'"></span>`
       : `<span class="mono" aria-hidden="true">${esc(mono(x.name))}</span>`}<div class="nm has-former"><span class="t">${esc(x.name)}</span>${(x.formerNames || []).length ? `<span class="kx-former" title="旧社名：${esc(x.formerNames.join("・"))}">旧：${esc(x.formerNames[x.formerNames.length - 1])}</span>` : ""}<span class="kx-uc-tags2">${kxCoTags(x)}</span></div></div>`;
   const lsTab = window.__lsTab || "all";
@@ -772,7 +763,7 @@ function kxStatusPane(d) {
       <div class="kx-c2h"><b>ステータス</b><button type="button" class="kx-ed" data-read-all style="margin-left:auto">議事録・メールから読み取る</button><button type="button" class="kx-ed" data-edit style="margin-left:6px">編集</button></div>
       <div class="kx-stgrid">
         <div class="cell"><span>CS担当</span><b>${st.cs ? esc(st.cs) : none}</b>${autoTag("cs")}</div>
-        <div class="cell"><span>フェーズ</span><b><span class="kx-lab l-${esc(st.phase || "")}">${esc(st.phase || "—")}</span></b>${st.locked ? '<span class="kx-src">手で決めた</span>' : '<span class="kx-src">自動</span>'}</div>
+        <div class="cell"><span>フェーズ</span><b>${kxPhTag(st.phase)}</b>${st.locked ? '<span class="kx-src">手で決めた</span>' : '<span class="kx-src">自動</span>'}</div>
         <div class="cell wide"><span>利用目的</span><b>${st.purpose ? esc(st.purpose) : none}</b>${autoTag("purpose")}</div>
         <div class="cell wide"><span>活用</span><b>${st.usage ? `<span class="kx-usage-v">${esc(st.usage)}</span>` : none}</b>${autoTag("usage")}</div>
       </div>
@@ -887,7 +878,7 @@ async function openDetail(id, reuse, first) {
       <div class="row"><label class="hp-b" style="cursor:pointer">画像ファイルを選ぶ<input type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" data-logo-file hidden /></label><span class="kx-note">1MBまで。画面のスクリーンショットの切り抜きでも大丈夫です</span></div>
       <div class="row"><button type="button" class="hp-b" data-logo="clear">ロゴなし（頭文字）にする</button><span class="kx-note" data-logo-st style="margin-left:auto"></span></div>
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="kx-lab l-${esc(x.label)}">${esc(x.label)}</span>${kxRenewNear(x) ? `<button type="button" class="kx-rank r-${x.rank} kx-rank-btn" data-rank-open title="押すと更新確度を変えられます" aria-expanded="false">${kxRk(x.rank)} <small>▾</small></button>` : ""}<span class="kx-note">更新月 ${x.renew ? esc(x.renew.replace("-", "/")) : "—"}${x.left != null ? `（${x.left < 0 ? `${-x.left}日過ぎ` : `あと${x.left}日`}）` : ""}${x.renewLocked ? "・手で決めた" : ""}</span>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${kxPhTag(kxPh(x))}${kxRenewNear(x) ? `<button type="button" class="kx-rank r-${x.rank} kx-rank-btn" data-rank-open title="押すと更新確度を変えられます" aria-expanded="false">${kxRk(x.rank)} <small>▾</small></button>` : ""}<span class="kx-note">更新月 ${x.renew ? esc(x.renew.replace("-", "/")) : "—"}${x.left != null ? `（${x.left < 0 ? `${-x.left}日過ぎ` : `あと${x.left}日`}）` : ""}${x.renewLocked ? "・手で決めた" : ""}</span>
       <button type="button" class="kx-ren" data-renew-open>更新月を変える</button>
       <span class="kx-renew-ed" data-renew-box hidden><input type="month" class="kx-in" data-renew-in value="${esc(x.renew || "")}" style="width:150px;height:30px" /><button type="button" class="hp-b" data-renew-save>保存</button>${x.renewLocked ? '<button type="button" class="hp-b" data-renew-auto title="手で決めた更新月をやめて、契約終了日の前月に戻す">自動に戻す</button>' : ""}<button type="button" class="hp-b" data-renew-cancel>やめる</button></span>${kxHeadExtra(d)}</div>
     <div class="kx-rank-pop" data-rank-pop hidden></div>
@@ -910,9 +901,10 @@ async function openDetail(id, reuse, first) {
       ${kxLabelSchedPane(d, "sched")}
       <details class="kx-more"><summary>請求・納品（フェーズの判定に使う項目）</summary>${kxOpsSection(x)}</details>
       ${kxRenewNear(x) ? `<div class="kx-sec"><div class="lb">更新確度</div><div class="kx-ranks">${RANKS.map(([k, l]) => `<button type="button" class="r-${k} ${x.rank === k ? "on" : ""}" data-rank="${k}" title="${esc(l)}" aria-label="${kxRk(k)} ${esc(l)}">${kxRk(k)}</button>`).join("")}</div></div>` : ""}
-      <div class="kx-sec"><div class="lb">フェーズ${x.locked ? "（手で決めています）" : "（自動）"}</div>
-        <select class="kx-in" data-label><option value="">自動に任せる（いま：${esc(x.autoLabel)}）</option>${(lsData && lsData.labels || ["計上予定", "フォローMTG設定済", "オンボーディング中", "利用中", "更新検討時期", "解約予定", "解約済み", "キャンセル", "エラー"]).map((l) => `<option ${x.locked && x.label === l ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
-        <div class="kx-note" style="margin-top:6px">手で決めると、自動では戻しません（自動に任せるに戻すと、また自動で付きます）</div></div>
+      ${(() => { const si0 = kxStageInfo(x), churn = x.label === KX_PH_CHURN, au = KX_STAGES[Math.max(1, si0.manual ? si0.auto : si0.i)] || {};
+        return `<div class="kx-sec"><div class="lb">フェーズ${si0.manual || (churn && x.locked) ? "（手で決めています）" : "（自動）"}</div>
+        <select class="kx-in" data-label><option value="">自動に任せる${churn ? (x.locked ? "" : `（いま：${KX_PH_CHURN}）`) : `（いま：${esc(au.l || "")}）`}</option>${KX_STAGES_SHOW.slice(1).map((g) => `<option value="${g.k}" ${!churn && si0.manual && Number(g.k.slice(1)) === si0.i ? "selected" : ""}>${esc(g.l)}</option>`).join("")}<option value="churn" ${churn && x.locked ? "selected" : ""}>${KX_PH_CHURN}</option></select>
+        <div class="kx-note" style="margin-top:6px">${churn && !x.locked ? "更新確度が F か、契約の終了日を過ぎているため、自動で解約済みです。戻すときは、更新確度か契約の終了日を直してください" : "ホームの8つの箱と同じフェーズです。手で決めると、自動では戻しません（「自動に任せる」にすると、また自動で決まります）"}</div></div>`; })()}
       <div class="kx-sec" style="display:grid;grid-template-columns:96px 1fr;gap:8px 10px;align-items:center">
         <span class="kx-note">検収書</span><div>${tog("kenshu_done", x.kenshuNa ? "na" : x.kenshuDone === true ? true : x.kenshuDone === false ? false : "", [["true", "回収済み"], ["false", "未回収"], ["na", "対象外"]])}${x.kenshuDone == null && !x.kenshuNa ? `<div class="kx-note" style="margin-top:3px">いま：${esc(x.kenshu)}${x.kenshu.includes("自動") ? "（もう使っている会社なので、完了あつかい）" : ""}</div>` : ""}</div>
         <span class="kx-note">納品メール</span><div>${tog("mail_done", x.mailDone === true ? true : x.mailDone === false ? false : "", [["true", "送付済み"], ["false", "未送付"]])}${x.mailDone == null ? `<div class="kx-note" style="margin-top:3px">いま：${esc(x.mail)}${x.mail.includes("自動") ? "（もう使っている会社なので、完了あつかい）" : ""}</div>` : ""}</div>
@@ -1013,7 +1005,7 @@ async function openDetail(id, reuse, first) {
   bg.querySelectorAll("[data-rank]").forEach((b) => b.addEventListener("click", async () => {
     try { await api(`/api/kinxs/accounts/${encodeURIComponent(id)}/rank`, { method: "PUT", body: JSON.stringify({ rank: b.dataset.rank }) }); refresh().catch(() => {}); await again(`更新確度を ${b.dataset.rank} にしました`); } catch (e) { alert(e.message); }
   }));
-  bg.querySelector("[data-label]").addEventListener("change", (e) => put({ main_label: e.target.value || "" }));
+  bg.querySelector("[data-label]").addEventListener("change", (e) => { const v = e.target.value; put(v === "churn" ? { main_label: KX_PH_CHURN } : { stage_manual: v, ...(x.locked ? { main_label: "" } : {}) }); });
   bg.querySelectorAll("[data-tog]").forEach((g) => g.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => put(g.dataset.tog === "kenshu_done" && b.dataset.v === "na" ? { kenshu_na: true } : { [g.dataset.tog]: b.dataset.v === "true" }))));
   bg.querySelector("[data-save-na]").addEventListener("click", () => put({ na_text: bg.querySelector("[data-na]").value, na_type: bg.querySelector("[data-natype]").value, na_at: bg.querySelector("[data-due]").value }));
   const rd = bg.querySelector("[data-read-na]");
@@ -1393,16 +1385,16 @@ function renderBoard() {
   const bdTrack = window.__bdTrack || "DOC";
   document.querySelectorAll("[data-bdtrack]").forEach((b) => b.classList.toggle("on", b.dataset.bdtrack === bdTrack));
   //   解約済みは、アーカイブしていても解約済みの列に出す（ホームの解約社数と数をそろえる）（2026-11-26 久野さん）
-  const items = d.items.filter((x) => (!x.archived || x.label === "解約済み") && (bdTrack === "SNS" ? kxHasSns(x) : kxHasDoc(x)) && kxMatch(q, x.name, x.formerNames || [], x.cs, x.fs, x.products, x.label) && (!sel.value || (sel.value === "__none" ? !x.cs : kxSurname(x.cs) === sel.value)));
+  const items = d.items.filter((x) => (!x.archived || x.label === "解約済み") && (bdTrack === "SNS" ? kxHasSns(x) : kxHasDoc(x)) && kxMatch(q, x.name, x.formerNames || [], x.cs, x.fs, x.products, kxPh(x)) && (!sel.value || (sel.value === "__none" ? !x.cs : kxSurname(x.cs) === sel.value)));
   // SNSは、SNSのフェーズの列（DOCとSNSの両方をやっている会社は、カードにもう一方のフェーズを出す）
   const SNS_C = ["#7C8AA5", "#9B6BD6", "#3F72C9", "#2E8FB0", "#1D9E75", "#C9A227", "#E07A1F", "#D25F5F", "#B54F8E", "#5A63C7", "#3A3F3D"];
-  if (bdTrack === "SNS") for (const x of items) x._ph = x.snsPhase || "計上"; else for (const x of items) x._ph = x.label;
+  if (bdTrack === "SNS") for (const x of items) x._ph = x.snsPhase || "計上"; else for (const x of items) x._ph = kxPh(x);
   if (kxBoardV2(items, bdTrack, d)) return;   // UI刷新（第1弾）：横スクロールをやめて縦の表に
   // 解約済み・キャンセルの列もいつも出す
   const cols = bdTrack === "SNS" ? (d.snsPhases || ["計上"]).map((l, i) => [l, "", SNS_C[i % SNS_C.length]]) : BD_COLS.filter(([l]) => l !== "エラー" || items.some((x) => x.label === "エラー"));
   const good = "background:#E1F5EE;color:#0A5440", bad = "background:#FBE4E4;color:#8C1F1F", mid = "background:#FFF1DC;color:#7A3F00";
   const card = (x) => `<div class="kx-card ${x.alerts.length ? "warn" : ""}" draggable="true" data-card="${esc(x.id)}" role="button" tabindex="0" title="押すと詳細／別の列にドラッグでラベルを変える">
-      <div class="t">${bdLogo(x)}<span>${esc(x.name)}${(x.formerNames || []).length ? `<span class="kx-former" title="旧社名：${esc(x.formerNames.join("・"))}">旧：${esc(x.formerNames[x.formerNames.length - 1])}</span>` : ""}</span>${x.alerts.length ? '<span class="kx-rule" style="flex:none;font-size:10.5px">要注意</span>' : ""}</div>${kxPlTags(x)}${bdTrack === "DOC" && kxHasSns(x) ? `<div class="kx-other-ph sns">SNS：${esc(x.snsPhase || "計上")}</div>` : ""}${bdTrack === "SNS" && (x.prodLabels || []).some((t) => KX_DOC_L.includes(t)) ? `<div class="kx-other-ph doc">DOC：${esc(x.label)}</div>` : ""}
+      <div class="t">${bdLogo(x)}<span>${esc(x.name)}${(x.formerNames || []).length ? `<span class="kx-former" title="旧社名：${esc(x.formerNames.join("・"))}">旧：${esc(x.formerNames[x.formerNames.length - 1])}</span>` : ""}</span>${x.alerts.length ? '<span class="kx-rule" style="flex:none;font-size:10.5px">要注意</span>' : ""}</div>${kxPlTags(x)}${bdTrack === "DOC" && kxHasSns(x) ? `<div class="kx-other-ph sns">SNS：${esc(x.snsPhase || "計上")}</div>` : ""}${bdTrack === "SNS" && (x.prodLabels || []).some((t) => KX_DOC_L.includes(t)) ? `<div class="kx-other-ph doc">DOC：${esc(kxPh(x))}</div>` : ""}
       ${(x._ph === "更新検討時期" && bdTrack !== "SNS") || x.locked ? `<div class="bd">${x._ph === "更新検討時期" && bdTrack !== "SNS" ? `<span class="kx-rank r-${x.rank}" style="width:22px;height:22px;font-size:11.5px" title="更新の確度">${kxRk(x.rank)}</span>` : ""}
         ${x.locked ? '<span class="lock" title="手で決めたラベル">🔒</span>' : ""}</div>` : ""}
       <div class="f"><span class="av">${esc((kxSurname(x.cs) || "？").slice(0, 1))}</span>${esc(kxSurname(x.cs) || "CS未定")}<span style="margin-left:auto;${x.naDue && x.naDue < new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10) ? "color:#8C1F1F;font-weight:700" : ""}">${x.naDue ? `NA ${esc(x.naDue.slice(5).replace("-", "/"))}` : x.renew ? `更新 ${esc(x.renew.replace("-", "/"))}` : ""}</span></div>
@@ -1553,7 +1545,7 @@ function renderHome() {
   box.querySelectorAll("[data-kh-del]").forEach((b) => b.addEventListener("click", () => { const t = findT(b); if (t && confirm(`「${t.title}」を消しますか？`)) setState(t, { deleted: true }); }));
   const mono = (n) => String(n || "？").replace(/^(株式会社|有限会社|合同会社|社会福祉法人|医療法人社団|医療法人|一般社団法人|一般財団法人|公益社団法人|公益財団法人|学校法人)\s*/, "").slice(0, 1);
   $("khMineN").textContent = `${d.mine.length}社`;
-  $("khMine").innerHTML = d.mine.length ? d.mine.map((x) => `<div class="kh-m" data-kh-open="${esc(x.id)}"><span class="lg">${x.logo ? `<img src="${esc(x.logo)}" alt="" loading="lazy" />` : esc(mono(x.name))}</span><span class="nm">${esc(x.name)}<small>${esc(x.label)}・更新 ${x.renew ? esc(x.renew.replace("-", "/")) : "—"}</small></span>${x.alerts ? `<span class="al">要注意</span>` : ""}<span class="kx-rank r-${x.rank}">${kxRk(x.rank)}</span></div>`).join("") : `<div class="kx-note">担当している会社がまだありません（ユーザー一覧の「担当別」で割り振れます）</div>`;
+  $("khMine").innerHTML = d.mine.length ? d.mine.map((x) => `<div class="kh-m" data-kh-open="${esc(x.id)}"><span class="lg">${x.logo ? `<img src="${esc(x.logo)}" alt="" loading="lazy" />` : esc(mono(x.name))}</span><span class="nm">${esc(x.name)}<small>${esc(kxPh(x))}・更新 ${x.renew ? esc(x.renew.replace("-", "/")) : "—"}</small></span>${x.alerts ? `<span class="al">要注意</span>` : ""}<span class="kx-rank r-${x.rank}">${kxRk(x.rank)}</span></div>`).join("") : `<div class="kx-note">担当している会社がまだありません（ユーザー一覧の「担当別」で割り振れます）</div>`;
   document.querySelectorAll("#vHome [data-kh-open]").forEach((el) => el.addEventListener("click", () => el.dataset.khOpen && openDetail(el.dataset.khOpen)));
   document.querySelectorAll("#khMine img").forEach((im) => im.addEventListener("error", () => { im.parentNode.textContent = "・"; }));
   kxFitHome();
@@ -1699,7 +1691,7 @@ function kxCoListPopup(title, list) {
   document.querySelectorAll(".v2-pop-bg").forEach((x) => x.remove());
   const bg = document.createElement("div"); bg.className = "v2-pop-bg";
   bg.innerHTML = `<div class="v2-pop" role="dialog" aria-label="${esc(title)}"><div class="v2-pop-h"><b>${esc(title)}</b><span class="kx-note">${list.length}社</span><button type="button" class="kx-btn" data-x style="margin-left:auto">閉じる</button></div>
-    <div class="v2-pop-b">${list.length ? list.map((x) => `<div class="v2-row" data-open="${esc(x.id)}" role="button" tabindex="0">${kxLogoMini(x)}<span class="nm">${esc(x.name)}${kxArTag(x)}${kxOvTag(x)}</span>${kxRankBadge(x.rank)}<span class="kx-note">${esc(x.label || "")}</span><span class="kx-note">${esc(kxSurname(x.cs) || "CS未定")}</span><span class="kx-note">${(x.nonDoc && x.ovice && x.ovice.active) ? `更新 ${esc(x.ovice.renew.replace("-", "/"))}` : x.renew ? `更新 ${esc(x.renew.replace("-", "/"))}` : ""}</span></div>`).join("") : '<div class="kx-empty">ありません</div>'}</div></div>`;
+    <div class="v2-pop-b">${list.length ? list.map((x) => `<div class="v2-row" data-open="${esc(x.id)}" role="button" tabindex="0">${kxLogoMini(x)}<span class="nm">${esc(x.name)}${kxArTag(x)}${kxOvTag(x)}</span>${kxRankBadge(x.rank)}<span class="kx-note" style="color:${kxPhColor(kxPh(x))};font-weight:700">${esc(kxPh(x))}</span><span class="kx-note">${esc(kxSurname(x.cs) || "CS未定")}</span><span class="kx-note">${(x.nonDoc && x.ovice && x.ovice.active) ? `更新 ${esc(x.ovice.renew.replace("-", "/"))}` : x.renew ? `更新 ${esc(x.renew.replace("-", "/"))}` : ""}</span></div>`).join("") : '<div class="kx-empty">ありません</div>'}</div></div>`;
   document.body.appendChild(bg);
   const close = () => bg.remove();
   bg.addEventListener("click", (e) => { if (e.target === bg) close(); });
@@ -2301,24 +2293,22 @@ function kxRenewTableModal(items) {
 }
 
 // ---------- フェーズ別：縦の表（行を押すと会社の一覧が開く）＋ 納品前・納品後の要アクション ----------
-const KX_PH2 = [
-  ["納品前（計上〜検収書回収）", [["計上予定", "FS", "リストに入った直後。キックオフMTGがまだ"], ["フォローMTG設定済", "FS", "キックオフMTG済み、フォローMTGの前"], ["検収書回収待ち", "CS", "検収書の回収待ち"]]],
-  ["納品後（検収書回収後）", [["オンボーディング中", "CS", "掲載・活用ができていない"], ["掲載・活用開始", "CS", "掲載日から1か月以内"], ["利用中", "CS", "掲載日から1か月〜更新月の3か月前まで"], ["更新検討時期", "CS", "更新月の2か月前から"], ["解約予定", "CS", "解約の意向あり（確度C）"]]],
-  ["解約済み", [["解約済み", "—", "契約が終了した企業（アラート対象外）"]]],
-];
+//   段はホームの8つの箱と同じ（2026-12-28 田中さん）。ボール：検収書の前までは FS、検収書からは CS（前の分け方と同じ）
+const KX_PH2 = (() => { const row = (g) => [g.l, Number(g.k.slice(1)) <= 3 ? "FS" : "CS", g.cond]; const S = KX_STAGES_SHOW.slice(1);
+  return [["納品前（受注〜納品メール回収）", S.filter((g) => Number(g.k.slice(1)) <= 5).map(row)], ["納品後（納品メール回収後）", S.filter((g) => Number(g.k.slice(1)) > 5).map(row)], [KX_PH_CHURN, [[KX_PH_CHURN, "—", "契約が終了した企業（アラート対象外）"]]]]; })();
 function kxBoardV2(items, track, d) {
   const host = $("bdCols"); if (!host) return false;
   const open = window.__bdOpen = window.__bdOpen || new Set();
   const groups = track === "SNS" ? [["SNS", (d.snsPhases || ["計上"]).map((l) => [l, "CS", ""])]] : KX_PH2;
   const actRows = track === "SNS" ? [] : items.flatMap((x) => (x.actions || []).map((a) => ({ x, a })));
   const panel = (g) => { const rs = actRows.filter((r) => r.a.group === g).sort((u, v) => (u.a.left ?? 0) - (v.a.left ?? 0)); const rules = g === "納品前" ? ["受注から2週間以内にキックオフ未実施", "検収書の回収予定月（空なら受注の翌月）の2週間前で未回収"] : ["次回アクション（施策）の期日まで1週間以内"];
-    return `<div class="v2-alp"><div class="h"><b>${g}：要アクション</b><span class="v2-chip red">アラート ${new Set(rs.map((r) => r.x.id)).size}社</span></div><div class="kx-note">${rules.map((r) => `・${r}`).join("　")}</div><div class="v2-alp-list">${rs.map(({ x, a }) => `<div class="v2-tr al" data-open="${esc(x.id)}" role="button" tabindex="0"><span class="co">${esc(x.name)}</span><span class="al ${a.left < 0 ? "over" : ""}">${esc(a.detail)}</span><span>${esc(x.label)}</span><span>担当 ${esc(kxSurname(x.cs) || "未定")}</span><span>期限 ${esc((a.due || "").slice(5).replace("-", "/"))}</span></div>`).join("") || '<div class="kx-empty" style="padding:8px">ありません</div>'}</div></div>`; };
+    return `<div class="v2-alp"><div class="h"><b>${g}：要アクション</b><span class="v2-chip red">アラート ${new Set(rs.map((r) => r.x.id)).size}社</span></div><div class="kx-note">${rules.map((r) => `・${r}`).join("　")}</div><div class="v2-alp-list">${rs.map(({ x, a }) => `<div class="v2-tr al" data-open="${esc(x.id)}" role="button" tabindex="0"><span class="co">${esc(x.name)}</span><span class="al ${a.left < 0 ? "over" : ""}">${esc(a.detail)}</span><span>${esc(kxPh(x))}</span><span>担当 ${esc(kxSurname(x.cs) || "未定")}</span><span>期限 ${esc((a.due || "").slice(5).replace("-", "/"))}</span></div>`).join("") || '<div class="kx-empty" style="padding:8px">ありません</div>'}</div></div>`; };
   let html = track === "SNS" ? "" : `<div class="v2-alps">${panel("納品前")}${panel("納品後")}</div>`;
   html += `<div class="v2-ph">`;
   for (const [gname, phs] of groups) {
     html += `<div class="v2-ph-g">${esc(gname)}</div>`;
     for (const [ph, ball, desc] of phs) {
-      const list = items.filter((x) => (track === "SNS" ? x._ph : x.label) === ph);
+      const list = items.filter((x) => x._ph === ph);
       const al = list.filter((x) => (x.actions || []).length).length;
       const isOpen = open.has(ph);
       html += `<div class="v2-ph-r ${isOpen ? "open" : ""}" data-ph="${esc(ph)}" role="button" tabindex="0"><span class="nm">${esc(ph)}</span><span class="ball ${ball === "FS" ? "fs" : ball === "CS" ? "cs" : ""}">${esc(ball)}</span><span class="desc">${esc(desc)}</span><span class="al">${al ? `アラート ${al}` : ""}</span><span class="n">${list.length}<small>社</small></span><span class="chev">${isOpen ? "▲" : "▼"}</span></div>`;
@@ -3275,7 +3265,7 @@ async function renderPub() {
       const rows = [];
       for (const x of list) {
         const pls = (x.places || []).filter((p) => !st.pl || plKey(p.where) === st.pl);
-        const head = [x.name, x.channel || "", x.fs || "", x.cs || "", x.label || "", x.publishedOn || "", x.noPlace ? "未掲載" : (x.places || []).length ? "掲載先あり" : "未記入"];
+        const head = [x.name, x.channel || "", x.fs || "", x.cs || "", kxPh(x), x.publishedOn || "", x.noPlace ? "未掲載" : (x.places || []).length ? "掲載先あり" : "未記入"];
         if (!pls.length) rows.push([...head, "", "", ""]);
         for (const p of pls) rows.push([...head, p.where || "", p.url || "", p.memo || ""]);
       }
@@ -3399,86 +3389,6 @@ if (VIEW === "mine") renderMine();
 // ===== 担当企業（2026-11-20 久野さん「自分のもってる企業って何社か、どのような状況か、ぱっとみれるようにしたい」）=====
 //   CS 担当で絞った会社を、キックオフ・検収書・納品メール・掲載の状況で数えて、押すとその会社を並べる。タスクはホームのタスクと同じもの
 //   ホームでは要アクションの下にも同じものを出す（opts.home。会社の一覧はホームがもう読んでいるものを使う）（2026-11-24 田中さん）
-// ===== 会社のステージ（2026-11-25 田中さん「ステージをそろえたい」）=====
-//   受注 → キックオフ設定 → キックオフ実施 → 検収書回収 → 納品メール回収 → オンボーディング中 → 要確認 → 掲載・利用中
-//   担当企業の流れ（ホーム・担当企業の画面）と、企業モーダルの「いまどこ？」の道のりは、どちらもこれを使う。
-//   前の5つは「済んだら次へ」。納品メールのあとは、掲載・利用が確認できたら「掲載・利用中」、できていなければ
-//   納品から2か月（60日）は「オンボーディング中」、2か月を過ぎたら「要確認」（2026-12-07 から掲載先一覧と同じ決め方）
-const KX_STAGES = [
-  // 箱は「まだ終わっていないこと」で呼ぶ（2026-11-27 久野さん「箱の数字がそのまま、今やるべき対応の量になるように」）。
-  //   1社は必ず1つの箱だけ。上から順に、まだ済んでいない最初のことで決める。tag＝小さな見出し、cond＝入る条件、next＝次のアクション
-  { k: "s0", l: "受注", c: "#0d5b47" },
-  { k: "s1", done: "受注済み", l: "キックオフ未設定", c: "#E0A100", tag: "受注後", cond: "受注済み／キックオフ日程が未登録", next: "日程調整の連絡" },
-  { k: "s2", done: "キックオフ設定済み", l: "キックオフ未実施", c: "#D9730D", tag: "キックオフ", cond: "キックオフ設定済み／実施日が未登録", next: "キックオフ実施・実施登録" },
-  { k: "s3", done: "キックオフ実施済み", l: "利用スケジュール未確定", c: "#C43D3D", tag: "スケジュール", cond: "キックオフ実施済み／利用スケジュール（掲載予定日）が未確定", next: "利用時期のヒアリング" },
-  { k: "s4", done: "利用スケジュール確定済み", l: "検収書未回収", c: "#2F6FD6", tag: "納品手続き", cond: "利用スケジュール確定済み／検収書が未回収", next: "検収書の回収" },
-  { k: "s5", done: "検収書回収済み", l: "納品メール未回収", c: "#6B4FB8", tag: "納品手続き", cond: "検収書回収済み／納品メールが未回収", next: "納品メールの送付・回収" },
-  //   s6（前の「納品メール回収済」）は要確認にまとめた。手で s6 にしていた会社も要確認として扱う
-  { k: "s6", l: "要確認", c: "#B4441F", hide: true },
-  { k: "s7", done: "納品メール回収済み", l: "要確認", c: "#B4441F", tag: "要フォロー", cond: "納品メール回収済み／掲載先一覧に掲載先がなく、納品から60日以上（掲載先一覧の未掲載）", next: "掲載時期の確認連絡" },
-  { k: "s8", done: "掲載予定日決定済み", l: "オンボーディング中", c: "#1E7A8C", tag: "掲載準備", cond: "納品メール回収済み／掲載先一覧に掲載先がなく、納品から60日たっていない（納品日がまだ先も）", next: "掲載準備の支援" },
-  { k: "s9", done: "掲載先登録済み", l: "掲載・利用中", c: "#1d9e75", tag: "ゴール", cond: "掲載先一覧に掲載先が1つ以上登録済み", next: "運用フォロー", goal: true },
-];
-const KX_STAGES_SHOW = KX_STAGES.filter((g) => !g.hide);   // 箱・選択肢に出す段（s6 は出さない）
-//   来期の予定か：納品（予定）日が次の期の始まり（3月1日）以降。掲載先一覧の「来期」のスタンプと同じ決め方
-function kxNextFy(x) {
-  const nowJ = new Date(Date.now() + 9 * 3600000), fy = (nowJ.getUTCMonth() + 1 >= 3 ? nowJ.getUTCFullYear() : nowJ.getUTCFullYear() - 1) + 1;
-  const dv = kxDelivDate(x); return !!dv && dv >= `${fy}-03-01`;
-}
-function kxStageInfo(x) {
-  const pub = !!(x.published || x.publishedOn || (x.places || []).length) || /^活用：(公開掲載|限定公開)/.test(String(x.usage || ""));
-  // キックオフの実施日が入っていて、その日が今日以前なら、実施済み（設定も済み）。道のりの「キックオフ」で実施日を入れたら、すぐ次の段へ進む（2026-11-25 田中さん「キックオフ実施済みにしたらすぐに反映させてほしい」）
-  const today0 = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
-  //   今日の日付が入っているだけでは、まだ実施済みにしない（朝の時点で「利用スケジュール未確定」に進んでいた・2026-12-01 田中さん「まだキックオフ未実施なのに」）。
-  //   今日のときは、その日に kinbot の記録（CS連携のキックオフ・ユーザーフォローの議事録）が入ったら実施済み（2026-12-01 田中さん。
-  //   予定の時刻で決めると、キックオフの日を手で入れた会社は時刻が分からず翌日まで未実施のままだったため）。記録が無ければ明日から
-  const koDay = String(x.kickoffOn || "").slice(0, 10);
-  const koDoneDate = !!koDay && (koDay < today0 || (koDay === today0 && !!x.kickoffDone));
-  const koNotDone = !koDoneDate && ((x.actions || []).some((a) => a.kind === "キックオフ未実施") || (x.label === "フォローMTG設定済" && !x.followDone));
-  const koAct = (x.actions || []).find((a) => a.kind === "キックオフ未実施");
-  const koSet = !koNotDone || !!x.kickoffClear || !!koDay || !!x.kickoffPlan || (koAct && koAct.ko && koAct.ko !== "未設定");   // キックオフの日が入っていれば「設定済み」（まだ実施前なら キックオフ未実施）
-  // 初期費用なし（アチコチパースだけなど）は検収書が要らないので、検収書回収は飛ばして済みにする（2026-11-25 田中さん）
-  const kenSkip = x.initFee === false;
-  const kenReal = !!x.delivered || String(x.kenshuSt || x.kenshu || "").startsWith("回収済み") || x.kenshuSt === "対象外" || !!x.kenshuNa;
-  const ken = kenSkip || !!x.delivered || String(x.kenshuSt || x.kenshu || "").startsWith("回収済み") || x.kenshuSt === "対象外" || !!x.kenshuNa;
-  // 納品メール：送付済みのほか、2026年10月より前に受注して納品済みとみなす会社（delivered で ksMonth が空）は対象外＝済み（担当企業の前の数え方と同じ）
-  const mail = String(x.mail || "").startsWith("送付済み") || (!!x.delivered && !x.ksMonth);
-  //   利用スケジュール：納品の予定月が決まっているか。先の段（検収書・納品メール・掲載）が済んでいれば済み
-  const planSet = !!(x.kenshuMonth || x.deliveryMonth) || kenReal || mail || pub;
-  const done = [!!(x.booked || x.docBooked), koSet, !koNotDone, planSet, ken, mail];
-  // 受注日が入っていなくても、先の段が済んでいれば受注は済み
-  if (!done[0] && done.slice(1).some(Boolean)) done[0] = true;
-  let i = done.findIndex((v) => !v);
-  const mOn = x.mailOn || (mail ? x.deliveredOn : "");   // 送った日が分からないときは納品日をめやすに
-  const mailDays = mOn ? Math.floor((Date.now() - Date.parse(String(mOn).slice(0, 10) + "T00:00:00+09:00")) / 86400000) : null;
-  //   掲載の予定日が過ぎてもまだ掲載していない → 要確認。予定日がまだ先で、2か月（60日）以内に接点がある → オンボーディング中
-  const planPast = !!x.usePlanOn && String(x.usePlanOn).slice(0, 10) < today0;
-  const touch60 = !!x.lastTouch && x.sinceTouch != null && x.sinceTouch <= 60;
-  //   （前は、掲載・利用中は掲載先一覧に URL がある会社だけだった〔2026-11-26〕。2026-12-06 から掲載先が1つでもあれば掲載・利用中）
-  //   掲載した印・掲載先（URL なし）・活用の公開掲載だけの会社は、2か月以内に接点があればオンボーディング中、なければ要確認
-  const pubUrl = (x.places || []).some((p) => /^https?:\/\//i.test(String((p && p.url) || "")));
-  //   掲載先が1つでもあれば（URL が無くても・前の段が残っていても）掲載・利用中（2026-12-06 田中さん「掲載先が一つでもあればそのステージに移す」）。
-  //   掲載先一覧の「掲載先あり」と同じ数え方にそろえる（前は URL がある会社だけで、掲載先一覧と数が合わなかった）
-  const hasPlace = (x.places || []).some((p) => p && (p.where || p.url));
-  if (hasPlace) { i = 9; done.fill(true); }
-  //   納品メールまで済んで掲載先が無い会社は、掲載先一覧と同じ決め方で分ける（2026-12-07 田中さん「オンボーディング中の数も違う。掲載先一覧が正しい」）：
-  //   納品から60日たっていない（納品日がまだ先も）→ オンボーディング中、60日以上 → 要確認（＝掲載先一覧の未掲載）
-  const oldI = i < 0 ? (planPast ? 7 : pub ? (touch60 ? 8 : 7) : (x.usePlanOn && touch60) ? 8 : mailDays != null && mailDays >= 60 ? 7 : 6) : i;
-  if (i < 0) i = kxPubDone(x) ? 7 : 8;
-  //   要確認のうち、前の「要確認」の決まり（納品メールから2か月・予定日を過ぎた・URL なしで2か月接点なし）に当たる会社は alert（箱に「うち〇社」と赤で出す）
-  const alert = i === 7 && oldI === 7;
-  //   来期（次の3月1日から）に納品・利用の予定の会社は、まだ掲載していなければ「利用スケジュール未確定」に入れる（2026-12-07 田中さん「利用スケジュール未確定に来期予定を入れて欲しい」）。
-  //   箱には「うち来期予定 〇社」と出す
-  const nextFy = kxNextFy(x) && !hasPlace && i >= 4 && i <= 8;
-  if (nextFy) { i = 3; for (let j = 3; j < done.length; j++) done[j] = false; }
-  if (i === 6) i = 7;   // 前の「納品メール回収済」は要確認にまとめる（2026-11-27 久野さん）
-  // 手で決めた段階があれば、それを使う（下げることもできる）
-  let mi = /^s[1-9]$/.test(String(x.stageManual || "")) ? Number(String(x.stageManual).slice(1)) : 0;
-  if (mi === 6) mi = 7;
-  if (mi) return { i: mi, auto: i, manual: true, done: done.map((v, j) => j < mi), pub, mailDays, kenSkip, planPast, touch60, alert: mi === 7 && alert };
-  return { i, done, pub, pubUrl, hasPlace, mailDays, kenSkip, planPast, touch60, alert, nextFy };
-}
-const kxStageOf = (x) => kxStageInfo(x).i;
 // 一覧の会社の下に出す一言（その段で何を待っているか）
 function kxStageNote(x, gi) {
   const si = kxStageInfo(x);
@@ -3514,7 +3424,9 @@ function kxRefreshAll() {
 // 会社カードの右の札で段階を変える（2026-11-26 田中さん「企業カードからステージ変更できるように。利用中みたいなタグで変えられるように」）
 //   選ぶと「段階を手で決める」（stage_manual）に入る。「自動」で自動の判定に戻る
 // 会社カードの札は「入る条件の〇〇済み」で出す（2026-11-27 久野さん「ラベル部分は入る条件の〇〇済みのほうに」）。箱の名前（未〇〇）は上の箱で見る
-const kxDoneLb = (g) => (g && (g.done || g.l)) || "";
+const kxDoneLb = (g) => (g && g.l) || "";   // 2026-12-28 田中さん「企業カードのフェーズは全部、ホームのフェーズに揃えて」で、〇〇済みではなく箱の名前に戻した
+//   フェーズの札（ホームの箱と同じ名前・同じ色）
+const kxPhTag = (name) => `<span class="kx-lab" style="background:${kxPhColor(name)}1c;color:${kxPhColor(name)}">${esc(name || "—")}</span>`;
 function kxStageSel(x) {
   const si = kxStageInfo(x); const g = KX_STAGES[si.i] || {};
   return `<select class="mi-stsel" data-stsel="${esc(x.id)}" style="--c:${g.c || "#0d5b47"}" title="押すと段階を変えられます${si.manual ? "（手で決めた段階）" : ""}">
@@ -3573,7 +3485,7 @@ async function renderMine(boxArg, opts = {}) {
   const waitIng = (x) => !x.delivered && !!dlvYm(x);
   const dlvNote = (x) => { const m = dlvYm(x); return `${Number(m.slice(5))}月予定${m < thisYm ? "（遅れ）" : ""}・検収書：${x.kenshuSt || "未回収"}・納品メール：${x.mail || "未送付"}`; };
   const KS = [
-    ["all", "担当ユーザー数", "#0d5b47", () => true, (x) => x.label],
+    ["all", "担当ユーザー数", "#0d5b47", () => true, (x) => kxPh(x)],
     ["dw", "今月納品待ち", "#1d9e75", (x) => waitIng(x) && dlvYm(x) <= thisYm, dlvNote, (a, b) => dlvYm(a).localeCompare(dlvYm(b)) || String(a.name).localeCompare(String(b.name), "ja")],
     ["dn", "来月納品待ち", "#5DCAA5", (x) => waitIng(x) && dlvYm(x) === nextYm, dlvNote, (a, b) => String(a.name).localeCompare(String(b.name), "ja")],
     // 下の段：会社のステージ（kxStageOf）。いまその段にいる会社を数える（2026-11-25 田中さん「ステージをそろえたい」）
@@ -4020,7 +3932,7 @@ function kxDoneToast(msg) {
 // ===================== ユーザー一覧：CSVで書き出す・CSVでまとめて直す（2026-11-06 久野さんの要望）=====================
 const KX_CSV_COLS = [
   ["ID", (x) => x.id, null], ["会社名", (x) => x.name, null], ["商品", (x) => (x.products || []).join("・"), null], ["FS", (x) => x.fs || "", null], ["受注日", (x) => x.booked || "", null],
-  ["CS担当", (x) => x.cs || "", "cs"], ["フェーズ", (x) => x.label || "", "phase"], ["確度", (x) => x.rank || "", "rank"], ["更新月", (x) => x.renew || "", "renew"],
+  ["CS担当", (x) => x.cs || "", "cs"], ["フェーズ", (x) => kxPh(x), "phase"], ["確度", (x) => x.rank || "", "rank"], ["更新月", (x) => x.renew || "", "renew"],
   ["次回アクション", (x) => x.na || "", "na"], ["NA日", (x) => x.naDue || "", "naDue"], ["利用目的", (x) => x.purpose || "", "purpose"], ["活用", (x) => x.usage || "", "usage"], ["メモ", (x) => x.memo || "", "memo"],
 ];
 function kxCsvLine(arr) { return arr.map((v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`).join(","); }
@@ -4067,7 +3979,7 @@ if ($("lsCsvFile")) $("lsCsvFile").addEventListener("change", async (e) => {
   const head = rows[0].map((h) => String(h).trim()); const idx = (n) => head.indexOf(n);
   if (idx("ID") < 0) { alert("「ID」の列がありません。「CSVで書き出す」で出したCSVを直して取り込んでください"); return; }
   const byId = new Map(((lsData && lsData.items) || []).map((x) => [String(x.id), x]));
-  const labels = (lsData && lsData.labels) || [];
+  const labels = kxPhList();
   const changes = []; const bad = [];
   for (const r of rows.slice(1)) {
     const id = String(r[idx("ID")] || "").trim(); const x = byId.get(id); if (!x) { if (id) bad.push(`${r[idx("会社名")] || id}（IDが見つからない）`); continue; }
@@ -4099,7 +4011,7 @@ if ($("lsCsvFile")) $("lsCsvFile").addEventListener("change", async (e) => {
       try {
         const body = {};
         if (ch.cs) body.cs_name = ch.cs.to; if (ch.na) body.na_text = ch.na.to; if (ch.naDue) body.na_due = ch.naDue.to.replace(/\//g, "-"); if (ch.purpose) body.purpose = ch.purpose.to; if (ch.usage) body.usage_status = ch.usage.to; if (ch.memo) body.memo = ch.memo.to;
-        if (ch.phase) body.main_label = ch.phase.to || null; if (ch.renew && ch.renew.to) body.renew_month = ch.renew.to.replace(/\//g, "-");
+        if (ch.phase) { if (ch.phase.to === KX_PH_CHURN) body.main_label = KX_PH_CHURN; else { body.stage_manual = kxPhKey(ch.phase.to); if (x.locked) body.main_label = null; } } if (ch.renew && ch.renew.to) body.renew_month = ch.renew.to.replace(/\//g, "-");
         if (Object.keys(body).length) await api(`/api/kinxs/accounts/${encodeURIComponent(x.id)}`, { method: "PUT", body: JSON.stringify(body) });
         if (ch.rank) await api(`/api/kinxs/accounts/${encodeURIComponent(x.id)}/rank`, { method: "PUT", body: JSON.stringify({ rank: ch.rank.to.toUpperCase() }) });
         ok++;
@@ -4519,9 +4431,9 @@ async function mlLoad() {
 function mlRender() {
   const box = $("vMailBody"); const us = ml.users || [];
   const css = [...new Set(us.map((x) => kxSurname(x.cs)).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ja"));
-  const phs = [...new Set(us.map((x) => x.label).filter(Boolean))];
+  const phs = (() => { const h = new Set(us.map((x) => kxPh(x))); return [...kxPhList().filter((l) => h.has(l)), ...[...h].filter((l) => l && !kxPhList().includes(l))]; })();
   const f = ml.f || (ml.f = { cs: "", ph: "", q: "" });
-  const view = us.filter((x) => (!f.cs || kxSurname(x.cs) === f.cs) && (!f.ph || x.label === f.ph) && (!f.q || String(x.name).includes(f.q)));
+  const view = us.filter((x) => (!f.cs || kxSurname(x.cs) === f.cs) && (!f.ph || kxPh(x) === f.ph) && (!f.q || String(x.name).includes(f.q)));
   const tg = ml.targets;
   box.innerHTML = `
   <div class="ml-step"><h3><span>1</span>送る会社を選ぶ</h3>
@@ -4530,7 +4442,7 @@ function mlRender() {
       <input id="mlQ" class="kx-in" placeholder="会社名で探す" value="${esc(f.q)}" style="max-width:200px">
       <button type="button" class="hp-b" id="mlAll">表示中をすべて選ぶ</button><button type="button" class="hp-b" id="mlNone">選ぶのをやめる</button>
       <span class="kx-note" style="margin-left:auto">選んだ会社：<b>${ml.sel.size}</b>社（60社まで）</span></div>
-    <div class="ml-list">${view.map((x) => `<label class="ml-row"><input type="checkbox" data-ml-c="${esc(x.id)}" ${ml.sel.has(x.id) ? "checked" : ""}><b>${esc(x.name)}</b><small>${esc(x.label || "")}${x.cs ? `・CS ${esc(kxSurname(x.cs))}` : ""}</small></label>`).join("") || '<div class="ar-empty">会社がありません</div>'}</div>
+    <div class="ml-list">${view.map((x) => `<label class="ml-row"><input type="checkbox" data-ml-c="${esc(x.id)}" ${ml.sel.has(x.id) ? "checked" : ""}><b>${esc(x.name)}</b><small>${esc(kxPh(x))}${x.cs ? `・CS ${esc(kxSurname(x.cs))}` : ""}</small></label>`).join("") || '<div class="ar-empty">会社がありません</div>'}</div>
     <div class="ml-bar" style="margin-top:8px"><button type="button" class="kx-btn kx-pri" id="mlRead" ${ml.sel.size ? "" : "disabled"}>選んだ会社の宛先とやり取りを読む</button></div>
   </div>
   ${tg.length ? `<div class="ml-step"><h3><span>2</span>書きたいことを入れて、下書きを作る</h3>

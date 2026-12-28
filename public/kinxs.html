@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261228b" />
+    <link rel="stylesheet" href="style.css?v=20261228c" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -133,7 +133,7 @@
   .ls-r:hover{background:#F7FBF9;}
   .ls-r .co{font-weight:700;} .ls-r .sub{font-size:11.5px;color:#4F6158;margin-top:2px;}
   .kx-lab{font-size:12px;font-weight:700;border-radius:7px;padding:3px 9px;white-space:nowrap;display:inline-block;}
-  .l-計上予定{background:#EEF1F5;color:#33445E;} .l-フォローMTG設定中{background:#FFF1DC;color:#7A3F00;} .l-フォローMTG設定済{background:#E6EEFB;color:#1B4789;}
+  
   .l-オンボーディング中{background:#F0EAFB;color:#523490;} .l-利用中{background:#E1F5EE;color:#0A5440;} .l-更新検討時期{background:#FFE9D6;color:#7A3300;}
   .l-解約予定{background:#FBE4E4;color:#8C1F1F;} .l-解約済み{background:#3A3F3D;color:#fff;} .l-キャンセル{background:#EEF1F5;color:#555;} .l-エラー{background:#fff;color:#A51F16;border:1.5px solid #E89A94;}
   .ok-t{color:#0A5440;} .ng-t{color:#8C1F1F;font-weight:700;} .mid-t{color:#7A3F00;}
@@ -479,7 +479,7 @@
   .kx-imp-bar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:10px;background:#FFF1DC;color:#6B3700;border-bottom:1px solid #F0D5B0;padding:8px 16px;font-size:13px;}
   .kx-imp-bar .kx-imp-back{margin-left:auto;border:1px solid #E0B98A;background:#fff;color:#7A3F00;border-radius:8px;padding:5px 12px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;}
   .kx-renew-ed{display:inline-flex;gap:6px;align-items:center;} .kx-renew-ed[hidden]{display:none;}
-  .kx-lab.l-キックオフMTG済{background:#FDEBD8;color:#8A4A0B;}
+  
   /* 今月の受注・納品予定・アーカイブ */
   .kx-kpis3{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-left:auto;} .kx-kpis3:empty{display:none;}
   .kx-kpi3{display:flex;align-items:baseline;gap:10px;border:1px solid #E1E9E5;background:#fff;border-radius:12px;padding:8px 14px;font:inherit;cursor:pointer;}
@@ -1992,8 +1992,9 @@
             <a class="kx-nav kx-subnav" data-view="list" href="/kinxs?p=list"><span class="kx-st">ユーザー一覧</span><span class="kx-sd">DOC を使っている会社の一覧</span></a>
             <a class="kx-nav kx-subnav" data-view="mine" href="/kinxs?p=mine"><span class="kx-st">担当企業</span><span class="kx-sd">自分が CS 担当の会社の状況</span></a>
             <a class="kx-nav kx-subnav" data-view="pub" href="/kinxs?p=pub"><span class="kx-st">掲載先一覧</span><span class="kx-sd">どの会社がどこに掲載しているか</span></a>
-            <a class="kx-nav kx-subnav" data-view="board" href="/kinxs?p=board"><span class="kx-st">フェーズ別</span><span class="kx-sd">会社をフェーズごとに並べた表</span></a>
-            <a class="kx-nav kx-subnav" data-view="trend" href="/kinxs?p=trend"><span class="kx-st">傾向分析</span><span class="kx-sd">業界・地域・規模ごとの更新率・解約率</span></a>
+            <!-- フェーズ別・傾向分析は使っていないので、いったんメニューから隠す（2026-12-28 田中さん）。戻すときは hidden と style を外す。画面そのものは残してある -->
+            <a class="kx-nav kx-subnav" data-view="board" hidden style="display:none" href="/kinxs?p=board"><span class="kx-st">フェーズ別</span><span class="kx-sd">会社をフェーズごとに並べた表</span></a>
+            <a class="kx-nav kx-subnav" data-view="trend" hidden style="display:none" href="/kinxs?p=trend"><span class="kx-st">傾向分析</span><span class="kx-sd">業界・地域・規模ごとの更新率・解約率</span></a>
           </div>
         </div>
         <div class="kx-grp" data-grp="renew">
@@ -2163,8 +2164,9 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261228b" defer></script>
-    <script src="kinxs.js?v=20261228b"></script>
+    <script src="kbchat.js?v=20261228c" defer></script>
+    <script src="kx-stage.js?v=20261228c"></script>
+    <script src="kinxs.js?v=20261228c"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
