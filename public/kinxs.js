@@ -344,8 +344,7 @@ if (VIEW === "docs") {
   $("kxDocsFrame").src = "/kincloud.html";   // kincloud は CS 用の別の画面（2026-12-15 田中さん「打ち合わせをした順に企業カード」）。kinbot の資料トラッキングはそのまま
   document.querySelector(".kx-main").style.padding = "14px 16px 0";
 }
-if (VIEW === "task") setTimeout(() => { tbModeInit(); tbInit(); }, 0);
-else if ($("tbMode")) $("tbMode").remove();   // 件数の印（data-tk-n）がホームのカードと2つになり、ホームの「すべて ○件」が「…」のまま残ることがあったため
+if (VIEW === "task") setTimeout(tbInit, 0);
 if (VIEW === "space") {
   // 空間エディタも kinXs の中に埋め込んで開く（2026-12-17 田中さん「kinXsにエディタを設置して欲しい」）
   $("kxSpaceFrame").src = "/spaceedit.html?embed=1";
@@ -1845,7 +1844,7 @@ function kh4Layout(box, o) {
       <section class="h2-box h4-pub" id="kh4Onb"></section><section class="h2-box h4-pub" id="kh4Pub"></section>
     </div>
     <div class="h4-modal" data-h4m="list" hidden><div class="h4-mbox"><div class="h4-mh"><b data-h4lt></b><span class="kx-note" data-h4ln></span><a class="h2-link h4-lgo" data-h4lgo></a>${X}</div><div class="h4-mlist" data-h4l></div></div></div>
-    <div class="h4-modal" data-h4m="task" hidden><div class="h4-mbox"><div class="h4-mh"><b>タスク</b><a class="h2-link h4-lgo" href="/kinxs?p=task&t=mine">タスクのページで開く ›</a>${X}</div><div class="h4-tdbox"><div class="h4-tdh">今日のタスク</div><div class="h4-today" id="kh4Today"></div></div><div class="h2-tk h4-mlist" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div></div></div>`;
+    <div class="h4-modal" data-h4m="task" hidden><div class="h4-mbox"><div class="h4-mh"><b>タスク</b><span style="flex:1"></span>${X}</div><div class="h4-tdbox"><div class="h4-tdh">今日のタスク</div><div class="h4-today" id="kh4Today"></div></div><div class="h2-tk h4-mlist" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div></div></div>`;
   //   自分／全員は、画面の上のヘッダーの右端へ（2026-12-27 田中さん「ホームのヘッダーの右上につけて、空いたスペースは詰めて」）
   { const slot = $("kxHomeScope"); if (slot && scope) { slot.replaceChildren(scope); slot.hidden = false; } }
   if (mine) { mine.className = "h5-mine"; g.querySelector(".h5-flow").appendChild(mine); }   // h2-mine のままだと、前の縦の並びの見た目が当たるため
@@ -1942,7 +1941,7 @@ function kh3PaintTiles() {
   const b = document.querySelector("[data-tk-today]"); if (b && kh2.tkToday != null) b.textContent = kh2.tkToday;
 }
 // 託した次回アクションの担当の名前に使う（ホーム）
-if (!window.__kxPeople) { window.__kxPeople = []; api("/api/kinxs/people").then((d) => { window.__kxPeople = d.items || []; if (VIEW === "task" && $("kh2Tasks")) tbMineLoad(); if (VIEW === "home" && typeof lsData !== "undefined" && lsData) try { renderHomeV2(); } catch {} }).catch(() => {}); }
+if (!window.__kxPeople) { window.__kxPeople = []; api("/api/kinxs/people").then((d) => { window.__kxPeople = d.items || []; if (VIEW === "home" && typeof lsData !== "undefined" && lsData) try { renderHomeV2(); } catch {} }).catch(() => {}); }
 // ホームの要アクションの「タスク」（2026-11-12）：カードの数を入れ、タスクのカードを選んだら、会社の詳細のタスクと同じまとまりで出す
 // タスクを読む。前に読んだ一覧をこのパソコンに控えておき、まずそれをすぐ出してから、新しい一覧に差し替える（2026-11-30 田中さん「タスクの動作が重たい。ぬるぬる動くように」）
 //   一覧を作るのにサーバーで2〜3秒かかることがあるので、待たずに出す
@@ -5055,26 +5054,12 @@ async function tbInit() {
   window.addEventListener("scroll", (e) => { if (e.target.closest && e.target.closest(".tb-pop")) return; document.querySelectorAll(".tb-pop").forEach((x) => x.remove()); }, true);   // 小窓の中を送ったときは閉じない
   try { window.__kxMe = window.__kxMe || await api("/api/me"); } catch {}
   try { TB.people = (window.__kxPeople && window.__kxPeople.length ? window.__kxPeople : (await api("/api/kinxs/people").catch(() => ({ items: [] }))).items || []); } catch { TB.people = []; }
-  tbLoad(); gtAuto("", async () => { tbMineLoad(); await tbLoad(); });
+  tbLoad(); gtAuto("", tbLoad);
 }
-// 「タスク」のページを、ホームと同じ「やること」と「制作タスク」の2つに分ける（2026-12-27 田中さん「ホームのタスクとタスクが一致していない」）。
-//   前は、ホームは自分のやること（次回アクション・手で足したもの・議事録やメールから作ったもの）、このページは制作の依頼だけで、同じ「タスク」という名前なのに中身が別だった。
-//   やることは、ホームと同じ読み方・同じ行（kh2LoadTasks）で出すので、数も中身もずれない。自分／全員もホームと同じものを覚える
-const tbScope = () => { try { return localStorage.getItem("kxHomeScope") === "all" ? "all" : "me"; } catch { return "me"; } };
-function tbModeInit() {
-  const v = $("vTask"), box = $("tbMine"); if (!v || !box) return;
-  const q = new URLSearchParams(location.search); const sc = q.get("scope"); if (sc === "all" || sc === "me") try { localStorage.setItem("kxHomeScope", sc); } catch {}
-  let mode = q.get("t"); if (!["mine", "prod"].includes(mode)) { try { mode = localStorage.getItem("tbMode"); } catch {} } if (mode !== "prod") mode = "mine";
-  box.innerHTML = `<div class="tbm-bar"><div class="tb-seg" data-tbm-sc><button type="button" data-s="me">自分</button><button type="button" data-s="all">全員</button></div><span class="tbm-sum">今日 <b data-tk-today>…</b>件・期限切れ <b data-tk-over2 class="bad">…</b>件</span></div><div class="h2-tk" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div>`;
-  const paint = () => { v.classList.toggle("mine", mode === "mine"); box.hidden = mode !== "mine"; $("tbMode").querySelectorAll("[data-tbm]").forEach((b) => { const on = b.dataset.tbm === mode; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
-    box.querySelectorAll("[data-tbm-sc] button").forEach((b) => b.classList.toggle("on", b.dataset.s === tbScope())); try { tbFit(); } catch {} };
-  $("tbMode").querySelectorAll("[data-tbm]").forEach((b) => b.addEventListener("click", () => { mode = b.dataset.tbm; try { localStorage.setItem("tbMode", mode); } catch {} if (mode === "mine") { try { tbPanelClose(); } catch {} } paint(); }));
-  box.querySelectorAll("[data-tbm-sc] button").forEach((b) => b.addEventListener("click", () => { try { localStorage.setItem("kxHomeScope", b.dataset.s); } catch {} paint(); tbMineLoad(); }));
-  paint(); tbMineLoad();
-  //   会社のロゴと、次回アクションの時間（期日を変えたときに時間を残す）に使う会社の一覧。後ろで読んで、読めたら描き直す
-  if (!lsData) kxUsersOnce().then((d) => { if (!lsData) lsData = d; tbMineLoad(); }).catch(() => {});
-}
-function tbMineLoad() { return kh2LoadTasks(tbScope() === "all" ? "all" : "").catch(() => {}); }
+// 「タスク」のページは制作タスクだけ（2026-12-28 田中さん「やることは消してていいや」）。
+//   やること（次回アクション・手で足したもの・議事録から作ったもの）は、ホームの「タスク」の数字を押すと出る窓と、会社のカードで見る
+//   会社のカードを開いたときに使う会社の一覧だけ、後ろで読んでおく
+if (VIEW === "task" && !lsData) setTimeout(() => kxUsersOnce().then((d) => { if (!lsData) lsData = d; }).catch(() => {}), 0);
 async function tbLoad() {
   try { const d = await api("/api/kinxs/prod-tasks"); TB.items = d.items || []; TB.who = d.who || TB.who || []; }
   catch (e) { $("tbBody").innerHTML = `<div class="kx-empty">読めませんでした：${esc(e.message)}</div>`; return; }
@@ -5127,7 +5112,6 @@ function tbRender() {
   const list = TB.items.filter((t) => (TB.done || t.status !== "完了") && (!TB.ball || tbBall(t.status) === TB.ball) && (!TB.kind || t.kind === TB.kind) && (!TB.whoF.size || TB.whoF.has(tbName(t.assignee) || "（未設定）")) && (!q || [t.co_name, t.request, t.next_note, t.scene, t.work_type, t.place_note, String(t.co_no || "")].some((v) => String(v || "").includes(q))));
   if (TB.ball && TB.ball !== "自分たち") list.sort((a, b) => (tbWaitDue(a) || "9999").localeCompare(tbWaitDue(b) || "9999"));   // お客さん・ブレインバースのボールで絞ったときは、待ちの期日の近い順
   $("tbN").textContent = `${list.length}件`;
-  { const n0 = document.querySelector("[data-tbprod-n]"); if (n0) n0.textContent = TB.items.filter((t) => t.status !== "完了").length; }
   const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : "");
   // 対応者の選択肢は、制作に関わる人の並び（鉛筆で足す・外す）だけ。並びに無い人が入っているものは、その人も出す
   const peopleOpts = (cur) => { const nm = tbName(cur); const l = [...(TB.who || [])]; if (nm && !l.includes(nm)) l.push(nm);
