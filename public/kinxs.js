@@ -1687,11 +1687,12 @@ const kxRenewIn = (x, ym) => x.renew === ym || (x.renew2 && x.renew2 === ym);
 function kxRankBadge(r) { return `<span class="v2-rk" style="background:${KX_RC2[r] || "#8A949C"}">${esc(kxRk(r))}</span>`; }
 function kxLogoMini(x) { return `<span class="v2-lg">${x.logo ? `<img src="${esc(x.logo)}" alt="" loading="lazy" onerror="this.parentNode.textContent='・'" />` : esc(bdMono(x.name))}</span>`; }
 // 会社の一覧を窓で出す（数字やカードを押したとき）。会社を押すと企業詳細
-function kxCoListPopup(title, list) {
+//   更新確度の印は、更新の表・更新月から開いたときだけ出す（withRank）。ホームの箱などの一覧には出さない（2026-12-28 田中さん「更新の確度は一旦いらない」）
+function kxCoListPopup(title, list, withRank = false) {
   document.querySelectorAll(".v2-pop-bg").forEach((x) => x.remove());
   const bg = document.createElement("div"); bg.className = "v2-pop-bg";
   bg.innerHTML = `<div class="v2-pop" role="dialog" aria-label="${esc(title)}"><div class="v2-pop-h"><b>${esc(title)}</b><span class="kx-note">${list.length}社</span><button type="button" class="kx-btn" data-x style="margin-left:auto">閉じる</button></div>
-    <div class="v2-pop-b">${list.length ? list.map((x) => `<div class="v2-row" data-open="${esc(x.id)}" role="button" tabindex="0">${kxLogoMini(x)}<span class="nm">${esc(x.name)}${kxArTag(x)}${kxOvTag(x)}</span>${kxRankBadge(x.rank)}<span class="kx-note" style="color:${kxPhColor(kxPh(x))};font-weight:700">${esc(kxPh(x))}</span><span class="kx-note">${esc(kxSurname(x.cs) || "CS未定")}</span><span class="kx-note">${(x.nonDoc && x.ovice && x.ovice.active) ? `更新 ${esc(x.ovice.renew.replace("-", "/"))}` : x.renew ? `更新 ${esc(x.renew.replace("-", "/"))}` : ""}</span></div>`).join("") : '<div class="kx-empty">ありません</div>'}</div></div>`;
+    <div class="v2-pop-b">${list.length ? list.map((x) => `<div class="v2-row${withRank ? "" : " nork"}" data-open="${esc(x.id)}" role="button" tabindex="0">${kxLogoMini(x)}<span class="nm">${esc(x.name)}${kxArTag(x)}${kxOvTag(x)}</span>${withRank ? kxRankBadge(x.rank) : ""}<span class="kx-note" style="color:${kxPhColor(kxPh(x))};font-weight:700">${esc(kxPh(x))}</span><span class="kx-note">${esc(kxSurname(x.cs) || "CS未定")}</span><span class="kx-note">${(x.nonDoc && x.ovice && x.ovice.active) ? `更新 ${esc(x.ovice.renew.replace("-", "/"))}` : x.renew ? `更新 ${esc(x.renew.replace("-", "/"))}` : ""}</span></div>`).join("") : '<div class="kx-empty">ありません</div>'}</div></div>`;
   document.body.appendChild(bg);
   const close = () => bg.remove();
   bg.addEventListener("click", (e) => { if (e.target === bg) close(); });
@@ -1713,7 +1714,7 @@ function kxRenewTableHtml(items, period, hlYm) {
 function kxWireRenewTable(root, items) {
   root.querySelectorAll("[data-rt]").forEach((b) => b.addEventListener("click", () => {
     const [ym, r] = b.dataset.rt.split("|"); const R = ["S", "A", "B", "C", "Z"];
-    kxCoListPopup(`${kxYmLabel(ym)} 更新・${r === "Z" ? "確度が未設定" : r}`, items.filter((x) => kxRenewIn(x, ym) && (r === "他" ? !R.includes(x.rank) : r === "計" ? true : x.rank === r)));
+    kxCoListPopup(`${kxYmLabel(ym)} 更新・${r === "Z" ? "確度が未設定" : r}`, items.filter((x) => kxRenewIn(x, ym) && (r === "他" ? !R.includes(x.rank) : r === "計" ? true : x.rank === r)), true);
   }));
 }
 function kxPeriodsOf(items) { const ps = [...new Set(items.map((x) => x.renew).filter(Boolean).map(kxPeriodOf))].sort((a, b) => b - a); const cur = kxPeriodOf(kxNowYm()); if (!ps.includes(cur)) ps.unshift(cur); return ps.sort((a, b) => b - a); }
@@ -2229,7 +2230,7 @@ function renderHomeV2() {
       const it = (lsData.items || []).find((y) => y.id === sel.dataset.homeNaown); if (it) it.naOwner = sel.value === sel.dataset.cs ? "" : sel.value; renderHomeV2(); } catch (e) { alert(e.message); } }); });
   box.querySelectorAll("button[data-ha]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); b.disabled = true; kxHomeAct(b).finally(() => { b.disabled = false; }); }));
   box.querySelectorAll("input[data-ha]").forEach((i) => { i.addEventListener("click", (e) => { e.stopPropagation(); try { i.showPicker(); } catch {} }); i.addEventListener("change", () => kxHomeAct(i)); });
-  box.querySelectorAll("[data-rm]").forEach((b) => b.addEventListener("click", () => { const m = b.dataset.rm; kxCoListPopup(`${kxYmLabel(m)} 更新`, docs.filter((x) => rnIn(x, m) && x.label !== "解約済み" && x.rank !== "F")); }));
+  box.querySelectorAll("[data-rm]").forEach((b) => b.addEventListener("click", () => { const m = b.dataset.rm; kxCoListPopup(`${kxYmLabel(m)} 更新`, docs.filter((x) => rnIn(x, m) && x.label !== "解約済み" && x.rank !== "F"), true); }));
   const rtm = box.querySelector("[data-rt-modal]"); if (rtm) rtm.addEventListener("click", () => kxRenewTableModal(docs));
   box.querySelectorAll("[data-miss]").forEach((b) => b.addEventListener("click", () => { const r = req.find((x) => x.key === b.dataset.miss); kxCoListPopup(`情報不足：${r.short || r.name}がない`, msItems.filter((x) => (x.missKeys || []).includes(r.key)).map((x) => ({ ...x, ...(items.find((y) => y.id === x.id) || {}) }))); }));
   box.querySelectorAll("[data-home-actown]").forEach((sel) => sel.addEventListener("change", async () => {
