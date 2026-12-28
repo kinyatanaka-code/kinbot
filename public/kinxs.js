@@ -38,6 +38,10 @@ function kxSurnameMap(names) {
 let kxSur = new Map();
 // 苗字：早見表（kxSur）に無い名前でも、空白の無い漢字4文字以上の名前は頭の2文字にする（「皆葉優ブラッド」→「皆葉」）（2026-11-07：ホームで苗字とフルネームが混ざっていた）
 const kxSurname = (n) => { if (!n) return ""; if (kxSur.has(n)) return kxSur.get(n); const t = String(n).normalize("NFKC").trim(); const b = t.split(/[\s　]+/)[0]; return /[\s　]/.test(t) ? b : (b.length >= 4 && /^[\p{Script=Han}]{2}/u.test(b) ? b.slice(0, 2) : b); };
+//   画面に出す人の名前は、ぜんぶ苗字だけ（2026-12-28 田中さん「フルネームと苗字だけがばらばらだから、苗字だけにそろえてほしい 全部」）。
+//   kxNm＝名前から苗字。kxPNm＝人を選ぶ一覧の名前（同じ苗字の人がほかにいるときだけ、見分けがつくようにフルネーム）。保存する値は変えない
+const kxNm = (n) => { const t = String(n == null ? "" : n); return !t || /@/.test(t) ? t : kxSurname(t) || t; };
+const kxPNm = (p, list) => { const f = String((p && p.name) || ""), k = kxNm(f); return (list || []).some((q) => q && q.email !== p.email && kxNm(q.name) === k) ? f : k; };
 // 検索：入れた文字を含む会社を全部出す（大文字・小文字、カタカナ・ひらがな、全角・半角、空白・記号の違いは気にしない。空白で区切ると全部を含むもの）
 function kxNormQ(t) {
   return String(t || "").normalize("NFKC").toLowerCase()
@@ -230,7 +234,7 @@ async function openCo(id) {
       <div class="kx-note" style="margin-top:6px" data-st>${x.rankAt ? `${new Date(x.rankAt).toLocaleString("ja-JP")} に ${esc(x.rankBy)} が変更` : "まだ決めていません"}</div></div>
     <div class="kx-sec kx-kv"><span>更新月</span><span>${esc(ymLabel(x.renew))}${x.left != null ? `（${x.left < 0 ? `${-x.left}日過ぎ` : `あと${x.left}日`}）` : ""}</span>
       <span>契約終了</span><span>${esc(x.end || "—")}${x.estimated ? "（計上日から推定）" : ""}</span><span>計上日</span><span>${esc(x.booked || "—")}</span>
-      <span>契約商品</span><span>${x.products.map(esc).join("<br>") || "—"}</span><span>CS担当</span><span>${esc(x.cs || "未定")}</span><span>FS担当</span><span>${esc(x.fs || "—")}</span></div>
+      <span>契約商品</span><span>${x.products.map(esc).join("<br>") || "—"}</span><span>CS担当</span><span>${esc(kxNm(x.cs) || "未定")}</span><span>FS担当</span><span>${esc(kxNm(x.fs) || "—")}</span></div>
     <div class="kx-sec"><div class="lb">変更の履歴</div><div class="kx-hist">${hist.length ? hist.map((h) => `<div>${esc(new Date(h.at).toLocaleString("ja-JP"))}　更新確度 ${esc(kxRk(h.from_v))} → <b>${esc(kxRk(h.to_v))}</b>（${esc(h.by_user || "")}${h.auto ? "・自動" : ""}）</div>`).join("") : "まだありません"}</div></div>
     <a class="kx-btn" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none" href="https://neo-media.my.salesforce.com/lightning/r/Account/${encodeURIComponent(x.id)}/view" target="_blank" rel="noopener">SFの取引先を開く ↗</a>
   </aside>`;
@@ -770,7 +774,7 @@ function kxStatusPane(d) {
   const view = `<section class="kx-c2 kx-view kx-stsum">
       <div class="kx-c2h"><b>ステータス</b><button type="button" class="kx-ed" data-read-all style="margin-left:auto">議事録・メールから読み取る</button><button type="button" class="kx-ed" data-edit style="margin-left:6px">編集</button></div>
       <div class="kx-stgrid">
-        <div class="cell"><span>CS担当</span><b>${st.cs ? esc(st.cs) : none}</b>${autoTag("cs")}</div>
+        <div class="cell"><span>CS担当</span><b>${st.cs ? esc(kxNm(st.cs)) : none}</b>${autoTag("cs")}</div>
         <div class="cell"><span>フェーズ</span><b>${kxPhTag(st.phase)}</b>${st.locked ? '<span class="kx-src">手で決めた</span>' : '<span class="kx-src">自動</span>'}</div>
         <div class="cell wide"><span>利用目的</span><b>${st.purpose ? esc(st.purpose) : none}</b>${autoTag("purpose")}</div>
         <div class="cell wide"><span>活用</span><b>${st.usage ? `<span class="kx-usage-v">${esc(st.usage)}</span>` : none}</b>${autoTag("usage")}</div>
@@ -789,7 +793,7 @@ function kxStatusPane(d) {
         const sur = (n) => String(n || "").normalize("NFKC").trim().split(/[\s　]+/)[0];
         let cur = st.cs || "";
         if (cur && !opts.includes(cur)) { const hit = opts.find((o) => sur(o) === sur(cur) || o.startsWith(sur(cur)) || sur(cur).startsWith(sur(o))); if (hit) cur = hit; else opts.push(cur); }
-        return `<select class="kx-in" data-st="cs_name"><option value="">（未定）</option>${opts.map((o) => `<option ${o === cur ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+        return `<select class="kx-in" data-st="cs_name"><option value="">（未定）</option>${opts.map((o) => `<option value="${esc(o)}" ${o === cur ? "selected" : ""}>${esc(kxNm(o))}</option>`).join("")}</select>`;
       })()}
       <label>利用目的</label><input class="kx-in" data-st="purpose" value="${esc(st.purpose || "")}" placeholder="例：採用サイト掲載・カジュアル面談" />
       <label>活用</label><div class="kx-usage">${usages.map((u) => `<button type="button" class="kx-us ${st.usage === u ? "on" : ""}" data-usage="${esc(u)}">${esc(u)}</button>`).join("")}</div>
@@ -829,7 +833,7 @@ function kxHeadExtra(d) {
   const sur = (n) => String(n || "").normalize("NFKC").trim().split(/[\s　]+/)[0];
   let cur = x.cs || "";
   if (cur && !opts.includes(cur)) { const hit = opts.find((o) => sur(o) === sur(cur) || o.startsWith(sur(cur)) || sur(cur).startsWith(sur(o))); if (hit) cur = hit; else opts.push(cur); }
-  return `<span class="kx-hx"><span class="kx-note">CS担当</span><select class="kx-hx-cs" data-hx-cs title="CS担当を変える（すぐ保存）"><option value="">（未定）</option>${opts.map((o) => `<option ${o === cur ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></span>`;
+  return `<span class="kx-hx"><span class="kx-note">CS担当</span><select class="kx-hx-cs" data-hx-cs title="CS担当を変える（すぐ保存）"><option value="">（未定）</option>${opts.map((o) => `<option value="${esc(o)}" ${o === cur ? "selected" : ""}>${esc(kxNm(o))}</option>`).join("")}</select></span>`;
 }
 // 社名のとなりの企業ID（押すとコピー）（2026-11-25 田中さん「会社名のとなりに企業IDをおいて」）
 function kxHeadId(d) {
@@ -924,7 +928,7 @@ async function openDetail(id, reuse, first) {
           <input class="kx-in" data-na value="${esc(x.na)}" placeholder="例：更新の打診（料金の比較資料を送る）" /></div>
         <div style="display:flex;gap:8px;margin-top:8px;align-items:center"><span class="kx-note">日時</span><input type="datetime-local" class="kx-in" data-due value="${esc(x.naAt ? new Date(new Date(x.naAt).getTime() + 9 * 3600000).toISOString().slice(0, 16) : (x.naDue ? `${x.naDue}T09:00` : ""))}" style="max-width:220px" /><span class="kx-note" data-na-st></span><button type="button" class="kx-btn" data-save-na style="margin-left:auto">保存</button></div></div>
       <div class="kx-sec"><div class="lb">メモ</div><textarea class="kx-in" data-memo rows="3">${esc(x.memo)}</textarea><div style="display:flex;margin-top:8px"><button type="button" class="kx-btn" data-save-memo style="margin-left:auto">メモを保存</button></div></div>
-      <div class="kx-sec kx-kv"><span>CS担当</span><span>${esc(x.cs || "未定")}</span><span>FS担当</span><span>${esc(x.fs || "—")}</span><span>最終接触</span><span>${x.lastTouch ? `${esc(fmtD(x.lastTouch))}（${x.sinceTouch}日前）` : "—"}</span><span>議事録</span><span>${x.meetings}件</span></div>
+      <div class="kx-sec kx-kv"><span>CS担当</span><span>${esc(kxNm(x.cs) || "未定")}</span><span>FS担当</span><span>${esc(kxNm(x.fs) || "—")}</span><span>最終接触</span><span>${x.lastTouch ? `${esc(fmtD(x.lastTouch))}（${x.sinceTouch}日前）` : "—"}</span><span>議事録</span><span>${x.meetings}件</span></div>
       ${x.kickBot ? `<a class="kx-btn" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none" href="/kinxs?p=cs&bot=${encodeURIComponent(x.kickBot)}">CS連携の企業カードを開く</a>` : ""}
       ${x.manual ? `<button type="button" class="kx-btn" data-del-user style="color:#8C1F1F;border-color:#F0C2BE">このユーザーを消す（手で追加したもの）</button>` : `<a class="kx-btn" style="display:inline-flex;align-items:center;justify-content:center;text-decoration:none" href="https://neo-media.my.salesforce.com/lightning/r/Account/${encodeURIComponent(x.id)}/view" target="_blank" rel="noopener">SFの取引先を開く ↗</a>`}
     </div>
@@ -939,13 +943,13 @@ async function openDetail(id, reuse, first) {
         const chg = d.timeline.filter((t) => t.kind === "label");
         const item = (t) => `<div class="it ${t.kind}" ${t.botId ? `data-mt="${esc(t.botId)}" role="button" tabindex="0" title="押すと議事録を開きます"` : ""}>
             <div class="t">${esc(t.title)}${t.botId ? ' <span class="kx-open">議事録を開く ›</span>' : ""}${t.url ? ` <a class="kx-mtlink" href="${esc(t.url)}" target="_blank" rel="noopener" data-noopen title="kinbotの議事録のページを別のタブで開く">kinbotで開く ↗</a>` : ""}</div>
-            <div class="m">${esc(fmt(t.at))}${t.owner ? `・${esc(t.owner)}` : ""}${(() => { const pm = t.botId && x.mtgSummary && x.mtgSummary.perMeeting && x.mtgSummary.perMeeting[t.botId]; return pm ? `<span class="v2-hwc">この回で決まった宿題：先方${pm.theirs}件／当社${pm.ours}件</span>` : ""; })()}</div>${t.summary ? `<div class="b">${esc(t.summary)}</div>` : ""}</div>`;
+            <div class="m">${esc(fmt(t.at))}${t.owner ? `・${esc(kxNm(t.owner))}` : ""}${(() => { const pm = t.botId && x.mtgSummary && x.mtgSummary.perMeeting && x.mtgSummary.perMeeting[t.botId]; return pm ? `<span class="v2-hwc">この回で決まった宿題：先方${pm.theirs}件／当社${pm.ours}件</span>` : ""; })()}</div>${t.summary ? `<div class="b">${esc(t.summary)}</div>` : ""}</div>`;
         const follow = main.filter((t) => t.kind !== "mtg" || t.phase === "フォロー");
         const pre = main.filter((t) => t.kind === "mtg" && t.phase !== "フォロー");
         const mainHtml = main.length ? `<div class="kx-mgrp"><div class="h">フォロー（キックオフ含めそれ以降）<span>${follow.filter((t) => t.kind === "mtg").length}件</span></div>${follow.length ? follow.map(item).join("") : '<div class="kx-note">まだありません</div>'}</div>
           <div class="kx-mgrp"><div class="h">商談（キックオフより前）<span>${pre.length}件</span></div>${pre.length ? pre.map(item).join("") : '<div class="kx-note">ありません</div>'}</div>`
           : `<div class="kx-note">まだありません。会社名が予定名に入った商談の議事録が、ここに自動で並びます</div>`;
-        const chgHtml = chg.length ? `<details class="kx-chg"><summary>変更の履歴（${chg.length}件）</summary><div class="kx-chg-list">${chg.map((t) => `<div class="c"><span class="w">${esc(fmt(t.at))}</span><b>${esc(t.title)}</b><span>${esc(t.summary)}</span><span class="who">${esc(t.owner || "")}</span></div>`).join("")}</div></details>` : "";
+        const chgHtml = chg.length ? `<details class="kx-chg"><summary>変更の履歴（${chg.length}件）</summary><div class="kx-chg-list">${chg.map((t) => `<div class="c"><span class="w">${esc(fmt(t.at))}</span><b>${esc(t.title)}</b><span>${esc(t.summary)}</span><span class="who">${esc(kxNm(t.owner))}</span></div>`).join("")}</div></details>` : "";
         return `<div class="kx-tl">${mainHtml}</div>${chgHtml}`;
       })()}
     </div>
@@ -1128,7 +1132,7 @@ async function openDetail(id, reuse, first) {
         const r = await api(`/api/kinxs/accounts/${encodeURIComponent(id)}/sf-opps${q ? `?q=${encodeURIComponent(q)}` : ""}`);
         const its = r.items || [];
         if (!its.length) { lkList.innerHTML = '<span class="kx-note">クロスの受注・追加商談が見つかりませんでした。名前を短くして探すか、商談のURLを貼ってください</span>'; return; }
-        lkList.innerHTML = its.map((c) => `<label class="kx-lk${c.kind === "追加商談" ? " xadd" : ""}"><input type="checkbox" data-lk-cb="${esc(c.id)}" ${c.same && c.kind !== "追加商談" ? "checked" : ""} /><div class="nm">${esc(c.name)}<span class="kx-src" style="${c.kind === "追加商談" ? "background:#F0EAFB;color:#523490" : ""}">${esc(c.kind || "クロス")}</span>${c.same ? '<span class="kx-src">取引先名が同じ</span>' : ""}<small>${esc(c.account)}・${esc(c.stage)}${c.booked ? `・受注 ${esc(c.booked.replace(/-/g, "/"))}` : ""}${c.owner ? `・FS ${esc(c.owner)}` : ""}</small></div></label>`).join("")
+        lkList.innerHTML = its.map((c) => `<label class="kx-lk${c.kind === "追加商談" ? " xadd" : ""}"><input type="checkbox" data-lk-cb="${esc(c.id)}" ${c.same && c.kind !== "追加商談" ? "checked" : ""} /><div class="nm">${esc(c.name)}<span class="kx-src" style="${c.kind === "追加商談" ? "background:#F0EAFB;color:#523490" : ""}">${esc(c.kind || "クロス")}</span>${c.same ? '<span class="kx-src">取引先名が同じ</span>' : ""}<small>${esc(c.account)}・${esc(c.stage)}${c.booked ? `・受注 ${esc(c.booked.replace(/-/g, "/"))}` : ""}${c.owner ? `・FS ${esc(kxNm(c.owner))}` : ""}</small></div></label>`).join("")
           + `<div style="display:flex;justify-content:flex-end"><button type="button" class="kx-btn kx-pri" data-lk-sel>選んだ商談と紐づける</button></div>`;
         lkList.querySelector("[data-lk-sel]").addEventListener("click", () => { const ids = [...lkList.querySelectorAll("[data-lk-cb]:checked")].map((cb) => cb.dataset.lkCb); if (!ids.length) { alert("商談を選んでください"); return; } doLink(ids, `商談${ids.length}件`); });
       } catch (e) { lkList.innerHTML = `<span class="kx-note">探せませんでした：${esc(e.message)}</span>`; }
@@ -1232,7 +1236,7 @@ async function openMeeting(botId) {
   const known = ["overview", "key_points", "agreements", "customer_concerns", "action_items"];
   const extra = Object.entries(sm).filter(([k, v]) => !known.includes(k) && Array.isArray(v) && v.length && v.every((x) => typeof x === "string")).slice(0, 4);
   bg.querySelector(".kx-mt").innerHTML = `
-    <div style="display:flex;align-items:flex-start;gap:10px"><div><h3>${esc(m.title || "（題名なし）")}</h3><div class="kx-note">${esc(new Date(m.at).toLocaleString("ja-JP"))}${m.owner ? `・${esc(m.owner)}` : ""}</div></div>
+    <div style="display:flex;align-items:flex-start;gap:10px"><div><h3>${esc(m.title || "（題名なし）")}</h3><div class="kx-note">${esc(new Date(m.at).toLocaleString("ja-JP"))}${m.owner ? `・${esc(kxNm(m.owner))}` : ""}</div></div>
       <button type="button" class="kx-btn" data-x style="margin-left:auto">閉じる</button></div>
     <div data-video class="kx-video"><div class="kx-note">録画を探しています…</div></div>
     ${sm.overview ? `<h4>概要</h4><p>${esc(sm.overview)}</p>` : ""}
@@ -1331,7 +1335,7 @@ async function imRun(dryRun) {
     st.textContent = `${dryRun ? "プレビュー：" : "反映しました："}一致 ${r.matched}社・${$("imCreate").checked ? `新しく追加 ${r.created}社・` : ""}スキップ ${r.skipped}件`;
     $("imPrevBox").style.display = "block";
     $("imPrev").innerHTML = `<div class="ls-grid" style="grid-template-columns:minmax(200px,1.6fr) minmax(200px,1.6fr) minmax(140px,1fr) 100px 70px minmax(110px,1fr) 130px;min-width:1000px">${["CS管理ボードの企業名", "kinXsの会社", "結果", "更新月", "確度", "CS担当", "本番サイト"].map((h) => `<div class="ls-h">${h}</div>`).join("")}` +
-      r.items.map((x) => `<div class="ls-r" style="cursor:default">${esc(x.name)}</div><div class="ls-r" style="cursor:default">${esc(x.match || "—")}</div><div class="ls-r ${x.status === "一致" ? "ok-t" : x.status.startsWith("新しく") ? "mid-t" : "ng-t"}" style="cursor:default">${esc(x.status)}</div><div class="ls-r" style="cursor:default">${esc(x.renew ? x.renew.replace("-", "/") : "—")}</div><div class="ls-r" style="cursor:default">${x.rank ? `<span class="kx-rank r-${x.rank}">${kxRk(x.rank)}</span>` : "—"}</div><div class="ls-r" style="cursor:default">${esc(x.cs || "—")}</div><div class="ls-r" style="cursor:default;font-size:11.5px">${x.prod ? `${esc(x.prod)}へ` : "—"}</div>`).join("") + `</div>`;
+      r.items.map((x) => `<div class="ls-r" style="cursor:default">${esc(x.name)}</div><div class="ls-r" style="cursor:default">${esc(x.match || "—")}</div><div class="ls-r ${x.status === "一致" ? "ok-t" : x.status.startsWith("新しく") ? "mid-t" : "ng-t"}" style="cursor:default">${esc(x.status)}</div><div class="ls-r" style="cursor:default">${esc(x.renew ? x.renew.replace("-", "/") : "—")}</div><div class="ls-r" style="cursor:default">${x.rank ? `<span class="kx-rank r-${x.rank}">${kxRk(x.rank)}</span>` : "—"}</div><div class="ls-r" style="cursor:default">${esc(kxNm(x.cs) || "—")}</div><div class="ls-r" style="cursor:default;font-size:11.5px">${x.prod ? `${esc(x.prod)}へ` : "—"}</div>`).join("") + `</div>`;
     $("imApply").disabled = !dryRun;
     if (!dryRun) $("imApply").disabled = true;
   } catch (e) { st.textContent = "できませんでした：" + e.message; }
@@ -1879,7 +1883,7 @@ function kh4Pub() {
   const me = kxSurname(window.__kxMe || "") || "";
   const infoOf = (x) => { if (!kxIsOnb(x)) return kxDelivInfo(x); const n = kxOnbDays(x); return { days: n ?? -1, label: n == null ? "受注日が不明" : `受注から ${n}日` }; };
   const rowsOf = (list) => list.map((x) => ({ di: infoOf(x), x })).sort((a, b) => b.di.days - a.di.days)
-    .map(({ di, x }) => ({ name: x.name, sub: x.cs ? `CS ${x.cs}` : "", right: di.label, open: () => openDetail(x.id) }));
+    .map(({ di, x }) => ({ name: x.name, sub: x.cs ? `CS ${kxNm(x.cs)}` : "", right: di.label, open: () => openDetail(x.id) }));
   for (const [id, title, tab, test, note] of [["kh4Pub", "未掲載", "nopl", kxIsNopl, ""], ["kh4Onb", "オンボーディング中", "onb", kxIsOnb, "納品前も含む"]]) {
     const el = $(id); if (!el) continue;
     const all = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && test(x) && (!scopeMe || !me || kxSurname(x.cs) === me));
@@ -1918,7 +1922,7 @@ async function kh4Ps() {
     //   ホームでは、押すと会社の一覧をモーダルで出す（2026-12-03 田中さん）。行を押すと SF の商談を開く
     const md0 = (d) => d ? `${Number(String(d).slice(5, 7))}/${Number(String(d).slice(8, 10)) || ""}`.replace(/\/$/, "月") : "";
     const yen0 = (a) => a ? `${Math.round(a / 10000).toLocaleString()}万円` : "";
-    const rowsOf = (list, right) => list.map((x) => ({ name: x.account || x.name, sub: [x.owner, (x.plans || []).join("・"), x.stage].filter(Boolean).join("・"), right: right(x), open: x.id ? () => window.open(`https://neo-media.lightning.force.com/lightning/r/Opportunity/${encodeURIComponent(x.id)}/view`, "_blank", "noopener") : null }));
+    const rowsOf = (list, right) => list.map((x) => ({ name: x.account || x.name, sub: [kxNm(x.owner), (x.plans || []).join("・"), x.stage].filter(Boolean).join("・"), right: right(x), open: x.id ? () => window.open(`https://neo-media.lightning.force.com/lightning/r/Opportunity/${encodeURIComponent(x.id)}/view`, "_blank", "noopener") : null }));
     const sets = [
       ["見積送付", items.filter((x) => inM(x.quote)).sort((a, b) => String(b.quote).localeCompare(String(a.quote))), (x) => `送付 ${md0(x.quote)}`],
       ["サーカス送付", sarL.slice().sort((a, b) => String(b.circusSent).localeCompare(String(a.circusSent))), (x) => `サーカス送付 ${md0(x.circusSent)}`],
@@ -2049,7 +2053,7 @@ function kh2RenderTasks(d, who) {
     const who = (() => { const pp = window.__kxPeople || []; const cur = String(t0.owner || "").toLowerCase(); const nm = t0.ownerName || (d.all ? "" : "自分");
       const canMove = (t0.kind === "次回アクション" && t0.accountId) || (t0.id && !String(t0.key || "").startsWith("auto:")) || (t0.id && /（自動）|Claude/.test(String(t0.src || "")));
       if (!canMove || !pp.length) return `<span class="who">${esc(nm)}</span>`;
-      return `<label class="who h2-who" data-noopen title="押すとほかの人に移せます">${esc(nm || "担当")}<select data-tk-who="${i0}"><option value="">移す人を選ぶ</option>${kxCsPeople(pp, cur).map((p0) => `<option value="${esc(p0.email)}" ${p0.email === cur ? "selected" : ""}>${esc(p0.name)}</option>`).join("")}</select></label>`; })();
+      return `<label class="who h2-who" data-noopen title="押すとほかの人に移せます">${esc(nm || "担当")}<select data-tk-who="${i0}"><option value="">移す人を選ぶ</option>${kxCsPeople(pp, cur).map((p0) => `<option value="${esc(p0.email)}" ${p0.email === cur ? "selected" : ""}>${esc(kxPNm(p0, pp))}</option>`).join("")}</select></label>`; })();
     return `<div class="h2-li h2-tkrow" data-tk="${i0}" ${t0.accountId ? `data-tk-open="${esc(t0.accountId)}"` : ""} role="button" tabindex="0"><label class="${dcls} edit" data-noopen title="押すと期日を変えられます">${dl}${em}<input type="date" data-tk-due="${i0}" value="${esc(t0.due || "")}" aria-label="期日を変える"></label><span class="co">${x ? kxLogoMini(x) : ""}<b>${esc(t0.account || "（会社なし）")}</b></span><span class="what">${esc(t0.title)}<small class="h2-src">${esc(t0.kind === "次回アクション" ? "次回アクション" : lbl(t0.src))}</small></span>${who}<span class="h2-ops" data-noopen>${d.mine || t0.owner || (t0.kind === "次回アクション" && t0.accountId) || t0.id ? `<button type="button" class="h2-op done" data-tk-done title="${d.mine ? "済みにする" : `${esc(t0.ownerName || "担当")}さんのタスクを済みにする`}">✓ 済み</button>` : ""}${(t0.kind === "次回アクション" && t0.accountId) || (t0.id && !String(t0.key || "").startsWith("auto:")) || ((d.mine || t0.owner) && t0.key) ? '<button type="button" class="h2-del" data-tk-del title="このタスクを消す" aria-label="消す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9.5 7V5.2c0-.7.5-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7"/><path d="M6.5 7l.9 11.6c.1 1 .9 1.9 2 1.9h5.2c1 0 1.9-.8 2-1.9L17.5 7"/><path d="M10.3 11v5.5M13.7 11v5.5"/></svg></button>' : ""}</span></div>`; };
   box.innerHTML = `<div class="kx-note kx-gt-row" style="padding:2px 4px 6px"><span>${d.all ? "全員" : d.mine ? "自分" : esc(who)}のタスク（期限の近い順）</span>${d.mine ? `<span data-gt-slot>${_gt ? gtBtnHtml() : ""}</span>` : ""}</div><div class="h2-list">` + (items.length ? items.map((t0, i0) => row(t0, i0)).join("") : '<div class="kx-empty">タスクはありません 🎉</div>') + "</div>";
   box.querySelectorAll("[data-tk-open]").forEach((el) => el.addEventListener("click", (e) => { if (e.target.closest("[data-noopen], button, select, label")) return; openDetail(el.dataset.tkOpen, null, "task"); }));
@@ -2057,12 +2061,12 @@ function kh2RenderTasks(d, who) {
   box.querySelectorAll("[data-tk-who]").forEach((sel) => sel.addEventListener("change", async () => {
     const t0 = items[Number(sel.dataset.tkWho)]; const em = sel.value; if (!em) return;
     const p0 = (window.__kxPeople || []).find((q) => q.email === em);
-    if (!confirm(`「${t0.title}」を${p0 ? p0.name : em}さんに移しますか？`)) { sel.value = ""; return; }
+    if (!confirm(`「${t0.title}」を${p0 ? kxNm(p0.name) : em}さんに移しますか？`)) { sel.value = ""; return; }
     // 託したら、その場ですぐ自分の一覧から消す（全員のときは担当の名前だけ変える）。うまくいかなければ戻す（2026-11-13 田中さん）
     const li = sel.closest("[data-tk]"); const lab = sel.closest("label"); const prevName = lab ? lab.firstChild && lab.firstChild.nodeValue : "";
     if (d.all) { if (lab && lab.firstChild) lab.firstChild.nodeValue = p0 ? kxSurname(p0.name) || p0.name : em; }
     else if (li) { li.classList.add("gone"); kh2.tkN = Math.max(0, (kh2.tkN || 1) - 1); const nb = document.querySelector("[data-tk-n]"); if (nb) nb.textContent = kh2.tkN; if (kh2.tkOverSet && kh2.tkOverSet.has(t0)) { kh2.tkOverSet.delete(t0); kh2.tkOver = Math.max(0, (kh2.tkOver || 1) - 1); kxTkOverPaint(); } setTimeout(() => { li.style.display = "none"; }, 260); }
-    if (typeof kxDoneToast === "function") kxDoneToast(`${p0 ? p0.name : em}さんに移しました`);
+    if (typeof kxDoneToast === "function") kxDoneToast(`${p0 ? kxNm(p0.name) : em}さんに移しました`);
     try {
       if (t0.kind === "次回アクション" && t0.accountId) await api(`/api/kinxs/accounts/${encodeURIComponent(t0.accountId)}`, { method: "PUT", body: JSON.stringify({ na_owner: em }) });
       else await api(`/api/kinxs/tasks/${t0.id}`, { method: "PUT", body: JSON.stringify({ assignee: em }) });
@@ -2211,12 +2215,12 @@ function renderHomeV2() {
         // キックオフ未実施・検収書も、担当を押すとほかの人に割り振れる（2026-11-13 田中さん）
         if ((a.kind === "キックオフ未実施" || a.kind === "検収書 未回収") && ppl.length && !window.KX_COPY) {
           const ao = (window.__kxActOwner || {})[`${x.id}:${a.kind}`] || ""; const nm2 = kxActWho(x, a); const cur2 = ao || csEm;
-          return `<label class="who h2-who" data-noopen title="押すと担当を割り振れます">${esc(nm2)}<select data-home-actown="${esc(x.id)}" data-kind="${esc(a.kind)}" data-cs="${esc(csEm)}">${kxCsPeople(ppl, cur2).map((p0) => `<option value="${esc(p0.email)}" ${p0.email === cur2 ? "selected" : ""}>${esc(p0.name)}${p0.email === csEm ? "（CS担当）" : ""}</option>`).join("")}</select></label>`;
+          return `<label class="who h2-who" data-noopen title="押すと担当を割り振れます">${esc(nm2)}<select data-home-actown="${esc(x.id)}" data-kind="${esc(a.kind)}" data-cs="${esc(csEm)}">${kxCsPeople(ppl, cur2).map((p0) => `<option value="${esc(p0.email)}" ${p0.email === cur2 ? "selected" : ""}>${esc(kxPNm(p0, ppl))}${p0.email === csEm ? "（CS担当）" : ""}</option>`).join("")}</select></label>`;
         }
         if (!a.na || !ppl.length || window.KX_COPY) return `<span class="who">${esc(nm)}</span>`;
         // 次回アクションの行は、担当を押すと別の人に移せる（2026-11-11 田中さん）
         const cur = x.naOwner || csEm;
-        return `<label class="who h2-who" data-noopen title="押すと担当を移せます">${esc(nm)}<select data-home-naown="${esc(x.id)}" data-cs="${esc(csEm)}">${kxCsPeople(ppl, cur).map((p0) => `<option value="${esc(p0.email)}" ${p0.email === cur ? "selected" : ""}>${esc(p0.name)}${p0.email === csEm ? "（CS担当）" : ""}</option>`).join("")}</select></label>`; })()}<span class="h2-ops" data-noopen>${(() => { const k = a.kind === "キックオフ未実施" ? "ko" : a.kind === "検収書 未回収" ? "ks" : a.measure ? "me" : a.na ? "na" : ""; if (!k) return "";
+        return `<label class="who h2-who" data-noopen title="押すと担当を移せます">${esc(nm)}<select data-home-naown="${esc(x.id)}" data-cs="${esc(csEm)}">${kxCsPeople(ppl, cur).map((p0) => `<option value="${esc(p0.email)}" ${p0.email === cur ? "selected" : ""}>${esc(kxPNm(p0, ppl))}${p0.email === csEm ? "（CS担当）" : ""}</option>`).join("")}</select></label>`; })()}<span class="h2-ops" data-noopen>${(() => { const k = a.kind === "キックオフ未実施" ? "ko" : a.kind === "検収書 未回収" ? "ks" : a.measure ? "me" : a.na ? "na" : ""; if (!k) return "";
         const dat = `data-ha="${k}" data-id="${esc(x.id)}" data-mkey="${esc(a.measure || "")}" data-ym="${esc(a.ym || "")}" data-at="${esc(x.naAt || "")}"`;
         // ボタンの言葉は「✓ 済み」にそろえる（2026-11-11 田中さん：実施済み／済みが分かりにくい）。何が起きるかは、指を置くと出る説明に
         return `<button type="button" class="h2-op done" ${dat} data-do="done" title="${k === "ko" ? "キックオフMTGをやったことにします（実施日＝今日）" : k === "ks" ? "検収書を回収したことにします（回収日＝今日）" : "この次回アクションを終えたことにします"}">✓ 済み</button>`; })()}</span></div>`).join("") || (kf === "ks" && ksDoneRows.length ? "" : '<div class="kx-empty">ありません 🎉</div>')}${kf === "ks" && ksDoneRows.length ? `<div class="h2-ks-done-h">${Number(kxThisYm.slice(5))}月の検収書 回収済み ${ksDoneRows.length}社</div>${ksDoneRows.map((x) => `<div class="h2-li h2-ks-done" data-open="${esc(x.id)}" role="button" tabindex="0"><span class="h2-due">${x.kenshuOn ? `${Number(String(x.kenshuOn).slice(5, 7))}/${Number(String(x.kenshuOn).slice(8, 10))}` : "済み"}</span><span class="co">${kxLogoMini(x)}<b>${esc(x.name)}</b></span><span class="what">検収書 ${esc(x.kenshuSt === "対象外" ? "対象外" : "回収済み")}</span><span class="who">${esc(kxSurname(x.cs) || "CS未定")}</span></div>`).join("")}` : ""}</div>
@@ -2259,12 +2263,12 @@ function renderHomeV2() {
   box.querySelectorAll("[data-miss]").forEach((b) => b.addEventListener("click", () => { const r = req.find((x) => x.key === b.dataset.miss); kxCoListPopup(`情報不足：${r.short || r.name}がない`, msItems.filter((x) => (x.missKeys || []).includes(r.key)).map((x) => ({ ...x, ...(items.find((y) => y.id === x.id) || {}) }))); }));
   box.querySelectorAll("[data-home-actown]").forEach((sel) => sel.addEventListener("change", async () => {
     const id = sel.dataset.homeActown, kind = sel.dataset.kind, em = sel.value, cs = sel.dataset.cs || ""; const p0 = (window.__kxPeople || []).find((q) => q.email === em);
-    if (!confirm(`「${kind}」を${p0 ? p0.name : em}さんに割り振りますか？`)) { renderHomeV2(); return; }
+    if (!confirm(`「${kind}」を${p0 ? kxNm(p0.name) : em}さんに割り振りますか？`)) { renderHomeV2(); return; }
     const map = { ...(window.__kxActOwner || {}) }; const k = `${id}:${kind}`; const prev = map[k]; if (em && em !== cs) map[k] = em; else delete map[k]; window.__kxActOwner = map;
     // 移したら、自分の一覧からはすぐ消す（2026-11-13 田中さん）。そのあと描き直して数もそろえる
     { const li = sel.closest(".h2-li"); const me0 = kxSurname(window.__kxMe || ""); const to0 = p0 ? kxSurname(p0.name) : ""; if (li && me0 && to0 !== me0) { li.style.transition = "opacity .25s, transform .25s"; li.style.opacity = ".2"; li.style.transform = "translateX(12px)"; } }
     setTimeout(() => renderHomeV2(), 280);
-    if (typeof kxDoneToast === "function") kxDoneToast(`${p0 ? p0.name : em}さんに割り振りました`);
+    if (typeof kxDoneToast === "function") kxDoneToast(`${p0 ? kxNm(p0.name) : em}さんに割り振りました`);
     try { await api("/api/kinxs/act-owner", { method: "PUT", body: JSON.stringify({ id, kind, email: em && em !== cs ? em : "" }) }); }
     catch (e) { alert("割り振れませんでした：" + e.message); const m2 = { ...(window.__kxActOwner || {}) }; if (prev) m2[k] = prev; else delete m2[k]; window.__kxActOwner = m2; renderHomeV2(); }
   }));
@@ -2757,7 +2761,7 @@ function renderCallV2() {
     row.querySelectorAll("[data-f]").forEach((el) => el.addEventListener("change", () => kcSave(row, { [el.dataset.f]: el.value }, { [el.dataset.f === "na_date" ? "naDate" : el.dataset.f]: el.value })));
   });
   const c1 = scope.querySelector("[data-kc-csv]"); if (c1) c1.addEventListener("click", () => kpCsv(`電話フォロー_${d.period}期_月別.csv`, ["月", "電話の理由", "対象", "未対応", "架電済み（不在）", "対応中", "完了", "完了率", "良好", "普通", "懸念あり"], d.months.map((m) => [m.ym, m.reasons.join("・"), m.total, m.counts["未対応"] || 0, m.counts["架電済み（不在）"] || 0, m.counts["対応中"] || 0, m.done, m.total ? Math.round((m.done / m.total) * 100) + "%" : "", m.results["良好"] || 0, m.results["普通"] || 0, m.results["懸念あり"] || 0])));
-  const c2 = scope.querySelector("[data-kc-csv2]"); if (c2) c2.addEventListener("click", () => { const ms = ((kc.plan && kc.plan.measures) || []).filter((x) => x.call); kpCsv(`電話フォロー_${kc.ym}.csv`, ["企業名", "電話の理由", "担当", "電話番号", "ステータス", "架電回数", "最終架電日", "結果", "メモ・次のアクション", "NA日"], ms.flatMap((x) => x.rows.map((r) => [r.name, x.reason, r.cs, ((kc.inf || {})[r.id] || {}).phone || "", r.status, r.calls, r.lastCall, r.result, r.memo, r.naDate]))); });
+  const c2 = scope.querySelector("[data-kc-csv2]"); if (c2) c2.addEventListener("click", () => { const ms = ((kc.plan && kc.plan.measures) || []).filter((x) => x.call); kpCsv(`電話フォロー_${kc.ym}.csv`, ["企業名", "電話の理由", "担当", "電話番号", "ステータス", "架電回数", "最終架電日", "結果", "メモ・次のアクション", "NA日"], ms.flatMap((x) => x.rows.map((r) => [r.name, x.reason, kxNm(r.cs), ((kc.inf || {})[r.id] || {}).phone || "", r.status, r.calls, r.lastCall, r.result, r.memo, r.naDate]))); });
 }
 
 // 起動（年間施策・電話フォロー）。let の変数を使うので、いちばん最後で呼ぶ
@@ -2779,7 +2783,7 @@ function kpTargetsHtml(me) {
     <div class="v2-big" style="margin-top:4px">${["", "対象", "要確認", "送れない", "対象外"].map((s) => `<button type="button" class="v2-chip ${kp.jf === s ? "red" : ""}" data-jf="${s}">${s || "すべて"}</button>`).join("")}</div>
     <div class="v2-tbl" style="max-height:520px"><div class="v2-tr h dl2"><span><input type="checkbox" data-chk-all /></span><span>取引先名</span><span>プラン</span><span>担当者</span><span>メール</span><span>電話</span><span>郵便番号</span><span>住所</span><span>商談所有者</span><span>確認</span><span>判定</span></div>
     ${rows.map((r) => `<div class="v2-tr dl2" data-sid="${esc(r.id)}"><span><input type="checkbox" data-chk="${esc(r.id)}" ${kp.chk.has(r.id) ? "checked" : ""}/></span><span class="co" data-open="${esc(r.id)}" role="button" tabindex="0">${esc(r.name)}</span><span class="kx-note">${esc((r.products || []).slice(0, 1).join(""))}</span><span>${esc(r.contact || "—")}</span><span class="sm">${esc(r.email || "—")}</span><span class="sm">${esc(r.phone || "—")}</span>
-      <span><input class="kx-in sm" data-sd="postal" value="${esc(r.postal || "")}" placeholder="〒" /></span><span><input class="kx-in sm" data-sd="address" value="${esc(r.address || "")}" placeholder="住所" title="${r.sendEdited ? "kinXsで直した送付先（SFの取り込みで消えません）" : "SFの請求先"}" /></span><span>${esc(r.owner || "—")}</span>
+      <span><input class="kx-in sm" data-sd="postal" value="${esc(r.postal || "")}" placeholder="〒" /></span><span><input class="kx-in sm" data-sd="address" value="${esc(r.address || "")}" placeholder="住所" title="${r.sendEdited ? "kinXsで直した送付先（SFの取り込みで消えません）" : "SFの請求先"}" /></span><span>${esc(kxNm(r.owner) || "—")}</span>
       <span><select class="kx-in sm" data-sd="check">${["", "確認OK", "修正必要", "対象外"].map((s) => `<option value="${s}" ${s === (r.check || "") ? "selected" : ""}>${s || "未確認"}</option>`).join("")}</select></span><span><span class="v2-j ${J[r.j]}">${esc(r.j)}</span>${r.why ? `<small>${esc(r.why)}</small>` : ""}</span></div>`).join("") || '<div class="kx-empty">ありません</div>'}</div>
     <div class="v2-dl-acts"><input class="kx-in" data-sheet placeholder="DOCユーザーリストのURL（一度入れれば覚えます）" style="min-width:280px" /><button type="button" class="kx-btn kx-pri" data-dl-sheet>スプレッドシートに書き出す（新しいタブ）</button><button type="button" class="kx-btn" data-dl-csv>CSVで書き出す</button>${me.key === "letter" ? '<button type="button" class="kx-btn" data-dl-wait>選んだ企業を「送付待ち」にする</button><button type="button" class="kx-btn" data-dl-done>選んだ企業を「送付済み」にする</button>' : me.ch === "郵送" ? '<button type="button" class="kx-btn" data-dl-done>選んだ企業を「発送済み」にする</button>' : '<button type="button" class="kx-btn" data-dl-done>選んだ企業を「完了」にする</button>'}<button type="button" class="kx-btn" data-dl-out>選んだ企業を「対象外」にする</button><span class="kx-note" data-dl-st></span></div>
     <div class="kx-note">郵便番号・住所はSFの請求先です。ここで直すと kinXs の送付先として残り、SFの取り込みで消えません（SFには書き戻しません）。③ メールの一斉配信（テンプレート・差し込み・予約・開封の数）は、このあと足します。</div>`;
@@ -2796,7 +2800,7 @@ function kpWireTargets(box, me) {
     catch (e) { el.style.borderColor = "#C43D3D"; alert(e.message); }
   }));
   const sel = () => kp.tg.rows.filter((r) => kp.chk.size ? kp.chk.has(r.id) : (!kp.jf || r.j === kp.jf));
-  const table = () => [["プラン", "取引先名", "担当者の苗字", "担当者の名前", "メール", "電話", "郵便番号", "住所", "商談所有者", "判定", "理由"], ...sel().map((r) => [(r.products || []).join("・"), r.name, ...kxNameParts(r.contact), r.email || "", r.phone || "", r.postal || "", r.address || "", r.owner || "", r.j, r.why || ""])];
+  const table = () => [["プラン", "取引先名", "担当者の苗字", "担当者の名前", "メール", "電話", "郵便番号", "住所", "商談所有者", "判定", "理由"], ...sel().map((r) => [(r.products || []).join("・"), r.name, ...kxNameParts(r.contact), r.email || "", r.phone || "", r.postal || "", r.address || "", kxNm(r.owner), r.j, r.why || ""])];
   const csvB = box.querySelector("[data-dl-csv]"); if (csvB) csvB.addEventListener("click", () => { const t = table(); kpCsv(`${kp.ym}_${me.name}対象.csv`, t[0], t.slice(1)); });
   const shB = box.querySelector("[data-dl-sheet]"); if (shB) shB.addEventListener("click", async () => {
     const st = box.querySelector("[data-dl-st]"); st.textContent = "　書き出しています…";
@@ -2823,7 +2827,7 @@ function psFitList() {
 window.addEventListener("resize", () => { if (document.querySelector("#vPsBody .ps-list")) psFitList(); });
 // 営業担当（PS 側の担当）の列（2026-12-24 田中さん）。kinbot で選んだ人が先。無ければ Salesforce の「社内代理店営業担当」の名前を出す
 function psRepCell(x) {
-  const r = x.rep, co = esc(x.account || x.name), nm = r ? r.name : x.ps || "";
+  const r = x.rep, co = esc(x.account || x.name), nm = kxNm(r ? r.name : x.ps || "");
   if (!nm) return `<button type="button" class="ps-rp-add" data-rep="${co}">＋ 担当を選ぶ</button>`;
   const dep = r ? [r.dept, r.title === "一般" ? "" : r.title].filter(Boolean).join("・") : "";
   return `<button type="button" class="ps-rp" data-rep="${co}"${r ? ' data-has="1"' : ""} title="${r ? esc(r.email) : "Salesforce に入っている担当です"}（押すと変えられます）"><b>${esc(nm)}</b>${dep ? `<span>${esc(dep)}</span>` : ""}</button>`;
@@ -2844,7 +2848,7 @@ function psRepPick(btn) {
       const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || "変えられませんでした");
       const d2 = await (await fetch("/api/kinxs/ps")).json(); if (d2.ok) { _psItems = d2.items || []; _psHidden = d2.hidden || []; try { localStorage.setItem("kxPs", JSON.stringify({ items: _psItems })); } catch {} }
       close(); const l0 = document.querySelector("#vPsBody .ps-list"), y = l0 ? l0.scrollTop : 0; await renderPs(); const l1 = document.querySelector("#vPsBody .ps-list"); if (l1) l1.scrollTop = y;
-      if (window.kbToast) window.kbToast(p ? `${co} の営業担当を ${(d.rep || p).name} にしました` : `${co} の営業担当を外しました`);
+      if (window.kbToast) window.kbToast(p ? `${co} の営業担当を ${kxNm((d.rep || p).name)} にしました` : `${co} の営業担当を外しました`);
     } catch (e) { alert(e.message); pop.querySelectorAll("button").forEach((b) => { b.disabled = false; }); }
   };
   const find = () => {
@@ -2921,7 +2925,7 @@ async function renderPs(force) {
   const neoUrl = (x) => `https://neo-crm.net/corp_search#kbsf=${encodeURIComponent(x.accountId || "")}&kbq=${encodeURIComponent(x.account || "")}&kbname=${encodeURIComponent(x.account || "")}`;
   //   案件一覧：企業名・提案プラン・見積送付・ネオステ・サーカス・SFステージ・ネクストアクション（2026-11-30 田中さん）
   const list = `<div class="ps-list"><table class="ps-t"><thead><tr><th>企業名</th><th>営業担当</th><th>提案プラン</th><th>見積送付</th><th>ネオステ</th><th>サーカス</th><th>SFステージ</th><th>ネクストアクション</th></tr></thead><tbody>${rows.map((x) => `<tr>`
-      + `<td>${x.id ? `<a href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(x.id)}/view" target="_blank" rel="noopener" title="Salesforce でこの商談を開く" class="ps-co">${esc(x.display || x.account || x.name)}</a>` : `<span class="ps-co" title="シートから取り込んだ会社（SF の PS 商談はまだありません）">${esc(x.display || x.account || x.name)}</span>`}<button type="button" class="ps-qdel ps-ren" data-ren="${esc(x.account || x.name)}" data-cur="${esc(x.display || x.account || x.name)}" title="企業名を変える（この一覧での見せ方だけ。Salesforce などの元の名前は変えません）" aria-label="企業名を変える"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 6.5l3 3"/></svg></button><div class="ps-sub">${esc(x.owner)}${x.kind ? `・${esc(x.kind)}` : ""}${x.amount ? `・${yen(x.amount)}` : ""}</div></td>`
+      + `<td>${x.id ? `<a href="https://neo-media.lightning.force.com/lightning/r/Opportunity/${esc(x.id)}/view" target="_blank" rel="noopener" title="Salesforce でこの商談を開く" class="ps-co">${esc(x.display || x.account || x.name)}</a>` : `<span class="ps-co" title="シートから取り込んだ会社（SF の PS 商談はまだありません）">${esc(x.display || x.account || x.name)}</span>`}<button type="button" class="ps-qdel ps-ren" data-ren="${esc(x.account || x.name)}" data-cur="${esc(x.display || x.account || x.name)}" title="企業名を変える（この一覧での見せ方だけ。Salesforce などの元の名前は変えません）" aria-label="企業名を変える"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#1d9e75" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M13.5 6.5l3 3"/></svg></button><div class="ps-sub">${esc(kxNm(x.owner))}${x.kind ? `・${esc(x.kind)}` : ""}${x.amount ? `・${yen(x.amount)}` : ""}</div></td>`
       + `<td>${psRepCell(x)}</td>`
       + `<td>${(x.plans || []).length ? x.plans.map((p0) => `<span class="ps-plan">${esc(p0)}</span>`).join("") : '<span class="ps-sub">-</span>'}</td>`
       + `<td>${x.quote ? `<span class="ps-st won">送付 ${x.quoteMonthOnly ? `${Number(x.quote.slice(5, 7))}月` : md(x.quote)}</span><button type="button" class="ps-qdel" data-qdel="${esc(x.account || x.name)}" data-qd="${esc(x.quote)}" title="この見積送付を一覧から消します（シート・カレンダー・Salesforce の元は消しません。下の「消した見積送付」から戻せます）" aria-label="見積送付を消す"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` : '<span class="ps-sub">まだ</span>'}</td>`
@@ -3076,7 +3080,7 @@ function kxPubCard(x, tab, urg) {
     ${urg ? `<div class="pl-ugl">${urg.rank ? `<select class="pl-rsel r${esc(x.pubRank || "0")}" data-prank="${esc(x.id)}" title="緊急度を選ぶ" aria-label="緊急度">${PL_RANKS.map(([k, l]) => `<option value="${k}" ${(x.pubRank || "") === k ? "selected" : ""}>${k ? `${k}：${l}` : "緊急度：未設定"}</option>`).join("")}</select>` : ""}${kxDelivBtn(x)}</div>` : `<div class="pl-ugl">${kxDelivBtn(x)}</div>`}
 ${urg ? kxPubStall(x) : ""}${tab === "has" ? kxPubTouch(x) : ""}
     <div class="pl-body" data-pbody="${esc(x.id)}">${plHtml}</div>
-    <div class="pl-cf">${x.channel ? `<span class="pl-tag">${esc(x.channel)}</span>` : ""}<span>受注 ${esc(x.fs || "—")}</span><span>CS ${esc(x.cs || "—")}</span>${pls.length ? `<span class="pl-n">${pls.length}か所</span>` : ""}${tab === "none" ? `<button type="button" class="pl-nob" data-pnone="${esc(x.id)}" title="まだどこにも載せていない会社として、この一覧から外します">未掲載にする</button>` : tab === "nopl" && x.noPlace ? `<button type="button" class="pl-nob back" data-pnone-off="${esc(x.id)}" title="未掲載の印を外して「掲載済みで未記入」に戻します">未掲載を外す</button>` : ""}</div>
+    <div class="pl-cf">${x.channel ? `<span class="pl-tag">${esc(x.channel)}</span>` : ""}<span>受注 ${esc(kxNm(x.fs) || "—")}</span><span>CS ${esc(kxNm(x.cs) || "—")}</span>${pls.length ? `<span class="pl-n">${pls.length}か所</span>` : ""}${tab === "none" ? `<button type="button" class="pl-nob" data-pnone="${esc(x.id)}" title="まだどこにも載せていない会社として、この一覧から外します">未掲載にする</button>` : tab === "nopl" && x.noPlace ? `<button type="button" class="pl-nob back" data-pnone-off="${esc(x.id)}" title="未掲載の印を外して「掲載済みで未記入」に戻します">未掲載を外す</button>` : ""}</div>
   </article>`;
 }
 // 未掲載のカード（B案・2026-12-06 田中さん「掲載先一覧をもっと見やすく」→ デザイン案の B）。
@@ -3118,7 +3122,7 @@ function kxPubCardB(x) {
     <div class="plb-sum" data-psum="${esc(x.id)}">${plSumHtml(x)}</div>
     <div class="plb-edit">${kxPubStall(x)}<button type="button" class="plb-close" data-popen="${esc(x.id)}">閉じる</button></div>
     <div class="pl-body" data-pbody="${esc(x.id)}"></div>
-    <div class="plb-who">${x.channel ? `${esc(x.channel)}・` : ""}受注 ${esc(x.fs || "—")}・CS ${esc(x.cs || "—")}</div>
+    <div class="plb-who">${x.channel ? `${esc(x.channel)}・` : ""}受注 ${esc(kxNm(x.fs) || "—")}・CS ${esc(kxNm(x.cs) || "—")}</div>
     <div class="plb-f">${kxIsOnb(x) ? `<span class="pl-rk r${kxOnbRank(x)}">${kxOnbRank(x)}</span><span class="kx-note" title="オンボーディング中の緊急度は、受注からの日数で自動で決まります">${kxOnbDays(x) == null ? "受注日が不明" : `受注から${kxOnbDays(x)}日`}</span>` : `<select class="pl-rsel r${esc(x.pubRank || "0")}" data-prank="${esc(x.id)}" title="緊急度を選ぶ" aria-label="緊急度">${PL_RANKS.map(([k, l]) => `<option value="${k}" ${(x.pubRank || "") === k ? "selected" : ""}>${k ? `${k}：${l.replace("緊急度 ", "")}` : "緊急度：未設定"}</option>`).join("")}</select>`}
       <button type="button" class="plb-ic add" style="margin-left:auto" data-ped="${esc(x.id)}" title="掲載先を入れる" aria-label="掲載先を入れる"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       <button type="button" class="plb-ic" data-popen="${esc(x.id)}" title="ネクストと理由を書く" aria-label="ネクストと理由を書く"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
@@ -3290,7 +3294,7 @@ async function renderPub() {
       const rows = [];
       for (const x of list) {
         const pls = (x.places || []).filter((p) => !st.pl || plKey(p.where) === st.pl);
-        const head = [x.name, x.channel || "", x.fs || "", x.cs || "", kxPh(x), x.publishedOn || "", x.noPlace ? "未掲載" : (x.places || []).length ? "掲載先あり" : "未記入"];
+        const head = [x.name, x.channel || "", kxNm(x.fs), kxNm(x.cs), kxPh(x), x.publishedOn || "", x.noPlace ? "未掲載" : (x.places || []).length ? "掲載先あり" : "未記入"];
         if (!pls.length) rows.push([...head, "", "", ""]);
         for (const p of pls) rows.push([...head, p.where || "", p.url || "", p.memo || ""]);
       }
@@ -3588,7 +3592,7 @@ const KX_VC_ICO = {
 };
 function kxVoiceRow(v, withCo) {
   const d0 = (t) => { if (!t) return ""; const d = new Date(new Date(t).getTime() + 9 * 3600000); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`; };
-  const src = v.sourceBot ? `議事録 ${d0(v.sourceAt)}「${v.sourceTitle || ""}」` : `手で追加（${v.createdBy || ""} ${d0(v.createdAt)}）`;
+  const src = v.sourceBot ? `議事録 ${d0(v.sourceAt)}「${v.sourceTitle || ""}」` : `手で追加（${kxNm(v.createdBy)} ${d0(v.createdAt)}）`;
   const q = v.kind === "問い合わせ"; const done = v.status === "解決";
   return `<div class="vc-row ${done ? "done" : ""}" data-vc="${v.id}">
     <span class="vc-ico ${q ? "q" : ""}" title="${esc(v.kind)}">${KX_VC_ICO[v.kind] || KX_VC_ICO["要望"]}</span>
@@ -3596,7 +3600,7 @@ function kxVoiceRow(v, withCo) {
       ${withCo ? `<button type="button" class="vc-co" data-vc-co="${esc(v.accountId || "")}" title="会社の詳しい画面を開く">${esc(v.company || "（会社）")}</button>` : ""}
       <div class="vc-t">${esc(v.title)}</div>
       ${v.detail ? `<div class="vc-d">${esc(v.detail)}</div>` : ""}
-      <details class="vc-src"><summary>${v.sourceBot ? `${esc(d0(v.sourceAt))}の議事録から` : "手で追加"}</summary>${v.quote ? `<div class="vc-q">「${esc(v.quote)}」</div>` : ""}<div class="vc-m">${esc(src)}${done && v.resolvedBy ? `　解決：${esc(v.resolvedBy)} ${esc(d0(v.resolvedAt))}` : ""}</div></details>
+      <details class="vc-src"><summary>${v.sourceBot ? `${esc(d0(v.sourceAt))}の議事録から` : "手で追加"}</summary>${v.quote ? `<div class="vc-q">「${esc(v.quote)}」</div>` : ""}<div class="vc-m">${esc(src)}${done && v.resolvedBy ? `　解決：${esc(kxNm(v.resolvedBy))} ${esc(d0(v.resolvedAt))}` : ""}</div></details>
     </div>
     <div class="vc-side">
       ${/* 優先度は出さない（2026-11-17 田中さん「優先度とかは別にいらないかな」）。つけた値はデータには残す */ ""}
@@ -3953,8 +3957,8 @@ function kxDoneToast(msg) {
 
 // ===================== ユーザー一覧：CSVで書き出す・CSVでまとめて直す（2026-11-06 久野さんの要望）=====================
 const KX_CSV_COLS = [
-  ["ID", (x) => x.id, null], ["会社名", (x) => x.name, null], ["商品", (x) => (x.products || []).join("・"), null], ["FS", (x) => x.fs || "", null], ["受注日", (x) => x.booked || "", null],
-  ["CS担当", (x) => x.cs || "", "cs"], ["フェーズ", (x) => kxPh(x), "phase"], ["確度", (x) => x.rank || "", "rank"], ["更新月", (x) => x.renew || "", "renew"],
+  ["ID", (x) => x.id, null], ["会社名", (x) => x.name, null], ["商品", (x) => (x.products || []).join("・"), null], ["FS", (x) => kxNm(x.fs), null], ["受注日", (x) => x.booked || "", null],
+  ["CS担当", (x) => kxNm(x.cs), "cs"], ["フェーズ", (x) => kxPh(x), "phase"], ["確度", (x) => x.rank || "", "rank"], ["更新月", (x) => x.renew || "", "renew"],
   ["次回アクション", (x) => x.na || "", "na"], ["NA日", (x) => x.naDue || "", "naDue"], ["利用目的", (x) => x.purpose || "", "purpose"], ["活用", (x) => x.usage || "", "usage"], ["メモ", (x) => x.memo || "", "memo"],
 ];
 function kxCsvLine(arr) { return arr.map((v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`).join(","); }
@@ -4158,7 +4162,7 @@ function arRender() {
     const syncBox = ed ? `<div class="ar-card ar-panel" style="margin-bottom:10px"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b style="font-size:14px">納品一覧シートと同期</b><span class="kx-note">${sy ? `最後 ${esc(String(sy.at).slice(5, 16).replace("T", " ").replace("-", "/"))}・突合 ${sy.matched || 0}/${sy.rows || 0}社${(sy.unmatched || []).length ? `・<b style="color:#B4441F">未突合 ${(sy.unmatched || []).length}社</b>` : ""}${sy.error ? `・<b style="color:#B4441F">エラー</b>` : ""}` : "まだ同期していません"}</span><button type="button" class="kx-btn kx-pri" id="arSyncGo" style="margin-left:auto">今すぐ同期</button></div>
         <details class="ar-fold"><summary>くわしく（未突合の企業・商品名のルール・契約終了月のズレ）</summary>
         <div class="kx-note" style="margin-top:6px">【販管↔MO/事開】納品一覧／DOC_アチコチバース（年間）の D列（商品名）・E列（企業名）・X列（契約開始月）・Y列（契約終了月）を1時間ごとに読みます</div>
-        <div class="kx-note" style="margin-top:6px">${sy ? `最後の同期：${esc(String(sy.at).slice(0, 16).replace("T", " "))}（${esc(sy.by || "")}）・シートの企業 ${sy.rows || 0}社・突合 ${sy.matched || 0}・更新 ${sy.changed || 0}${(sy.unmatched || []).length ? `・<b style="color:#B4441F">未突合 ${(sy.unmatched || []).length}社</b>` : ""}${sy.error ? ` <b style="color:#B4441F">エラー：${esc(sy.error)}</b>` : ""}` : "まだ同期していません"}</div>
+        <div class="kx-note" style="margin-top:6px">${sy ? `最後の同期：${esc(String(sy.at).slice(0, 16).replace("T", " "))}（${esc(kxNm(sy.by))}）・シートの企業 ${sy.rows || 0}社・突合 ${sy.matched || 0}・更新 ${sy.changed || 0}${(sy.unmatched || []).length ? `・<b style="color:#B4441F">未突合 ${(sy.unmatched || []).length}社</b>` : ""}${sy.error ? ` <b style="color:#B4441F">エラー：${esc(sy.error)}</b>` : ""}` : "まだ同期していません"}</div>
         ${(sy && (sy.unmatched || []).length) ? `<details style="margin-top:8px"><summary class="kx-note" style="cursor:pointer">未突合の企業（kinXsの会社に紐づける）</summary>${(sy.unmatched || []).slice(0, 60).map((u) => `<div style="display:flex;gap:6px;align-items:center;margin-top:4px;font-size:12.5px"><span style="min-width:220px"><b>${esc(u.name)}</b> <small>${esc(arJp(u.start))}〜${esc(arJp(u.end))}</small></span><input list="arAcAll" data-un-in="${esc(u.key)}" class="kx-in" placeholder="kinXsの会社名" style="flex:1"><button type="button" class="hp-b" data-un-go="${esc(u.key)}">紐づける</button></div>`).join("")}</details>` : ""}
         <details style="margin-top:8px"><summary class="kx-note" style="cursor:pointer">商品名でプラン区分を決めるルール（下のルールのほか、商品名に「自動更新」があれば自動更新、ほかは年間。商品マスタ名が決まったら、ここで変えられます）</summary>
           <textarea id="arRules" class="kx-in" rows="3" style="width:100%;margin-top:6px" placeholder="1行に1つ：商品名に含む文字 → 自動更新 または 年間（例：アチコチバース月額 → 自動更新）">${esc((d.rules || []).map((r) => `${r.match} → ${r.plan}`).join("\n"))}</textarea><button type="button" class="hp-b" id="arRulesSave">ルールを保存して同期</button></details>
@@ -4219,7 +4223,7 @@ function arRender() {
     try { const r = await api("/api/kinxs/autorenew-sync/diffs"); const it = r.items || [];
       box.innerHTML = `<details ${it.length ? "open" : ""}><summary class="kx-note" style="cursor:pointer"><b>納品一覧の契約終了月とkinXsの更新月のズレ：${it.length}社</b></summary>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0"><label style="font-size:12.5px"><input type="checkbox" id="arTruth" ${r.endTruth ? "checked" : ""}> 納品一覧の契約終了月を正にする（同期のたびにkinXsの更新月を合わせ、SFからは上書きしない）</label>${it.length ? '<button type="button" class="hp-b" id="arAlignAll">ズレを全部、納品一覧に合わせる</button>' : ""}</div>
-        ${it.length ? `<div class="ar-tbl" style="max-height:320px;overflow:auto"><table><thead><tr><th>企業</th><th>納品一覧の契約終了月</th><th>kinXsの更新月</th><th>ズレ</th><th>CS</th><th></th></tr></thead><tbody>${it.map((x) => `<tr><td><b>${esc(x.name)}</b></td><td>${esc(arJp(x.sheetEnd))}</td><td>${esc(arJp(x.renew) || "（なし）")}</td><td>${x.gap == null ? "—" : `${x.gap > 0 ? "+" : ""}${x.gap}ヶ月`}</td><td>${esc(x.cs || "")}</td><td><button type="button" class="hp-b" data-align="${esc(x.id)}">合わせる</button></td></tr>`).join("")}</tbody></table></div>` : '<div class="kx-note">ズレはありません</div>'}</details>`;
+        ${it.length ? `<div class="ar-tbl" style="max-height:320px;overflow:auto"><table><thead><tr><th>企業</th><th>納品一覧の契約終了月</th><th>kinXsの更新月</th><th>ズレ</th><th>CS</th><th></th></tr></thead><tbody>${it.map((x) => `<tr><td><b>${esc(x.name)}</b></td><td>${esc(arJp(x.sheetEnd))}</td><td>${esc(arJp(x.renew) || "（なし）")}</td><td>${x.gap == null ? "—" : `${x.gap > 0 ? "+" : ""}${x.gap}ヶ月`}</td><td>${esc(kxNm(x.cs))}</td><td><button type="button" class="hp-b" data-align="${esc(x.id)}">合わせる</button></td></tr>`).join("")}</tbody></table></div>` : '<div class="kx-note">ズレはありません</div>'}</details>`;
       const go = async (body) => { try { const a = await api("/api/kinxs/autorenew-sync/align", { method: "POST", body: JSON.stringify(body) }); if (a.aligned) alert(`${a.aligned}社の更新月を、納品一覧に合わせました`); arLoad(); } catch (e) { alert(e.message); } };
       $("arTruth").onchange = () => go({ truth: $("arTruth").checked, onlySetting: true });
       if ($("arAlignAll")) $("arAlignAll").onclick = () => { if (confirm(`${it.length}社のkinXsの更新月を、納品一覧の契約終了月に合わせます。よいですか？`)) go({}); };
@@ -4387,7 +4391,7 @@ async function arAppOpen(id) {
     <div class="ib-sec"><h4>自動返信メール</h4>${dl([["送信状態", reply], ["宛先", esc(x.email || "—")]])}</div>
     <div class="ib-sec"><h4>フォームの回答</h4>${dl(Object.entries(x.raw || {}).filter(([k, v]) => k && String(v ?? "").trim() !== "").map(([k, v]) => [k, esc(String(v ?? ""))]))}${r.sheet ? `<a class="hp-b" href="${esc(r.sheet)}" target="_blank" rel="noopener" style="display:inline-block;margin-top:6px;text-decoration:none">回答シートを開く ↗</a>` : ""}</div>
     <div class="ib-sec"><h4>CSのメモ</h4><textarea id="ibMemo" class="kx-in" rows="3" style="width:100%;box-sizing:border-box" placeholder="対応の記録（だれに連絡した・何を確かめた など）" ${ed ? "" : "readonly"}>${esc(x.memo || "")}</textarea><div class="kx-note" id="ibMemoSt"></div></div>
-    ${(x.log || []).length ? `<details class="ib-sec"><summary class="kx-note" style="cursor:pointer">紐付けの変更履歴（${x.log.length}）</summary>${x.log.slice().reverse().map((l) => `<div class="kx-note">${esc(arAtText(l.at))}　${esc(l.by || "")}　${esc(l.note || "")}${l.toName ? `：${esc(l.toName)}` : ""}</div>`).join("")}</details>` : ""}
+    ${(x.log || []).length ? `<details class="ib-sec"><summary class="kx-note" style="cursor:pointer">紐付けの変更履歴（${x.log.length}）</summary>${x.log.slice().reverse().map((l) => `<div class="kx-note">${esc(arAtText(l.at))}　${esc(kxNm(l.by))}　${esc(l.note || "")}${l.toName ? `：${esc(l.toName)}` : ""}</div>`).join("")}</details>` : ""}
     ${(r.others || []).length ? `<details class="ib-sec"><summary class="kx-note" style="cursor:pointer">この契約の過去の申請（${r.others.length}）</summary>${r.others.map((o) => `<div class="ib-cand"><span>${esc(arAtText(o.at, o.applied))}　停止月 ${esc(arJp(o.stop) || "—")}　${o.confirmed ? "確認済" : "未確認"}</span><button type="button" class="hp-b" data-ib-other="${o.id}">開く</button></div>`).join("")}</details>` : ""}
     ${x.confirmedBy ? `<div class="kx-note">確認：${esc(x.confirmedBy)}　${esc(x.confirmedAt ? arAtText(x.confirmedAt) : "")}</div>` : ""}
     ${ed ? `<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">${x.ignored ? "" : '<button type="button" class="hp-b" id="ibIgnore" style="color:#B4441F">無視する（解約として扱わない）</button>'}${x.confirmed ? '<button type="button" class="hp-b" id="ibUnconf">未確認に戻す</button>' : '<button type="button" class="kx-btn kx-pri" id="ibConf">確認済にする</button>'}</div>` : ""}</div>`;
@@ -4829,7 +4833,7 @@ async function kxCTaskMount(bg, x) {
   try { const pp = await api("/api/kinxs/people"); people = pp.items || []; me = pp.me || ""; } catch {}
   const whoName = (v) => { const s0 = String(v || ""); if (/@/.test(s0)) { const p0 = people.find((q) => q.email === s0.toLowerCase()); return p0 ? (kxSurname(p0.name) || p0.name) : s0.split("@")[0]; } return kxSurname(s0) || s0; };
   { const sel = bg.querySelector("[data-ctask-who]"), wl = bg.querySelector("[data-ctask-wl]");
-    if (sel) { sel.innerHTML = people.map((p0) => `<option value="${esc(p0.email)}" ${p0.email === me ? "selected" : ""}>${esc(p0.name)}${p0.email === me ? "（自分）" : ""}</option>`).join("");
+    if (sel) { sel.innerHTML = people.map((p0) => `<option value="${esc(p0.email)}" ${p0.email === me ? "selected" : ""}>${esc(kxPNm(p0, people))}${p0.email === me ? "（自分）" : ""}</option>`).join("");
       sel.addEventListener("change", () => { const p0 = people.find((q) => q.email === sel.value); if (wl) wl.textContent = sel.value === me ? "自分" : (kxSurname(p0 ? p0.name : "") || (p0 ? p0.name : "")); }); } }
   const load = async () => {
     let d; try { d = await api(`/api/kinxs/accounts/${encodeURIComponent(x.id)}/tasks`); } catch (e) { box.textContent = "読めませんでした：" + e.message; return; }
@@ -4850,7 +4854,7 @@ async function kxCTaskMount(bg, x) {
         </div>
         ${t.na ? (() => { const csEm = (people.find((p0) => kxSurname(p0.name) === kxSurname(x.cs || "")) || {}).email || ""; const curEm = x.naOwner || csEm; const curP = people.find((p0) => p0.email === curEm);
             const nm = curP ? (kxSurname(curP.name) || curP.name) : (kxSurname(x.cs || "") || "CS未定");
-            return ro ? `<span class="kx-tm-who" title="担当">${esc(nm)}</span>` : `<label class="kx-tm-who" title="次回アクションの担当を変える（ふだんはCS担当）">${esc(nm)}<select data-tm-naown="1">${people.map((p0) => `<option value="${esc(p0.email)}" ${p0.email === curEm ? "selected" : ""}>${esc(p0.name)}${p0.email === csEm ? "（CS担当）" : ""}</option>`).join("")}</select></label>`; })() : (ro || !t.id ? `<span class="kx-tm-who" title="担当">${esc(whoName(t.ownerName || t.owner))}</span>` : `<label class="kx-tm-who" title="担当を変える（託す）${t.byName ? `／${esc(whoName(t.byName))}さんが託した` : ""}">${esc(whoName(t.ownerName || t.owner))}<select data-tm-who="${i}">${people.map((p0) => `<option value="${esc(p0.email)}" ${p0.email === String(t.owner || "").toLowerCase() ? "selected" : ""}>${esc(p0.name)}</option>`).join("")}</select></label>`)}
+            return ro ? `<span class="kx-tm-who" title="担当">${esc(nm)}</span>` : `<label class="kx-tm-who" title="次回アクションの担当を変える（ふだんはCS担当）">${esc(nm)}<select data-tm-naown="1">${people.map((p0) => `<option value="${esc(p0.email)}" ${p0.email === curEm ? "selected" : ""}>${esc(kxPNm(p0, people))}${p0.email === csEm ? "（CS担当）" : ""}</option>`).join("")}</select></label>`; })() : (ro || !t.id ? `<span class="kx-tm-who" title="担当">${esc(whoName(t.ownerName || t.owner))}</span>` : `<label class="kx-tm-who" title="担当を変える（託す）${t.byName ? `／${esc(whoName(t.byName))}さんが託した` : ""}">${esc(whoName(t.ownerName || t.owner))}<select data-tm-who="${i}">${people.map((p0) => `<option value="${esc(p0.email)}" ${p0.email === String(t.owner || "").toLowerCase() ? "selected" : ""}>${esc(kxPNm(p0, people))}</option>`).join("")}</select></label>`)}
         ${ro ? `<span class="kx-tm-due ${b}">${t.due ? md(t.due) : ""}</span>` : `<label class="kx-tm-due ${b}" title="期日を変える">${t.due ? `${md(t.due)}${t.time ? ` ${t.time}` : ""}${late ? `<em>${late}日過ぎ</em>` : ""}` : "期日"}${t.na ? `<input type="datetime-local" data-tm-due="${i}" value="${esc(t.due ? `${t.due}T${t.time || "10:00"}` : "")}">` : `<input type="date" data-tm-due="${i}" value="${esc(t.due || "")}">`}</label>`}
         ${ro ? "" : `<button type="button" class="kx-tm-x" data-tm-del="${i}" title="${t.na ? "次回アクションを消す" : "このタスクを消す"}" aria-label="消す"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9.5 7V5.2c0-.7.5-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7"/><path d="M6.5 7l.9 11.6c.1 1 .9 1.9 2 1.9h5.2c1 0 1.9-.8 2-1.9L17.5 7"/><path d="M10.3 11v5.5M13.7 11v5.5"/></svg></button>`}
       </div>`;
@@ -4918,7 +4922,7 @@ function kxGuideMount(bg, x, d) {
   let g = { ...(d.guide || {}) }; const ro = !!window.KX_COPY;
   const draw = () => {
     const todo = KX_GUIDE_C.filter(([k]) => !g[k] || g[k].state !== "done"), done = KX_GUIDE_C.filter(([k]) => g[k] && g[k].state === "done");
-    const card = ([k, n, h], isDone) => `<div class="kx-gd-it ${isDone ? "done" : ""}"><div class="kx-gd-tx"><b>${esc(n)}</b>${h ? `<small>${esc(h)}</small>` : ""}${g[k] && g[k].by ? `<small class="kx-gd-by">${esc(g[k].by)}${g[k].why ? `：${esc(g[k].why)}` : ""}</small>` : ""}</div>${ro ? "" : `<button type="button" class="hp-b" data-gd="${k}" data-to="${isDone ? "todo" : "done"}">${isDone ? "← 未案内に戻す" : "案内済み →"}</button>`}</div>`;
+    const card = ([k, n, h], isDone) => `<div class="kx-gd-it ${isDone ? "done" : ""}"><div class="kx-gd-tx"><b>${esc(n)}</b>${h ? `<small>${esc(h)}</small>` : ""}${g[k] && g[k].by ? `<small class="kx-gd-by">${esc(kxNm(g[k].by))}${g[k].why ? `：${esc(g[k].why)}` : ""}</small>` : ""}</div>${ro ? "" : `<button type="button" class="hp-b" data-gd="${k}" data-to="${isDone ? "todo" : "done"}">${isDone ? "← 未案内に戻す" : "案内済み →"}</button>`}</div>`;
     box.innerHTML = `<div class="kx-gd-cols"><div class="kx-gd-col"><div class="kx-gd-h todo">未案内 <span>${todo.length}</span></div>${todo.map((it) => card(it, false)).join("") || '<div class="kx-note">ぜんぶ案内済みです</div>'}</div>
       <div class="kx-gd-col"><div class="kx-gd-h done">案内済み <span>${done.length}</span></div>${done.map((it) => card(it, true)).join("") || '<div class="kx-note">まだありません</div>'}</div></div>`;
     box.querySelectorAll("[data-gd]").forEach((b) => b.addEventListener("click", async () => { b.disabled = true; try { const r = await api(`/api/kinxs/accounts/${encodeURIComponent(x.id)}/guide`, { method: "PUT", body: JSON.stringify({ key: b.dataset.gd, state: b.dataset.to }) }); g = r.guide || g; draw(); } catch (e) { alert(e.message); b.disabled = false; } }));
@@ -5150,7 +5154,7 @@ function tbRender() {
       <div class="tb-bubc">${bubble(t)}</div>
       <div style="justify-content:center"><button type="button" class="tb-kind k-${esc(t.kind || "")}" data-kind>${esc(t.kind || "種別")}</button></div>
       <div style="flex-direction:column;align-items:stretch;justify-content:center;padding:2px 6px">${w ? `<span class="tb-wdl">お客さまへ</span>` : ""}<input class="ed" type="date" data-f="due" value="${esc(t.due || "")}" style="${n != null && n < 0 && st !== "完了" ? "color:#E2445C;font-weight:800" : ""}" />${dueNote ? `<div style="padding:0 4px 3px">${dueNote}</div>` : ""}${waitHtml}</div>
-      <div class="tb-cs">${t.cs ? `<span class="tb-av">${esc(t.cs.slice(0, 1))}</span><span class="tb-ow">${esc(t.cs)}</span>` : '<span class="tb-sub">—</span>'}</div>
+      <div class="tb-cs">${t.cs ? `<span class="tb-av">${esc(t.cs.slice(0, 1))}</span><span class="tb-ow">${esc(kxNm(t.cs))}</span>` : '<span class="tb-sub">—</span>'}</div>
       <div><select class="ed" data-f="assignee">${peopleOpts(t.assignee)}</select></div>
       <div class="stc"><button type="button" class="tb-st ${sc}" data-st>${esc(st)}</button></div>
       <div style="justify-content:center;flex-direction:column;gap:2px"><span class="tb-ball ${ball === "お客さん" ? "them" : ball === "ブレインバース" ? "bv" : "us"}">${ball}</span>${ballAt ? `<span class="tb-sub" title="ボールが移った日">${ballAt}〜</span>` : ""}</div>
@@ -5281,7 +5285,7 @@ function tbPanelBody() {
       <div class="tbp-chips"></div>
       <div class="tbp-tool"><button type="button" data-at title="メンション">@</button><label title="ファイルを付ける"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg><input type="file" multiple hidden /></label><span style="flex:1"></span><button type="button" class="tbp-send" data-send>書き込む</button></div>
       <div class="tbp-mlist" hidden></div></div>
-      <div class="tbp-list">${th.updates.length ? th.updates.map((u) => `<div class="tbp-u">${tbAv(u.name)}<div class="tbp-ub"><div class="tbp-uh"><b>${esc(u.name)}</b><span>${tbWhen(u.created_at)}</span>${u.mine ? `<button type="button" data-udel="${u.id}" title="消す">×</button>` : ""}</div>
+      <div class="tbp-list">${th.updates.length ? th.updates.map((u) => `<div class="tbp-u">${tbAv(u.name)}<div class="tbp-ub"><div class="tbp-uh"><b>${esc(kxNm(u.name))}</b><span>${tbWhen(u.created_at)}</span>${u.mine ? `<button type="button" data-udel="${u.id}" title="消す">×</button>` : ""}</div>
         ${u.body ? `<div class="tbp-ut">${tbBodyText(u.body, th.people)}</div>` : ""}${u.files.length ? `<div class="tbp-ufs">${u.files.map((f) => `<a class="tbp-f" href="/api/kinxs/prod-files/${f.id}" target="_blank" rel="noopener" title="${esc(f.name)}">${tbFileIcon(f)}<span>${esc(f.name)}</span></a>`).join("")}</div>` : ""}</div></div>`).join("")
         : `<div class="tbp-none"><svg width="64" height="54" viewBox="0 0 64 54" fill="none"><rect x="14" y="2" width="44" height="28" rx="6" fill="#CFEDE2"/><path d="M22 12h14M22 19h22" stroke="#1d9e75" stroke-width="2.4" stroke-linecap="round"/><rect x="4" y="20" width="36" height="28" rx="6" fill="#5DCAA5"/><path d="M11 30h20M11 37h14" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg><b>更新はありません</b><span>進み具合を書き込み、@ でメンバーを呼び、ファイルを付けて進めましょう</span></div>`}</div>`;
     const ta = b.querySelector("textarea"); const ml = b.querySelector(".tbp-mlist"); const chips = b.querySelector(".tbp-chips");
@@ -5319,7 +5323,7 @@ function tbPanelBody() {
       ${t.place_spec === "あり" ? `<label class="w"><span>どの辺</span><input class="ed" data-f="place_note" value="${esc(t.place_note || "")}" placeholder="例：受付の右・壁の上" /></label>` : ""}
       <label class="w"><span>期日（お客さまへ伝えている日）</span><input class="ed" type="date" data-f="due" value="${esc(t.due || "")}" /></label>
       ${Object.values(TB_WAIT).map((x) => `<label><span>${x[3]}</span><input class="ed" type="date" data-f="${x[0]}" value="${esc(t[x[0]] || "")}" /></label>`).join("")}
-      <div class="tbp-src"><span>CS担当</span>${esc(t.cs || "—")}</div>
+      <div class="tbp-src"><span>CS担当</span>${esc(kxNm(t.cs) || "—")}</div>
       <label><span>対応者</span><select class="ed" data-f="assignee">${peopleOpts(t.assignee)}</select></label>
       <label><span>依頼日</span><input class="ed" type="date" data-f="requested_on" value="${esc(t.requested_on || "")}" /></label>
       <label class="w"><span>次にやること</span><input class="ed" data-f="next_note" value="${esc(t.next_note || "")}" /></label>
@@ -5345,7 +5349,7 @@ function tbPanelBody() {
     return;
   }
   // アクティビティログ
-  b.innerHTML = th.log.length ? `<div class="tbp-log">${th.log.map((l) => `<div class="tbp-l"><span class="tbp-lw">${tbWhen(l.created_at)}</span>${tbAv(l.name)}<b>${esc(l.name)}</b><span class="tbp-lf">${esc(l.field)}</span>${l.field === "作成" ? `<span class="tbp-lv">${esc(l.new_val || "")}</span>` : `<span class="tbp-lv old">${esc(l.old_val || "—")}</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9AABA3" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span class="tbp-lv">${esc(l.new_val || "—")}</span>`}</div>`).join("")}</div>`
+  b.innerHTML = th.log.length ? `<div class="tbp-log">${th.log.map((l) => `<div class="tbp-l"><span class="tbp-lw">${tbWhen(l.created_at)}</span>${tbAv(l.name)}<b>${esc(kxNm(l.name))}</b><span class="tbp-lf">${esc(l.field)}</span>${l.field === "作成" ? `<span class="tbp-lv">${esc(l.new_val || "")}</span>` : `<span class="tbp-lv old">${esc(l.old_val || "—")}</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9AABA3" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span class="tbp-lv">${esc(l.new_val || "—")}</span>`}</div>`).join("")}</div>`
     : `<div class="tbp-none"><b>まだ動きはありません</b><span>ステータス・期日・対応者などを変えると、ここに残ります</span></div>`;
 }
 async function tbPatch(t, patch) {
