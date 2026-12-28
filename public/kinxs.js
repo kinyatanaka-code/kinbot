@@ -2295,7 +2295,7 @@ function kxRenewTableModal(items) {
 // ---------- フェーズ別：縦の表（行を押すと会社の一覧が開く）＋ 納品前・納品後の要アクション ----------
 //   段はホームの8つの箱と同じ（2026-12-28 田中さん）。ボール：検収書の前までは FS、検収書からは CS（前の分け方と同じ）
 const KX_PH2 = (() => { const row = (g) => [g.l, Number(g.k.slice(1)) <= 3 ? "FS" : "CS", g.cond]; const S = KX_STAGES_SHOW.slice(1);
-  return [["納品前（受注〜納品メール回収）", S.filter((g) => Number(g.k.slice(1)) <= 5).map(row)], ["納品後（納品メール回収後）", S.filter((g) => Number(g.k.slice(1)) > 5).map(row)], [KX_PH_CHURN, [[KX_PH_CHURN, "—", "契約が終了した企業（アラート対象外）"]]]]; })();
+  return [["納品前（受注〜納品メール送付）", S.filter((g) => Number(g.k.slice(1)) <= 5).map(row)], ["納品後（納品メール送付後）", S.filter((g) => Number(g.k.slice(1)) > 5).map(row)], [KX_PH_CHURN, [[KX_PH_CHURN, "—", "契約が終了した企業（アラート対象外）"]]]]; })();
 function kxBoardV2(items, track, d) {
   const host = $("bdCols"); if (!host) return false;
   const open = window.__bdOpen = window.__bdOpen || new Set();
@@ -3986,7 +3986,8 @@ if ($("lsCsvFile")) $("lsCsvFile").addEventListener("change", async (e) => {
     const ch = {};
     for (const [col, get, key] of KX_CSV_COLS) {
       if (!key || idx(col) < 0) continue;
-      const nv = String(r[idx(col)] == null ? "" : r[idx(col)]).trim(); const ov = String(get(x) || "").trim();
+      let nv = String(r[idx(col)] == null ? "" : r[idx(col)]).trim(); const ov = String(get(x) || "").trim();
+      if (key === "phase" && nv === "納品メール未回収") nv = "納品メール未送付";   // 呼び方を変える前に書き出したCSV
       if (nv === ov) continue;
       if (key === "rank" && !["S", "A", "B", "C", "Z", "F"].includes(nv.toUpperCase())) { bad.push(`${x.name}：確度「${nv}」は S・A・B・C・Z・F のどれか`); continue; }
       if (key === "renew" && nv && !/^\d{4}-\d{2}$/.test(nv.replace(/\//g, "-"))) { bad.push(`${x.name}：更新月「${nv}」は 2027-03 の形`); continue; }
@@ -4616,7 +4617,7 @@ function kxNowCard(d) {
     { k: "キックオフ実施", ed: "キックオフ", ok: si.done[2], sub: si.done[2] ? (koOk && koAt ? `${koAt} ✓` : "✓") : "まだ" },
     { k: "利用スケジュール確定", ed: "利用スケジュール", ok: si.done[3], sub: (x.kenshuMonth || x.deliveryMonth) ? `${Number(String(x.kenshuMonth || x.deliveryMonth).slice(5))}月${si.done[3] ? " ✓" : ""}` : si.done[3] ? "✓" : "まだ" },
     { k: "検収書回収", ed: "検収書", ok: si.done[4], skipNote: si.kenSkip ? "不要（初期なし）" : "", sub: si.kenSkip ? "不要（初期なし）" : x.kenshuNa ? "対象外" : si.done[4] ? "✓" : String(x.kenshu || "").startsWith("依頼済み") ? "依頼済み" : "まだ" },
-    { k: "納品メール回収", ed: "納品メール", ok: si.done[5], sub: si.done[5] ? (x.mailOn ? `${md(x.mailOn)} ✓` : "✓") : "まだ" },
+    { k: "納品メール送付", ed: "納品メール", ok: si.done[5], sub: si.done[5] ? (x.mailOn ? `${md(x.mailOn)} ✓` : "✓") : "まだ" },
     { k: "要確認", ed: "活用", ok: si.i >= 8, sub: si.i === 7 ? `${si.mailDays}日たった` : si.i >= 8 ? "—" : si.i === 6 && si.mailDays != null ? `あと${Math.max(0, 60 - si.mailDays)}日` : "2か月で" },
     { k: "オンボーディング中", ed: "掲載スケジュール", ok: si.i === 9, sub: x.usePlanOn ? `掲載予定 ${md(x.usePlanOn)}${si.planPast && si.i !== 9 ? "（過ぎた）" : ""}` : si.i === 9 ? "—" : "掲載予定まだ" },
     { k: "掲載・利用中", ed: "掲載", ok: si.i === 9, sub: si.i === 9 ? (x.publishedOn ? md(x.publishedOn) : "✓") : (x.renew ? `更新 ${x.renew.replace("-", "/")}` : "まだ") },
@@ -4624,7 +4625,7 @@ function kxNowCard(d) {
   // 道のりの「いまここ」：納品メールのあとは、2か月までは掲載・利用中を待つ、過ぎたら要確認（オンボーディング中の段はなくした）
   //   利用スケジュールが決まったら、次は掲載・利用中を待つ（2026-11-26）
   const cur = si.i <= 5 ? si.i : si.i === 6 ? 7 : si.i === 7 ? 6 : si.i === 8 ? 8 : 9;
-  const head = { 0: "受注の手続き中", 1: "キックオフの設定待ち", 2: "キックオフの実施待ち", 3: "利用（納品）スケジュールの確認待ち", 4: "納品の手前（検収書の回収待ち）", 5: "納品メールを送る段階", 6: "納品メール回収済（掲載・利用の確認待ち）", 7: si.planPast ? `要確認（掲載の予定日 ${md(x.usePlanOn)} を過ぎても、掲載・利用が未確認）` : "要確認（納品メールから2か月、掲載・利用が未確認）", 8: `オンボーディング中（${x.usePlanOn ? md(x.usePlanOn) : ""}から掲載予定・最後の接点 ${x.sinceTouch}日前）`, 9: "掲載・利用中" }[si.i];
+  const head = { 0: "受注の手続き中", 1: "キックオフの設定待ち", 2: "キックオフの実施待ち", 3: "利用（納品）スケジュールの確認待ち", 4: "納品の手前（検収書の回収待ち）", 5: "納品メールを送る段階", 6: "納品メール送付済み（掲載・利用の確認待ち）", 7: si.planPast ? `要確認（掲載の予定日 ${md(x.usePlanOn)} を過ぎても、掲載・利用が未確認）` : "要確認（納品メールから2か月、掲載・利用が未確認）", 8: `オンボーディング中（${x.usePlanOn ? md(x.usePlanOn) : ""}から掲載予定・最後の接点 ${x.sinceTouch}日前）`, 9: "掲載・利用中" }[si.i];
   const since = info.booked ? Math.max(0, Math.floor((Date.now() - Date.parse(info.booked + "T00:00:00+09:00")) / 86400000)) : null;
   // 対応事項（急ぐ順）。act＝その場で片づけるボタンの種類
   const todo = [];
@@ -4718,7 +4719,7 @@ function kxNowMount(bg) {
     if (open) { edBox.hidden = true; return; }
     edBox.dataset.k = k; edBox.innerHTML = edOf(k, (b.querySelector("small") || {}).textContent || ""); edBox.hidden = false; b.setAttribute("aria-expanded", "true");
     // どの段からも「この段階にする」で段階を手で動かせる（戻すこともできる）（2026-11-26 田中さん「ステージ戻せないよ」）
-    const toSt = { キックオフ設定: [["s1", "キックオフ未設定"], ["s2", "キックオフ未実施"]], キックオフ: [["s3", "利用スケジュール未確定"]], 利用スケジュール: [["s4", "検収書未回収"]], 検収書: [["s5", "納品メール未回収"]], 納品メール: [["s7", "要確認"]], 活用: [["s7", "要確認"]], 掲載スケジュール: [["s8", "オンボーディング中"]], 掲載: [["s9", "掲載・利用中"]] }[k] || [];   // 箱の名前を「まだ終わっていないこと」に変えたのに合わせた（2026-11-27 久野さん）
+    const toSt = { キックオフ設定: [["s1", "キックオフ未設定"], ["s2", "キックオフ未実施"]], キックオフ: [["s3", "利用スケジュール未確定"]], 利用スケジュール: [["s4", "検収書未回収"]], 検収書: [["s5", "納品メール未送付"]], 納品メール: [["s7", "要確認"]], 活用: [["s7", "要確認"]], 掲載スケジュール: [["s8", "オンボーディング中"]], 掲載: [["s9", "掲載・利用中"]] }[k] || [];   // 箱の名前を「まだ終わっていないこと」に変えたのに合わせた（2026-11-27 久野さん）
     if (toSt.length) edBox.insertAdjacentHTML("beforeend", `<div class="kx-a-edr" style="border-top:1px dashed #D5E2DB;padding-top:8px;margin-top:8px"><span class="kx-note">段階を手で動かす：</span>${toSt.map(([v, l]) => `<button type="button" class="kx-a-sec" data-to-stage="${v}">「${esc(l)}」にする</button>`).join("")}${now0.stageManual ? '<button type="button" class="kx-a-sec" data-to-stage="">自動の判定に戻す</button>' : ""}</div>`);
     edBox.querySelectorAll("[data-to-stage]").forEach((t) => t.addEventListener("click", () => { const v = t.dataset.toStage; put({ stage_manual: v }, v ? `段階を「${(KX_STAGES.find((g) => g.k === v) || {}).l}」にしました` : "段階を自動の判定に戻しました"); }));
     const dIn = edBox.querySelector("[data-ed-d]"); if (dIn && !dIn.value && !dIn.hasAttribute("data-keep-empty")) dIn.value = today;
