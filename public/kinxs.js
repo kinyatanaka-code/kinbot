@@ -1833,32 +1833,26 @@ function kh4Layout(box, o) {
   const row = box.querySelector(".h2-row"), act = box.querySelector(".h2-act");
   if (!row || !act) return;
   const mine = box.querySelector("#kh2Mine"), ren = box.querySelector(".h2-ren"), miss = box.querySelector(".h2-miss");
-  const scope = act.querySelector(".h2-scope"), list = act.querySelector(".h2-list");
+  const scope = act.querySelector(".h2-scope");
   const v = (n) => (n == null ? "…" : n);
   const X = '<button type="button" class="h4-x" data-h4x>閉じる</button>';
   const g = document.createElement("div"); g.className = "h4";
-  //   上＝担当企業の流れ（担当企業の画面と同じ形・横いっぱい）、下＝要アクション／今日のタスク・未掲載・PS・これからの更新・情報不足を横1列（2026-12-28 田中さん）
+  //   上＝担当企業の流れ（担当企業の画面と同じ形・横いっぱい）、下＝未掲載・PS・これからの更新・情報不足を横1列（2026-12-28 田中さん）。
+  //   要アクションは消し（中身は「キックオフ未設定」「検収書未回収」の箱と同じ）、今日のタスクは上の「タスク」の数字の中へ移した（2026-12-28 田中さん）
   g.innerHTML = `<div class="h5-flow"></div>
     <div class="h5-row">
-      <div class="h5-two">
-        <button type="button" class="h4-stone h4-act${o.actCos ? " hot" : ""}" data-h4="act">${kh4Emb("sun", "top")}${kh4Emb("ankh", "side l")}${kh4Emb("eye", "side r")}${kh4Emb("band", "band")}<span class="l">要アクション</span><span class="v"><b>${o.actCos}</b><small>社</small></span><span class="s">${esc(o.ksTxt || "キックオフ未設定・検収書の未回収")}</span></button>
-        <button type="button" class="h4-stone h4-task" data-h4="task"><span class="l">今日のタスク</span><span class="v"><b data-tk-today>${v(kh2.tkToday)}</b><small>件</small></span><span class="s">すべて <b data-tk-n>${v(kh2.tkN)}</b>件・期限切れ <b data-tk-over2>${v(kh2.tkOver)}</b>件</span></button>
-      </div>
       <section class="h2-box h4-pub" id="kh4Pub"></section><section class="h2-box h4-ps" id="kh4Ps"></section>
     </div>
-    <div class="h4-modal" data-h4m="act" hidden><div class="h4-mbox"><div class="h4-mh"><b>要アクション</b><span class="kx-note">${esc(o.ksTxt || "")}</span>${X}</div><div class="h4-mlist" data-h4act></div></div></div>
     <div class="h4-modal" data-h4m="list" hidden><div class="h4-mbox"><div class="h4-mh"><b data-h4lt></b><span class="kx-note" data-h4ln></span><a class="h2-link h4-lgo" data-h4lgo></a>${X}</div><div class="h4-mlist" data-h4l></div></div></div>
     <div class="h4-modal" data-h4m="task" hidden><div class="h4-mbox"><div class="h4-mh"><b>タスク</b><a class="h2-link h4-lgo" href="/kinxs?p=task&t=mine">タスクのページで開く ›</a>${X}</div><div class="h4-tdbox"><div class="h4-tdh">今日のタスク</div><div class="h4-today" id="kh4Today"></div></div><div class="h2-tk h4-mlist" id="kh2Tasks"><div class="kx-note" style="padding:10px 4px">読み込み中…</div></div></div></div>`;
   //   自分／全員は、画面の上のヘッダーの右端へ（2026-12-27 田中さん「ホームのヘッダーの右上につけて、空いたスペースは詰めて」）
   { const slot = $("kxHomeScope"); if (slot && scope) { slot.replaceChildren(scope); slot.hidden = false; } }
-  if (list) { list.hidden = false; g.querySelector("[data-h4act]").appendChild(list); }
   if (mine) { mine.className = "h5-mine"; g.querySelector(".h5-flow").appendChild(mine); }   // h2-mine のままだと、前の縦の並びの見た目が当たるため
   const rowEl = g.querySelector(".h5-row"); [ren, miss].forEach((el) => { if (el) rowEl.appendChild(el); });
   row.replaceWith(g); box.classList.add("h4on");
   //   上の4つの石版にも、それぞれ紋章を1つずつ刻む（太陽・アンク・蓮・目）
 
   const open = (k) => { g.querySelectorAll("[data-h4m]").forEach((m) => { m.hidden = m.dataset.h4m !== k; }); };
-  g.querySelectorAll("[data-h4]").forEach((b) => b.addEventListener("click", () => open(b.dataset.h4)));
   g.querySelectorAll("[data-h4x]").forEach((b) => b.addEventListener("click", () => open("")));
   g.querySelectorAll(".h4-modal").forEach((m) => m.addEventListener("click", (e) => { if (e.target === m) open(""); }));
   if (!window.__h4Esc) { window.__h4Esc = true; document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".h4-modal").forEach((m) => { m.hidden = true; }); }); }
@@ -1943,7 +1937,6 @@ async function kh4Ps() {
 //   タスク・次回アクションを移す先は DOC の CS 担当だけ（2026-12-03 田中さん）。いまの担当が CS でなくても、選ばれた形で残すため一緒に出す
 function kxCsPeople(pp, cur) { const cs = (pp || []).filter((p0) => p0.cs || (cur && p0.email === cur)); return cs.length ? cs : (pp || []); }
 function kh3PaintTiles() {
-  { const n = document.querySelector("#kh2Mine [data-mtk-n]"); if (n && kh2.tkN != null) n.innerHTML = `${kh2.tkN}<small>件</small>`; }
   const a = document.querySelector("[data-tk-over2]"); if (a && kh2.tkOver != null) a.textContent = kh2.tkOver;
   const b = document.querySelector("[data-tk-today]"); if (b && kh2.tkToday != null) b.textContent = kh2.tkToday;
 }
@@ -3609,7 +3602,9 @@ async function renderMine(boxArg, opts = {}) {
         const TOP = ["all", "dw", "dn"];
         return `<div class="mi-kpis">${KS.filter((x) => TOP.includes(x[0])).map(tl).join("")}`;
       })()}
-        <button type="button" class="mi-kpi ${st.k === "tk" ? "on" : ""}" style="--c:#6B4FB8" data-mk="tk"><span class="l"><i></i>タスク</span><span class="v" data-mtk-n>${home && kh2.tkN != null ? kh2.tkN : "…"}<small>件</small></span></button></div>
+        <button type="button" class="mi-kpi ${st.k === "tk" ? "on" : ""}${home ? " tk" : ""}" style="--c:#6B4FB8" data-mk="tk"><span class="l"><i></i>タスク</span>${home
+          ? `<span class="v"><span data-tk-n>${kh2.tkN ?? "…"}</span><small>件</small></span><span class="s"><span>今日 <b data-tk-today>${kh2.tkToday ?? "…"}</b>件</span><span class="over">期限切れ <b data-tk-over2>${kh2.tkOver ?? "…"}</b>件</span></span>`
+          : '<span class="v" data-mtk-n>…<small>件</small></span>'}</button></div>
       ${'<div class="mi-flow-h"><b>対応ステータス</b><span>箱の数字＝「まだ終わっていないこと」がある会社数（＝今やるべき対応の量）</span></div>'}
       <div class="mi-flow">${KX_STAGES_SHOW.map((g) => KS.find((x) => x[0] === g.k)).filter(Boolean).map(([k, l, c, f]) => {
         // 箱（2026-11-27 久野さん）：小さな見出し・名前・数・入る条件・次のアクション。要確認は「うち〇社」を赤で、掲載・利用中はゴールなので緑の背景
@@ -3625,7 +3620,7 @@ async function renderMine(boxArg, opts = {}) {
     const wsel = box.querySelector("[data-mwho]"); if (wsel) wsel.addEventListener("change", (e) => { st.who = e.target.value; draw(); });
     // ホームでは、段や納品待ちを押すと、その会社の一覧をモーダルで出す（2026-11-25 田中さん「それぞれクリックしたらモーダルで企業一覧が出てくるように」）
     box.querySelectorAll("[data-mk]").forEach((b) => b.addEventListener("click", (e) => {
-      if (home) { e.stopPropagation(); if (b.dataset.mk === "tk") { const t0 = document.querySelector('#kh2 [data-h4="task"]'); if (t0) t0.click(); return; } const k0 = KS.find((x) => x[0] === b.dataset.mk); if (k0) kxCoListPopup(`${k0[1]}${st.who ? `（${st.who}）` : ""}`, mine.filter(k0[3]).sort(k0[5] || ((a, c) => String(c.booked || "").localeCompare(String(a.booked || ""))))); return; }
+      if (home) { e.stopPropagation(); if (b.dataset.mk === "tk") { const m0 = document.querySelector('#kh2 [data-h4m="task"]'); if (m0) m0.hidden = false; return; } const k0 = KS.find((x) => x[0] === b.dataset.mk); if (k0) kxCoListPopup(`${k0[1]}${st.who ? `（${st.who}）` : ""}`, mine.filter(k0[3]).sort(k0[5] || ((a, c) => String(c.booked || "").localeCompare(String(a.booked || ""))))); return; }
       st.k = b.dataset.mk; draw(); }));
     kxStageSelWire(box);
     box.querySelectorAll("[data-mopen]").forEach((el) => { const go = (e) => { if (e && e.target && e.target.closest && e.target.closest("[data-stsel]")) return; openDetail(el.dataset.mopen); }; el.addEventListener("click", go); el.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); }); });
