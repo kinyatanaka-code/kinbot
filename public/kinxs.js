@@ -422,6 +422,13 @@ const kxNoPl = (x) => !!x && !(x.places || []).length;
 const kxPlIn = (x) => kxNoPl(x) && (x.noPlace || kxPreDeliv(x) || x.publishedOn || x.label === "利用中");
 const kxIsNopl = (x) => kxPlIn(x) && kxPubDone(x);
 const kxIsOnb = (x) => kxPlIn(x) && !kxPubDone(x);
+//   緊急度 A・B・C。オンボーディング中は、受注からの日数で自動（60日超え＝A／45日超え＝B／それ以下＝C。2026-12-04 の色分けと同じ区切り）。
+//   人が選ぶのは未掲載だけ（2026-12-28 田中さん「オンボーディングは納品ではなく受注からでティア分けしてた。自動的にふりわけて。まだ決めていないをなくして」）。
+//   受注日が分からない会社は C に入れる（カードに「受注日が不明」と出す）
+const kxOnbDays = (x) => { const b = kxBookedOf(x), t = b ? Date.parse(String(b).slice(0, 10) + "T00:00:00+09:00") : NaN; return Number.isFinite(t) ? Math.max(0, Math.floor((Date.now() - t) / 86400000)) : null; };
+const kxOnbRank = (x) => { const n = kxOnbDays(x); return n == null ? "C" : n > 60 ? "A" : n > 45 ? "B" : "C"; };
+const KX_ONB_L = { A: "受注から61日以上", B: "受注から46〜60日", C: "受注から45日まで" };
+const kxPlRank = (x) => (kxIsOnb(x) ? kxOnbRank(x) : x.pubRank || "");
 const kxPreDeliv = (x) => x && x.delivered === false && !x.archived && !["解約済み", "キャンセル"].includes(x.label);
 //   oVice などの DOC ではないツールだけの会社（nonDoc）は DOC にしない（2026-11-26 久野さん）
 //   札が1つもない会社（取材費だけなど）は DOC にしない（2026-11-26 田中さん：NB の管理表の 195社と合わせる）
@@ -1870,16 +1877,19 @@ function kh4Pub() {
   if (!lsData) return;
   const scopeMe = (() => { try { return (localStorage.getItem("kxHomeScope") || "me") !== "all"; } catch { return true; } })();
   const me = kxSurname(window.__kxMe || "") || "";
-  const rowsOf = (list) => list.map((x) => ({ di: kxDelivInfo(x), x })).sort((a, b) => b.di.days - a.di.days)
+  const infoOf = (x) => { if (!kxIsOnb(x)) return kxDelivInfo(x); const n = kxOnbDays(x); return { days: n ?? -1, label: n == null ? "受注日が不明" : `受注から ${n}日` }; };
+  const rowsOf = (list) => list.map((x) => ({ di: infoOf(x), x })).sort((a, b) => b.di.days - a.di.days)
     .map(({ di, x }) => ({ name: x.name, sub: x.cs ? `CS ${x.cs}` : "", right: di.label, open: () => openDetail(x.id) }));
   for (const [id, title, tab, test, note] of [["kh4Pub", "未掲載", "nopl", kxIsNopl, ""], ["kh4Onb", "オンボーディング中", "onb", kxIsOnb, "納品前も含む"]]) {
     const el = $(id); if (!el) continue;
     const all = (lsData.items || []).filter((x) => !x.archived && kxHasDoc(x) && test(x) && (!scopeMe || !me || kxSurname(x.cs) === me));
-    const of = (k) => all.filter((x) => (x.pubRank || "") === k);
+    const of = (k) => all.filter((x) => kxPlRank(x) === k), onb = id === "kh4Onb";
+    //   「まだ決めていない」は、その会社があるときだけ出す（未掲載に移ったばかりで、まだ選んでいない会社を見落とさないように）
+    const ranks = PL_RANKS.filter(([k]) => k || of("").length).map(([k, l]) => [k, onb ? KX_ONB_L[k] : l]);
     el.innerHTML = `<div class="h2-h"${note ? ` title="掲載先一覧の「${title}」と同じ数え方です（${note}）"` : ""}><h2>${title}</h2><span class="h2-big">${all.length}<small>社</small></span>${note ? `<span class="kx-note h5-inc">${note}</span>` : ""}<a class="h2-link" href="/kinxs?p=pub&tab=${tab}" title="掲載先一覧の「${title}」を開く">一覧へ ›</a></div>
-      <div class="h4-rows">${PL_RANKS.map(([k, l]) => `<button type="button" class="h4-tab" data-h4rk="${k}"><span class="h4-rk r${k || "0"}">${k || "－"}</span><span class="t">${l}</span><b>${of(k).length}</b><small>社</small></button>`).join("")}</div>`;
+      <div class="h4-rows">${ranks.map(([k, l]) => `<button type="button" class="h4-tab" data-h4rk="${k}"><span class="h4-rk r${k || "0"}">${k || "－"}</span><span class="t">${l}</span><b>${of(k).length}</b><small>社</small></button>`).join("")}</div>`;
     el.querySelectorAll("[data-h4rk]").forEach((b) => b.addEventListener("click", () => { const k = b.dataset.h4rk, list = of(k);
-      kh4OpenList(`${title}・${(PL_RANKS.find((r) => r[0] === k) || [])[1] || ""}`, `${list.length}社・長い順`, `/kinxs?p=pub&tab=${tab}`, "掲載先一覧で開く ›", rowsOf(list)); }));
+      kh4OpenList(`${title}${k ? `・${k}` : ""}・${(ranks.find((r) => r[0] === k) || [])[1] || ""}`, `${list.length}社・長い順`, `/kinxs?p=pub&tab=${tab}`, "掲載先一覧で開く ›", rowsOf(list)); }));
   }
 }
 //   ホームの未掲載・PS の行を押したときの一覧（モーダル）。rows は { name, sub, right, open }。行を押すとモーダルを閉じて open を呼ぶ
@@ -3037,8 +3047,7 @@ function kxPubCard(x, tab, urg) {
   //   オンボーディング中は、受注からの日数で色を付ける：60日超え＝赤／45日超え＝黄／それ以下＝青。納品予定が来期（3月始まり）なら「来期」のスタンプ（2026-12-04 田中さん）
   let age = "", nextFy = "";
   if (tab === "onb") {
-    const b0 = kxBookedOf(x), t0 = b0 ? Date.parse(String(b0).slice(0, 10) + "T00:00:00+09:00") : NaN, dd0 = Number.isFinite(t0) ? Math.floor((Date.now() - t0) / 86400000) : null;
-    age = dd0 == null ? "" : dd0 > 60 ? " pl-age-r" : dd0 > 45 ? " pl-age-y" : " pl-age-b";
+    age = kxOnbDays(x) == null ? "" : { A: " pl-age-r", B: " pl-age-y", C: " pl-age-b" }[kxOnbRank(x)];
     const nowJ = new Date(Date.now() + 9 * 3600000), fyStart = (nowJ.getUTCMonth() + 1 >= 3 ? nowJ.getUTCFullYear() : nowJ.getUTCFullYear() - 1) + 1;   // 来期の始まり＝次の3月1日
     const dv = kxDelivDate(x); if (dv && dv >= `${fyStart}-03-01`) nextFy = `<span class="pl-nextfy" title="納品予定 ${esc(dv.replace(/-/g, "/"))}（来期）">来期</span>`;
   }
@@ -3094,7 +3103,7 @@ function kxPubCardB(x) {
     <div class="plb-edit">${kxPubStall(x)}<button type="button" class="plb-close" data-popen="${esc(x.id)}">閉じる</button></div>
     <div class="pl-body" data-pbody="${esc(x.id)}"></div>
     <div class="plb-who">${x.channel ? `${esc(x.channel)}・` : ""}受注 ${esc(x.fs || "—")}・CS ${esc(x.cs || "—")}</div>
-    <div class="plb-f"><select class="pl-rsel r${esc(x.pubRank || "0")}" data-prank="${esc(x.id)}" title="緊急度を選ぶ" aria-label="緊急度">${PL_RANKS.map(([k, l]) => `<option value="${k}" ${(x.pubRank || "") === k ? "selected" : ""}>${k ? `${k}：${l.replace("緊急度 ", "")}` : "緊急度：未設定"}</option>`).join("")}</select>
+    <div class="plb-f">${kxIsOnb(x) ? `<span class="pl-rk r${kxOnbRank(x)}">${kxOnbRank(x)}</span><span class="kx-note" title="オンボーディング中の緊急度は、受注からの日数で自動で決まります">${kxOnbDays(x) == null ? "受注日が不明" : `受注から${kxOnbDays(x)}日`}</span>` : `<select class="pl-rsel r${esc(x.pubRank || "0")}" data-prank="${esc(x.id)}" title="緊急度を選ぶ" aria-label="緊急度">${PL_RANKS.map(([k, l]) => `<option value="${k}" ${(x.pubRank || "") === k ? "selected" : ""}>${k ? `${k}：${l.replace("緊急度 ", "")}` : "緊急度：未設定"}</option>`).join("")}</select>`}
       <button type="button" class="plb-ic add" style="margin-left:auto" data-ped="${esc(x.id)}" title="掲載先を入れる" aria-label="掲載先を入れる"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
       <button type="button" class="plb-ic" data-popen="${esc(x.id)}" title="ネクストと理由を書く" aria-label="ネクストと理由を書く"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
       ${x.noPlace ? `<button type="button" class="plb-ic off" data-pnone-off="${esc(x.id)}" title="未掲載の印を外して「掲載済みで未記入」に戻します" aria-label="未掲載を外す"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>` : ""}</div>
@@ -3170,22 +3179,23 @@ function plNoplHtml(list, mode) {
   const done = list.filter(kxIsNopl), pre = list.filter((x) => !kxIsNopl(x)).sort(byDays(false));
   //   オンボーディング中も未掲載と同じ形（今日やること・抜けを見つける・A・B・C の段・薄いカード）にする（2026-12-07 田中さん「オンボーディング中も未掲載みたいな感じにしてほしい」）
   const onb = mode === "onb", main = onb ? pre : done;
-  const lanes = PL_RANKS.map(([k, l]) => { const arr = main.filter((x) => (x.pubRank || "") === k).sort(byDays(!onb));
+  const lanes = PL_RANKS.filter(([k]) => k || main.some((x) => !kxPlRank(x))).map(([k, l0]) => { const l = onb ? KX_ONB_L[k] : l0;
+    const arr = main.filter((x) => kxPlRank(x) === k).sort(onb ? (a, b) => (kxOnbDays(b) ?? -1) - (kxOnbDays(a) ?? -1) || String(a.name).localeCompare(String(b.name), "ja") : byDays(true));
     return `<div class="pl-lane" data-plrank="${k}"><div class="pl-lane-h">${k ? `<span class="pl-rk r${k}">${k}</span>` : '<span class="pl-rk r0">－</span>'}<b>${l}</b><span class="pl-sec-n">${arr.length}社</span></div>
-      <div class="pl-lane-b">${arr.map((x) => kxPubCard(x, "nopl", { label: lab(x), rank: true })).join("") || `<div class="pl-lane-e">${k ? `カードのプルダウンで「${k}」を選ぶと、ここに入ります` : "まだ決めていない会社はありません"}</div>`}</div></div>`; }).join("");
+      <div class="pl-lane-b">${arr.map((x) => kxPubCard(x, "nopl", { label: lab(x), rank: true })).join("") || `<div class="pl-lane-e">${onb ? "この日数の会社はありません" : `カードのプルダウンで「${k}」を選ぶと、ここに入ります`}</div>`}</div></div>`; }).join("");
   //   未掲載のタブは発生済みだけ、オンボーディング中は別のタブ（2026-12-02 皆葉さん「オンボーディング中は別タブにして、未掲載だけにして」）
   //   今日やること（ネクストの期日が今日か過ぎている会社）を上に（B案・2026-12-06）。押すとその会社のカードへ
   const td = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const md = (d) => { const m = String(d || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[2])}/${Number(m[3])}` : ""; };
   //   2026-12-27 に「タスク」へまとめて1行の案内にしたが、田中さん「以前のやつの方が良かった」で元の会社の並びに戻した。ここは1行にしない
-  const todo = (window.__plAll || main).filter((x) => x.naDue && x.naDue <= td).sort((a, b) => String(a.naDue).localeCompare(String(b.naDue)) || String(a.pubRank || "Z").localeCompare(String(b.pubRank || "Z")));
+  const todo = (window.__plAll || main).filter((x) => x.naDue && x.naDue <= td).sort((a, b) => String(a.naDue).localeCompare(String(b.naDue)) || String(kxPlRank(a) || "Z").localeCompare(String(kxPlRank(b) || "Z")));
   const lateN = todo.filter((x) => x.naDue < td).length;
   const todayHtml = todo.length ? `<section class="plb-today-box"><div class="plb-today-h"><b>今日やること</b><span>ネクストが今日・過ぎている ${todo.length}社${lateN ? `（過ぎている ${lateN}社）` : ""}</span></div>
-    <div class="plb-today-g">${todo.map((x) => `<button type="button" class="plb-tc${x.naDue < td ? " late" : ""}" data-ptodo="${esc(x.id)}" title="押すとこの会社のカードへ"><span class="plb-tc-h">${x.pubRank ? `<span class="pl-rk r${esc(x.pubRank)}">${esc(x.pubRank)}</span>` : ""}<b>${esc(x.name)}</b></span><span class="plb-tc-s">${x.naType ? `<span class="plb-nt">${esc(PL_NAT[x.naType] || x.naType)}</span>` : ""}<b class="plb-nd">${esc(md(x.naDue))}</b><span>${esc(x.na || "")}</span></span></button>`).join("")}</div></section>` : "";
+    <div class="plb-today-g">${todo.map((x) => `<button type="button" class="plb-tc${x.naDue < td ? " late" : ""}" data-ptodo="${esc(x.id)}" title="押すとこの会社のカードへ"><span class="plb-tc-h">${kxPlRank(x) ? `<span class="pl-rk r${esc(kxPlRank(x))}">${esc(kxPlRank(x))}</span>` : ""}<b>${esc(x.name)}</b></span><span class="plb-tc-s">${x.naType ? `<span class="plb-nt">${esc(PL_NAT[x.naType] || x.naType)}</span>` : ""}<b class="plb-nd">${esc(md(x.naDue))}</b><span>${esc(x.na || "")}</span></span></button>`).join("")}</div></section>` : "";
   //   抜けを見つける（押すとその会社だけ。もう一度押すと戻る）
   const gaps = window.__plGaps || {};
   const gapHtml = `<div class="plb-gaps"><span>抜けを見つける</span>${[["touch", "最終接点が不明"], ["why", "理由が空"], ["next", "ネクストが空"]].map(([k, l]) => `<button type="button" class="plb-gap${(window.__pub || {}).gap === k ? " on" : ""}" data-pgap="${k}">${l}<b>${gaps[k] || 0}</b></button>`).join("")}</div>`;
-  const head = onb ? `<b>オンボーディング中</b><span class="pl-sec-n">${main.length}社</span><span class="pl-sec-s">まだ納品が済んでいない会社と、納品から60日たっていない会社。カードのプルダウンで A・B・C を選ぶ</span>`
+  const head = onb ? `<b>オンボーディング中</b><span class="pl-sec-n">${main.length}社</span><span class="pl-sec-s">まだ納品が済んでいない会社と、納品から60日たっていない会社。A・B・C は受注からの日数で自動</span>`
     : `<b>発生済み／未掲載</b><span class="pl-sec-n">${done.length}社</span><span class="pl-sec-s">納品から60日以上たって、まだ掲載していない会社。カードのプルダウンで A・B・C を選ぶ</span>`;
   return `<div class="pl-cards pl-one">${todayHtml}${gapHtml}<section class="pl-col"><div class="pl-sec">${head}</div>${lanes}</section></div>`;
 }

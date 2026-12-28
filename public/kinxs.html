@@ -11,7 +11,7 @@
     <link rel="manifest" href="/kinxs.webmanifest" />
     <meta name="theme-color" content="#0B3B2E" />
     <meta name="apple-mobile-web-app-title" content="kinXs" />
-    <link rel="stylesheet" href="style.css?v=20261228f" />
+    <link rel="stylesheet" href="style.css?v=20261228g" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css" />
     
 <style>
@@ -1757,9 +1757,12 @@
 #kh2.h4on .h5-row .h4-rows{flex:1;gap:5px}#kh2.h4on .h5-row .h4-tab{flex:1 1 0;max-height:60px;min-height:0;box-sizing:border-box}#kh2.h4on .h5-row .h4-tab{gap:6px}#kh2.h4on .h5-row .h4-tab .t{font-size:12px;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}#kh2.h4on .h5-row .h4-tab{padding:6px 10px}#kh2.h4on .h5-row .h2-rm{flex:1;align-content:space-evenly}#kh2.h4on .h5-row .h4-tab b{font-size:17px}
 #kh4Onb .h5-inc{display:none}@media (min-width:1700px){#kh4Onb .h5-inc{display:inline}}   /* 狭い画面では見出しが2段になるので、マウスを乗せたときだけ */
 /* PS の数字：タスクの右の空いたところに、横1列で（2026-12-28 田中さん） */
-#kh2 .h5-ps{display:flex;align-items:stretch;min-width:0;background:#fff;border:1.5px solid #dcebe4;border-radius:14px;overflow:hidden}
+#kh2 .h5-ps{display:flex;align-items:stretch;min-width:0;border:2px solid transparent;border-radius:14px;overflow:hidden;
+  /* 枠はピンクのネオン（2026-12-28 田中さん）。左のメニューの「PS管理」と同じ色と動き。背景が白いので、白っぽい色は抜いて、光は影で出す */
+  background:linear-gradient(#fff,#fff) padding-box,linear-gradient(90deg,#ff2d95,#ff5fb0,#ff9ad1,#ff5fb0,#ff2d95) border-box;background-size:100% 100%,300% 300%;animation:kxNeoFlow 6s linear infinite;box-shadow:0 0 4px rgba(255,45,149,.45),0 0 14px rgba(255,45,149,.38)}
+@media (prefers-reduced-motion:reduce){#kh2 .h5-ps{animation:none}}
 #kh2 .h5-ps > .kx-note{align-self:center;padding:0 14px}
-#kh2 .h5-psh{flex:none;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:6px 14px;background:#F4F9F6;font-size:11px;color:#4F6158;white-space:nowrap}#kh2 .h5-psh b{font-size:15px;color:#14302A}#kh2 .h5-psh a{color:#0d5b47;font-weight:700;text-decoration:none}#kh2 .h5-psh a:hover{text-decoration:underline}
+#kh2 .h5-psh{flex:none;display:flex;flex-direction:column;justify-content:center;gap:2px;padding:6px 14px;background:#FFF3F9;font-size:11px;color:#4F6158;white-space:nowrap}#kh2 .h5-psh b{font-size:15px;color:#14302A}#kh2 .h5-psh a{color:#0d5b47;font-weight:700;text-decoration:none}#kh2 .h5-psh a:hover{text-decoration:underline}
 #kh2 .h5-psi{flex:1 1 0;min-width:0;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;gap:2px;padding:6px 10px;border:0;border-left:1px solid #E6EFEA;background:none;font:inherit;color:#4F6158;cursor:pointer;text-align:left}#kh2 .h5-psi:hover{background:#F6FBF9}
 #kh2 .h5-psi span{font-size:11.5px;font-weight:700;white-space:nowrap;letter-spacing:-.02em}#kh2 .h5-psi b{font-size:22px;line-height:1.15;color:#0d5b47;white-space:nowrap}#kh2 .h5-psi small{font-size:11px;margin-left:2px;color:#4F6158}
 #kh2.tight2 .h5-psh{padding:3px 10px;gap:0;font-size:10px}#kh2.tight2 .h5-psh b{display:none}#kh2.tight2 .h5-psi{padding:3px 8px;gap:0}#kh2.tight2 .h5-psi span{font-size:10.5px}#kh2.tight2 .h5-psi b{font-size:16px}
@@ -2173,9 +2176,9 @@
         </div>
       </div>
     </div>
-    <script src="kbchat.js?v=20261228f" defer></script>
-    <script src="kx-stage.js?v=20261228f"></script>
-    <script src="kinxs.js?v=20261228f"></script>
+    <script src="kbchat.js?v=20261228g" defer></script>
+    <script src="kx-stage.js?v=20261228g"></script>
+    <script src="kinxs.js?v=20261228g"></script>
   <script>
   // スマホのメニューの開け閉め。項目を押したら閉じる（2026-11-24）
   (function () {
