@@ -11,6 +11,7 @@ import { custData, custId15, likeWords, custCsvAccounts, custVer } from "./mccus
 import { registerMcCsCall, telText } from "./mccscall.js";
 import { registerMcCsPeople, LEFT_REASONS } from "./mccspeople.js";
 import { registerMcCsDeliver } from "./mccsdeliver.js";
+import { registerMcCsPlus } from "./mccsplus.js";
 import { registerMcCsSfFix } from "./mccssffix.js";
 import { registerMcCsFace } from "./mccsface.js";
 import { registerMcCsMail } from "./mccsmail.js";
@@ -940,8 +941,11 @@ export function registerMcCs(app, deps = {}) {
     createTask: deps.createTask, updateTask: deps.updateTask, sfUserIdByEmail: deps.sfUserIdByEmail, listCalendarEvents: deps.listCalendarEvents,
     createCalendarEvent: deps.createCalendarEvent, deleteCalendarEvent: deps.deleteCalendarEvent });
   // ---- 納品管理（SF の新規受注とオンボーディング）。中身は server/mccsdeliver.js（2026-12-15 福井さん）----
-  registerMcCsDeliver(app, { P, guard, who, hist, isAdmin, sfQueryAll: deps.sfQueryAll, sfOperator: deps.sfOperator, sfActor: deps.sfActor,
+  const dl = registerMcCsDeliver(app, { P, guard, who, hist, isAdmin, sfQueryAll: deps.sfQueryAll, sfOperator: deps.sfOperator, sfActor: deps.sfActor,
     sfUpdate: deps.sfUpdate, sfDescribe: deps.sfDescribe });
+  // ---- 年間施策・営業からの引き継ぎ・営業に入力を頼む。中身は server/mccsplus.js（2027-01-01 福井さん）----
+  //   引き継ぎは納品管理と同じ SF の読み込み（dl.load）を使う＝SF を読む回数は増えない
+  registerMcCsPlus(app, { P, guard, who, acctOf, hist, isAdmin, csRows, members, deliverLoad: dl.load, notifyPerson: deps.notifyPerson, now: deps.plusNow });
   // ---- SF の直し（解約した会社の状態・期限切れの更新商談などをまとめて直す）。中身は server/mccssffix.js（2026-12-24 福井さん）----
   registerMcCsSfFix(app, { P, guard, who, isAdmin, sfQueryAll: deps.sfQueryAll, sfActor: deps.sfActor, sfUpdateMany: deps.sfUpdateMany, sfCreate: deps.sfCreate });
   // ---- ワンボタンの日程調整メール・更新見積もり。中身は server/mccsmail.js（2026-12-25 福井さん）----

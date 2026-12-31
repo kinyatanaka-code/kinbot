@@ -2010,6 +2010,7 @@ export function registerMcCall(app, deps) {
       team && !teamQ ? P().query(`SELECT lower(g.caller) AS k, count(*) AS calls,
         count(*) FILTER (WHERE g.reach IS NOT NULL AND g.reach <> '' AND g.reach <> 'none') AS reached,
         count(*) FILTER (WHERE g.reach='person') AS person, count(*) FILTER (WHERE g.outcome='apo') AS apo,
+        count(*) FILTER (WHERE g.outcome='absent') AS absent,
         count(*) FILTER (WHERE ${SCHED_X}) AS sched
         FROM mc_call_logs g WHERE ${w} GROUP BY lower(g.caller)`, [...p, ...schedP]).then((r) => r.rows).catch((e) => { console.error("[mccall] チーム別の集計", e.message); return null; }) : null,
     ]);
@@ -2023,12 +2024,12 @@ export function registerMcCall(app, deps) {
     // チーム別：行＝餌取・斎藤・チーム無し。チームは teamOf（メンバー管理のチーム欄→名簿の既定）で決める
     const teamTable = perCaller && (() => {
       const acc = new Map([["餌取", null], ["斎藤", null], ["", null]]);
-      for (const k of acc.keys()) acc.set(k, { calls: 0, reached: 0, person: 0, apo: 0, sched: 0 });
+      for (const k of acc.keys()) acc.set(k, { calls: 0, reached: 0, person: 0, apo: 0, absent: 0, sched: 0 });   // absent＝担当者不在。上の箱にはあるのにチーム別の表に無かった（2027-01-01 福井さん）
       for (const r of perCaller) {
         let t = teamOf({ email: r.k, name: names.get(r.k) }, members);
         if (!acc.has(t)) t = "";   // 餌取・斎藤のほかのチームは「チーム無し」にまとめる（合計をチーム全体にそろえるため）
         const a = acc.get(t);
-        for (const f of ["calls", "reached", "person", "apo", "sched"]) a[f] += +r[f] || 0;
+        for (const f of ["calls", "reached", "person", "apo", "absent", "sched"]) a[f] += +r[f] || 0;
       }
       return [...acc].map(([k, v]) => ({ key: k, name: k ? teamLabel(k) : "チーム無し", ...v }));
     })() || null;

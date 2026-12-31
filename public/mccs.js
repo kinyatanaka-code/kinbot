@@ -5,7 +5,7 @@
   const $ = (id) => document.getElementById(id);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const ls = { get: (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
-  const VIEWS = { home: "ホーム", list: "顧客一覧", phase: "フェーズ別", deliver: "納品管理", renew: "更新管理", call: "架電", users: "ユーザー", voice: "要望・問い合わせ", import: "管理シートの取り込み" };
+  const VIEWS = { home: "ホーム", list: "顧客一覧", phase: "フェーズ別", deliver: "納品管理", renew: "更新管理", call: "架電", users: "ユーザー", voice: "要望・問い合わせ", import: "管理シートの取り込み", plan: "年間施策", hand: "営業からの引き継ぎ" };
   const STATE = { active: ["契約中", "ok"], cancel: ["キャンセル", "bad"], churn: ["解約", "bad"], overdue: ["更新日を過ぎた", "warn"], none: ["動きなし", "grey"], csv: ["CSV のみ", "grey"] };
   const NONE = "__none";
   const S = { data: null, by: new Map(), me: { name: "", admin: false }, view: "home", tasks: null, voices: null, loading: false,
@@ -84,6 +84,7 @@
   // ---------- 読む ----------
   async function load(silent) {
     if (S.loading) return; S.loading = true;
+    if (!silent && window.McCsPlus) window.McCsPlus.stale();   // 「読み直す」を押したら、年間施策・引き継ぎも次に開いたとき読み直す
     try {
       const [o, t, me] = await Promise.all([api("GET", "/api/mochica/cs/overview"), api("GET", "/api/mochica/cs/tasks"), S.me.name ? S.me : api("GET", "/api/mochica/cs/me")]);
       S.data = o; S.by = new Map(o.rows.map((r) => [r.aid, r])); S.rnBy = new Map([...o.rows, ...(o.rnExtra || [])].filter((r) => r.end).map((r) => [r.aid + "|" + r.end, r])); S.tasks = t.items || []; S.me = me; S.voices = null; S.users = null;
@@ -108,7 +109,13 @@
   }
   function draw() {
     if (!S.data) return;
-    ({ home: drawHome, list: drawList, phase: drawPhase, deliver: drawDeliver, renew: drawRenew, call: drawCall, users: drawUsers, voice: drawVoice, import: drawImport })[S.view]();
+    ({ home: drawHome, list: drawList, phase: drawPhase, deliver: drawDeliver, renew: drawRenew, call: drawCall, users: drawUsers, voice: drawVoice, import: drawImport, plan: drawPlus, hand: drawPlus })[S.view]();
+  }
+  // 年間施策・営業からの引き継ぎ・採用状況タブ・営業に入力を頼む（2027-01-01 福井さん）。画面の中身は mccsplus.js。ここは、いまの状態と道具を渡すだけ
+  const pxCtx = () => ({ S, toast, view: $("csView"), redraw: draw });
+  function drawPlus() {
+    if (!window.McCsPlus) { $("csView").innerHTML = `<p class="empty">この画面の部品を読めませんでした。ページを読み込み直してください。</p>`; return; }
+    window.McCsPlus[S.view](pxCtx());
   }
 
   // ---------- ホーム ----------
@@ -143,7 +150,7 @@
           ${tasks.length ? tasks.slice(0, 15).map((x) => `<div class="row"><button type="button" class="chk" data-act="task-done" data-id="${x.id}" title="完了にする" aria-label="完了にする"></button><span class="g">${esc(x.title)} <button type="button" class="lk" data-act="open" data-aid="${esc(x.aid)}" style="font-weight:400"><small>${esc(nameOf(x.aid))}</small></button></span><small>${esc(x.assignee)}</small>${dueChip(x.due)}</div>`).join("") + (tasks.length > 15 ? `<small>ほか ${tasks.length - 15} 件</small>` : "")
             : `<p class="empty">終わっていないタスクはありません。会社を開いて「タスク」から足せます。</p>`}</section>
         <section class="card"><div class="card-t">情報不足の会社<small>SF に入っていない項目</small></div>
-          ${miss.length ? miss.slice(0, 12).map((x) => `<div class="row"><span class="g"><button type="button" class="lk" data-act="open" data-aid="${esc(x.r.aid)}">${esc(x.r.name)}</button></span>${x.m.map((l) => `<span class="chip warn">${esc(l)}</span>`).join("")}${x.r.id && S.data.sfBase ? `<a class="btn sm" href="${esc(S.data.sfBase)}/${esc(x.r.id)}" target="_blank" rel="noopener">SF を開く</a>` : ""}</div>`).join("") + (miss.length > 12 ? `<small>ほか ${miss.length - 12} 社（${t} 時点）</small>` : "")
+          ${miss.length ? miss.slice(0, 12).map((x) => `<div class="row"><span class="g"><button type="button" class="lk" data-act="open" data-aid="${esc(x.r.aid)}">${esc(x.r.name)}</button></span>${x.m.map((l) => `<span class="chip warn">${esc(l)}</span>`).join("")}${x.r.id && S.data.sfBase ? `<a class="btn sm" href="${esc(S.data.sfBase)}/${esc(x.r.id)}" target="_blank" rel="noopener">SF を開く</a>` : ""}${x.r.id && window.McCsPlus ? window.McCsPlus.askHome(pxCtx(), x.r.aid) : ""}</div>`).join("") + (miss.length > 12 ? `<small>ほか ${miss.length - 12} 社（${t} 時点）</small>` : "")
             : `<p class="empty">SF の項目はそろっています。</p>`}</section>
       </div>`;
   }
@@ -648,7 +655,7 @@
           <div class="f"><label for="csDMemo">メモ</label><textarea class="in" id="csDMemo" rows="4" maxlength="2000">${esc(r.memo)}</textarea></div>
           <button type="button" class="btn pri" data-act="d-save">保存</button>
         </div>
-        <div class="card"><div class="tabs">${[["task", "タスク"], ["hist", "活動記録"], ["voice", "要望・問い合わせ"], ["info", "企業情報"]].map(([k, l]) => `<button type="button" data-act="tab" data-v="${k}" class="${S.d.tab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+        <div class="card"><div class="tabs">${[["task", "タスク"], ["hist", "活動記録"], ["voice", "要望・問い合わせ"], ["hire", "採用状況"], ["info", "企業情報"]].map(([k, l]) => `<button type="button" data-act="tab" data-v="${k}" class="${S.d.tab === k ? "on" : ""}">${l}</button>`).join("")}</div>
           <div id="csDTab"></div></div>
       </div></div>`;
     drawDetailTab();
@@ -657,6 +664,8 @@
     const el = $("csDTab"); if (!el || !S.d) return;
     document.querySelectorAll("#csModal .tabs button").forEach((b) => b.classList.toggle("on", b.dataset.v === S.d.tab));
     const r = S.by.get(S.d.aid), d = S.d.data;
+    // 採用状況：SF のオンボーディングの数字を見るだけのタブ（中身は mccsplus.js。SF は開いたときだけ読む）
+    if (S.d.tab === "hire") { if (window.McCsPlus) window.McCsPlus.hire(el, pxCtx(), S.d.aid); else el.innerHTML = `<p class="empty">この欄の部品を読めませんでした。ページを読み込み直してください。</p>`; return; }
     if (S.d.tab === "info") {
       const st = STATE[r.state] || ["—"];
       el.innerHTML = `<dl class="info">${[["営業担当", r.sfOwner], ["業種", r.industry], ["従業員数", r.emp == null ? "" : `${Number(r.emp).toLocaleString("ja-JP")} 人`], ["所在地", r.pref], ["電話", r.phone], ["Web", r.web], ["取引開始", jd(r.since)],
@@ -673,7 +682,7 @@
         ${d.tasks.length ? d.tasks.map((x) => `<div class="row" style="${x.status === "done" ? "opacity:.55" : ""}"><button type="button" class="chk ${x.status === "done" ? "on" : ""}" data-act="${x.status === "done" ? "task-open" : "task-done"}" data-id="${x.id}" title="${x.status === "done" ? "未完了に戻す" : "完了にする"}" aria-label="${x.status === "done" ? "未完了に戻す" : "完了にする"}">${x.status === "done" ? CHECK : ""}</button>
           <span class="g">${esc(x.title)}</span><small>${esc(x.assignee)}</small>${x.status === "done" ? `<small>${dt(x.done_at)} 完了</small>` : dueChip(x.due)}</div>`).join("") : `<p class="empty">タスクはまだありません。</p>`}`;
     } else if (S.d.tab === "hist") {
-      const KIND = { memo: "メモ", edit: "変更", task: "タスク", voice: "要望", import: "取り込み", call: "架電" };
+      const KIND = { memo: "メモ", edit: "変更", task: "タスク", voice: "要望", import: "取り込み", call: "架電", renew: "更新", deliver: "納品", plan: "年間施策", hand: "引き継ぎ", ask: "入力依頼" };
       el.innerHTML = `<div class="f"><textarea class="in" id="csHBody" rows="3" maxlength="2000" placeholder="電話や打ち合わせで話したことを残す" aria-label="活動の記録"></textarea></div><div class="bar"><button type="button" class="btn pri" data-act="h-add">記録する</button></div>
         ${d.history.length ? d.history.map((h) => `<div class="row" style="align-items:flex-start"><span class="chip ${h.kind === "memo" ? "" : "grey"}">${KIND[h.kind] || "記録"}</span><span class="g hist">${esc(h.body)}</span><small style="white-space:nowrap">${esc(h.by_user)}<br>${dt(h.at)}</small></div>`).join("") : `<p class="empty">記録はまだありません。</p>`}`;
     } else {
@@ -1189,6 +1198,7 @@
     // 表の行やカードの中のボタン・リンクを押したときは、行ごと開かない
     if (b.dataset.act === "open" && ev.target.closest("a, button, .chk") && ev.target.closest("a, button, .chk") !== b) return;
     const a = b.dataset.act, v = b.dataset.v;
+    if (a.startsWith("px-")) return window.McCsPlus && window.McCsPlus.click(a, b, pxCtx());
     if (a === "reload") return busy(b, () => (S.view === "call" && S.cSel ? Promise.all([load(true), pickCall(S.cSel, S.cCy, true)]) : load()));
     if (a === "rn-call") return openCall(b.dataset.aid, b.dataset.cy);
     if (a.startsWith("c-")) return onCall(a, b, v, ev);
@@ -1276,6 +1286,7 @@
     else if (ev.target.id === "csVQ") { S.vq = ev.target.value; drawVoiceRows(); }
     else if (ev.target.id === "csUQ") { S.uq = ev.target.value; drawUserRows(); }
     else if (ev.target.id === "csDlQ") { S.dlQ = ev.target.value; drawDeliverBody(); }
+    else if (ev.target.dataset && ev.target.dataset.pxq) { if (window.McCsPlus) window.McCsPlus.input(ev.target, pxCtx()); }
     else if (ev.target.id === "csRnQ") { if (!ev.isComposing && !rnComposing) { S.rnQ = ev.target.value; rnQApply(); } }
   });
   // 更新管理の検索欄は、絞った結果に合わせて上の数字やタブも変わるので、欄ごと画面を描き直している。
@@ -1297,6 +1308,7 @@
   document.addEventListener("compositionstart", (ev) => { if (ev.target.id === "csRnQ") { rnComposing = true; clearTimeout(rnQTimer); } });
   document.addEventListener("compositionend", (ev) => { if (ev.target.id === "csRnQ") { rnComposing = false; S.rnQ = ev.target.value; rnQApply(); } });
   document.addEventListener("change", (ev) => {
+    if (ev.target.dataset && ev.target.dataset.px) return window.McCsPlus && window.McCsPlus.change(ev.target, pxCtx());
     const k = ev.target.dataset && ev.target.dataset.chg;
     if (k === "owner" || k === "phase") { S[k] = ev.target.value; S.shown = 200; drawListRows(); }
     else if (k === "sort") { S.sort = ev.target.value; ls.set("mccs_sort", S.sort); drawListRows(); }

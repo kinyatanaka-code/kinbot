@@ -241,6 +241,21 @@
     .cs-main{padding:14px 14px 32px;}
     .g2,.dlg-b{grid-template-columns:minmax(0,1fr);}
   }
+  /* 年間施策・営業からの引き継ぎ・採用状況タブ（mccsplus.js。2027-01-01） */
+  .px-t tbody tr{cursor:default;}
+  .px-t .in{height:28px;font-size:12px;}
+  .px-memo{width:100%;min-width:150px;}
+  .px-st{font-weight:700;}
+  .px-st.px-s0{color:#8A5A00;background:#FFF8EA;}.px-st.px-s1{color:#0B6E78;}.px-st.px-s2{color:#13694E;background:#EEF9F3;}.px-st.px-s3{color:var(--mut);font-weight:400;}
+  .px-lab{font-size:11px;color:var(--mut);margin-bottom:2px;}
+  .px-txt{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;line-height:1.6;}
+  .px-txt.dim{color:var(--mut);}
+  tr.px-on td{background:#F1FAFA;}
+  tr.px-open,tr.px-open:hover{cursor:default;background:#FAFDFD;}
+  tr.px-open td{padding:10px 14px 14px;}
+  .px-erow{padding:6px 0;border-top:1px solid var(--line);}
+  .px-use,.px-mons label{display:inline-flex;align-items:center;gap:3px;font-size:12px;white-space:nowrap;}
+  .px-mons{display:inline-flex;flex-wrap:wrap;gap:2px 8px;}
 </style>
 </head>
 <body>
@@ -252,6 +267,10 @@
     <a class="cs-nav" data-v="renew" href="#renew"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 0 1-13 5.1"/><path d="M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.8 3.6v3.6h-3.6"/><path d="M6.2 20.4v-3.6h3.6"/></svg><span>更新管理</span></a>
     <div class="cs-gl">納品</div>
     <a class="cs-nav" data-v="deliver" href="#deliver"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l7.5 4v9L12 20.5l-7.5-4v-9z"/><path d="M4.8 7.7L12 11.6l7.2-3.9M12 11.6v8.6"/></svg><span>納品管理</span></a>
+    <!-- 2027-01-01 福井さん：第2段階。新規受注の会社の引き継ぎ（SF のオンボーディング）を受け取る画面と、月ごとの施策の進み。中身は mccsplus.js -->
+    <a class="cs-nav" data-v="hand" href="#hand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 8.5h12.5M13.5 5l3.5 3.5-3.5 3.5M19.5 15.5H7M10.5 12 7 15.5l3.5 3.5"/></svg><span>営業からの引き継ぎ</span></a>
+    <div class="cs-gl">施策</div>
+    <a class="cs-nav" data-v="plan" href="#plan"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14" rx="3"/><path d="M4 10.5h16M8.5 3.5v4M15.5 3.5v4M8.5 14.5l2 2 4-4"/></svg><span>年間施策</span></a>
     <div class="cs-gl">顧客</div>
     <a class="cs-nav" data-v="home" href="#home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/></svg><span>ホーム</span></a>
     <a class="cs-nav" data-v="list" href="#list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span>顧客一覧</span></a>
@@ -279,6 +298,7 @@
 <div id="csModal" class="modal" hidden></div>
 <div id="csToast" class="toast" hidden role="status"></div>
 <script src="/mccsmail.js?v=20261225mail4"></script>
-<script src="/mccs.js?v=20261225mail4"></script>
+<script src="/mccsplus.js?v=20270101plus1"></script>
+<script src="/mccs.js?v=20270101plus1"></script>
 </body>
 </html>

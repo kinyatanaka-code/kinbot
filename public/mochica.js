@@ -19,7 +19,7 @@
     document.querySelectorAll("[data-pane]").forEach((p) => { p.hidden = p.dataset.pane !== k; });
     document.querySelectorAll(".side-item[data-go]").forEach((a) => a.classList.toggle("active", a.dataset.go === k));
     $("mcTitle").textContent = TITLES[k]; if (location.hash !== "#" + k) history.replaceState(null, "", "#" + k);
-    if ($("mcWip")) $("mcWip").hidden = !["list"].includes(k);   // アポイントは MOCHICALL のアポ一覧を出すので「準備中」を外した（2026-11-26）
+    if ($("mcWip")) $("mcWip").hidden = true;   // 「準備中」はどの画面にも出さない。リスト管理も毎日使っているので外した（2027-01-01 福井さん）。アポイントは 2026-11-26 に外してある
     if ($("mcHeadList") && k !== "list") $("mcHeadList").hidden = true;
     if ($("mcHeadCall")) $("mcHeadCall").hidden = k !== "call";   // MOCHICALL の数字とキー操作はヘッダーに（2026-11-23 田中さん）   // リスト管理の帯（探す・ボタン）はリスト管理のときだけ   // 商談・架電は使える状態なので「準備中」を出さない（商談 2026-11-16・架電 2026-11-17）
     // 設定は kinbot と同じ画面を中に開く（開いたときに初めて読む）（2026-11-14）

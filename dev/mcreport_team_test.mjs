@@ -141,7 +141,9 @@ for (const [k, e] of SA.entries()) await mem(e, k % 2 ? "斎藤チーム" : "齊
 await new Promise((r) => setTimeout(r, 500));
 const inList = (arr) => ` AND lower(caller)=ANY(ARRAY[${arr.map((e) => `'${e}'`).join(",")}])`;
 const TEAMS = { "team:餌取": EG, "team:斎藤": SA };
-const KEYS2 = { ...KEYS, absentHrs: " AND outcome='absent'" };   // 試験データの不在はすべて午前か未入力で、未入力も数える日付以降なので、不在の全部が「いる時間を聞けた」に入る
+// 「いる時間を聞けた」＝時間帯を選んだ不在＋（未入力は、数え始めた日時 2026-11-30 21:49:00+09 より後の記録だけ）。サーバーの決まり（mccall.js absHrsX）と同じ式で確かめる。
+//   前は「前の期間は数え始める前の日付」と決め打ちしていて、日がたつと（2026-12-14 ごろから）この試験だけ落ちていた（2027-01-01 に直した）
+const KEYS2 = { ...KEYS, absentHrs: " AND outcome='absent' AND (hours_ask IN ('午前','昼','午後','夕方','指定') OR (hours_ask IS NULL AND created_at >= '2026-11-30 21:49:00+09'))" };
 
 await t("チームで絞った数＝そのチームの人たちの合計（前の期間も）", async () => {
   for (const [u, list] of Object.entries(TEAMS)) {
@@ -149,7 +151,7 @@ await t("チームで絞った数＝そのチームの人たちの合計（前�
     assert.equal(j.team, true);
     for (const [k, x] of Object.entries(KEYS2)) {
       assert.equal(j.totals[k], await direct(6, 0, x + inList(list)), `${u} 今 ${k}`);
-      assert.equal(j.prevTotals[k], await direct(13, 7, (k === "absentHrs" ? KEYS.absentHrs : x) + inList(list)), `${u} 前 ${k}`);   // 前の期間は「いる時間」を聞く前の日付なので午前だけ
+      assert.equal(j.prevTotals[k], await direct(13, 7, x + inList(list)), `${u} 前 ${k}`);
     }
     assert.ok(j.totals.calls > 0);
     assert.equal(j.teamTable, null, "チームで絞ったときは表を出さない");
@@ -158,7 +160,7 @@ await t("チームで絞った数＝そのチームの人たちの合計（前�
 await t("チーム別の表の合計＝チーム全体、各行＝チームで絞った数", async () => {
   const all = await rep(A, { from: dayStr(6), to: dayStr(0), user: "all" });
   assert.deepEqual(all.teamTable.map((r) => r.key), ["餌取", "斎藤", ""]);
-  for (const f of ["calls", "reached", "person", "apo", "sched"]) assert.equal(all.teamTable.reduce((s, r) => s + r[f], 0), all.totals[f], f);
+  for (const f of ["calls", "reached", "person", "apo", "sched", "absent"]) assert.equal(all.teamTable.reduce((s, r) => s + r[f], 0), all.totals[f], f);   // absent＝担当者不在もチーム別に出す（2027-01-01）
   assert.equal(all.teamTable[2].calls, await direct(6, 0, inList(NO)), "チーム無し");
   for (const [u, row] of [["team:餌取", all.teamTable[0]], ["team:斎藤", all.teamTable[1]]]) {
     const j = await rep(A, { from: dayStr(6), to: dayStr(0), user: u });

@@ -31,9 +31,12 @@ const READ = ["Id", "Name", "Account__c", "Opptunity__c", "CreatedDate", "LastMo
 const OPP_SOQL = `SELECT Id, Name, AccountId, Account.Name, CloseDate, Amount, Owner.Name FROM Opportunity WHERE RecordType.Name = '新規' AND IsWon = true AND CloseDate = LAST_N_DAYS:${DAYS} ORDER BY CloseDate DESC`;
 // 読む項目は、SF の項目定義（describe）で読み手に見えるものだけにする。
 //   SF は見えない項目が1つでも入ると全体を断る（本番で 2026-12-15 に「No such column」で納品管理が開けなかった）
+// 営業からの引き継ぎの項目（CS への引き継ぎ・申し送り事項・顧客へのヒアリング内容・期待すること）。「営業からの引き継ぎ」の画面が同じ1回の読み込みを使う（2027-01-01 福井さん）。
+//   項目の定義で「見える」と確かめられたときだけ読む。確かめられないときに足すと、見えない項目1つで納品管理ごと開けなくなるため
+export const HAND = ["memo__c", "message_sending__c", "hearing_memo__c", "expectation__c"];
 export function onbSoql(have) {
   const ok = (f) => !have || have.has(f.split(".")[0].replace(/__r$/, "__c"));
-  return `SELECT ${[...new Set(READ)].filter(ok).join(", ")} FROM Onboading__c WHERE Account__c IN (SELECT AccountId FROM Opportunity WHERE RecordType.Name = '新規' AND IsWon = true AND CloseDate = LAST_N_DAYS:${DAYS})`;
+  return `SELECT ${[...new Set([...READ, ...(have ? HAND.filter((f) => have.has(f)) : [])])].filter(ok).join(", ")} FROM Onboading__c WHERE Account__c IN (SELECT AccountId FROM Opportunity WHERE RecordType.Name = '新規' AND IsWon = true AND CloseDate = LAST_N_DAYS:${DAYS})`;
 }
 
 const line = (v, n) => String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
@@ -106,7 +109,13 @@ export function registerMcCsDeliver(app, deps) {
       if (!owner) throw new Error("SF につながっている人がいません。SF 連携をしてから開き直してください。");
       await picks(owner);
       const [opps, onbs] = await Promise.all([sfQueryAll(owner, OPP_SOQL, 5000), sfQueryAll(owner, onbSoql(cache.have), 10000)]);
-      Object.assign(cache, { rows: deliverRows(opps, onbs), at: Date.now() });
+      // 引き継ぎの項目は、納品管理の返事には入れない（長い文で重くなる）。オンボーディングの番号で引ける形で別に持つ
+      //   handSee＝項目ごとに「読めたか」。読めなかった項目を「空」と取り違えないために持つ（1つだけ見えない、もありうる）
+      const see = (f) => !!cache.have && cache.have.has(f);
+      const handSee = { memo: see("memo__c"), msg: see("message_sending__c"), hearing: see("hearing_memo__c"), expect: see("expectation__c") };
+      const handOk = handSee.memo || handSee.msg || handSee.hearing;
+      const hand = new Map((onbs || []).map((o) => [o.Id, { memo: o.memo__c || "", msg: o.message_sending__c || "", hearing: o.hearing_memo__c || "", expect: o.expectation__c || "" }]));
+      Object.assign(cache, { rows: deliverRows(opps, onbs), hand, handOk, handSee, at: Date.now() });
       return cache;
     })().finally(() => { cache.loading = null; });
     return cache.loading;
@@ -147,4 +156,6 @@ export function registerMcCsDeliver(app, deps) {
     if (row.aid) await hist(row.aid, by, "deliver", `納品（SF のオンボーディング）：` + changed.map((k) => `${EDIT[k][0]} ${show(k, before[k])} → ${show(k, f[k])}`).join("、")).catch(() => {});
     res.json({ ok: true, onb: row.onb, label });
   }));
+  // 「営業からの引き継ぎ」が、同じ読み込み（3分の控え）を使えるように返す
+  return { load };
 }
